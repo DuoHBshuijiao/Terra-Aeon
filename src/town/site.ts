@@ -321,7 +321,7 @@
   };
   // 寻路内核（Rust path.rs）：无回调时整表进出、堆序与 JS 逐字一致；
   // 带 canTraverse 回调的调用（湖岸 straight/clear 判定）留在 JS，两处都是低频。
-  const trapMapTown: WeakMap<object, Set<() => void>> = ((globalThis as any).__atlasWasmTraps ||= new WeakMap());
+  const trapMapTown: WeakMap<object, Set<() => void>> = ((globalThis as { __atlasWasmTraps?: WeakMap<object, Set<() => void>> }).__atlasWasmTraps ||= new WeakMap());
   function registerWasmTrapTown(ex: object | null | undefined, fb: () => void) {
     if (!ex || typeof ex !== 'object') return;
     let set = trapMapTown.get(ex);
@@ -351,7 +351,7 @@
   function ensureTownPathKernel() {
     townPathReady ??= (async () => {
       try {
-        const wasmUrl = new URL('../app/terrain-analysis.wasm?build=1711r9', self.location.href);
+        const wasmUrl = new URL('../app/terrain-analysis.wasm?build=1711r10', self.location.href);
         const res = await fetch(wasmUrl);
         if (!res.ok) throw new Error('WASM HTTP ' + res.status);
         let loaded: WebAssembly.WebAssemblyInstantiatedSource | undefined;
