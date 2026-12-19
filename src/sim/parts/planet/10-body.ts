@@ -1,6 +1,5 @@
-        // ---------- 7. 水力侵蚀（水滴法，x 环绕） ----------
-        progressPl('水力侵蚀', 0.4);
-        erode(elev, WPl, HPl, Math.min(560000, (WPl * HPl * 0.17) | 0), mulberry32Pl(cfg.seed + 99), (f: number) => progressPl('水力侵蚀', 0.4 + 0.12 * f), outlinePl?.lock);
+        // ---------- 7. 高程标定（M1：已移除无气候盲侵蚀，交由后续气候-植被回流耦合演化负责） ----------
+        progressPl('高程标定', 0.46);
         if (outlinePl)
             outlinePl.restore(elev);
         else

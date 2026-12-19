@@ -351,7 +351,7 @@
   function ensureTownPathKernel() {
     townPathReady ??= (async () => {
       try {
-        const wasmUrl = new URL('../app/terrain-analysis.wasm?build=1711r14', self.location.href);
+        const wasmUrl = new URL('../app/terrain-analysis.wasm?build=1711r15', self.location.href);
         const res = await fetch(wasmUrl);
         if (!res.ok) throw new Error('WASM HTTP ' + res.status);
         let loaded: WebAssembly.WebAssemblyInstantiatedSource | undefined;
@@ -438,7 +438,7 @@
     };
     const pop = () => {
       const top = heap[0], lk = heap.pop(), lf = hf.pop();
-      if (heap.length) {
+      if (heap.length && lk !== undefined && lf !== undefined) {
         heap[0] = lk;
         hf[0] = lf;
         let c = 0;
@@ -495,7 +495,7 @@
     return path.reverse();
   }
   function dijkstraJs(n: number, cost: any, sources: any) {
-    const N = n * n, g = new Float32Array(N).fill(Infinity), heap: any[] = [], hf: any[] = [];
+    const N = n * n, g = new Float32Array(N).fill(Infinity), heap: number[] = [], hf: number[] = [];
     const push = (k: number, f: number) => {
       heap.push(k);
       hf.push(f);
@@ -510,7 +510,7 @@
     };
     const pop = () => {
       const top = heap[0], lk = heap.pop(), lf = hf.pop();
-      if (heap.length) {
+      if (heap.length && lk !== undefined && lf !== undefined) {
         heap[0] = lk;
         hf[0] = lf;
         let c = 0;

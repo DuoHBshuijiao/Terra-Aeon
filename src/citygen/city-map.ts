@@ -74,7 +74,7 @@ interface CityMapCreateOptions {
         if (!workerFailed && typeof Worker === 'function') {
             try {
                 if (!worker) {
-                    worker = new Worker(new URL('assets/city-worker.js?build=1711r14', document.baseURI));
+                    worker = new Worker(new URL('assets/city-worker.js?build=1711r15', document.baseURI));
                     worker.onmessage = event => {
                         if (!event.data || typeof event.data !== 'object') return;
                         workerCrashCount = 0;
@@ -1215,7 +1215,7 @@ interface CityMapCreateOptions {
         }
         interaction = WorldAtlasInteraction.attach({ viewport,
             getCamera: () => ({ scale, translateX, translateY, minimumScale, maximumScale }),
-            setCamera: (next: any) => { scale = next.scale; translateX = next.translateX; translateY = next.translateY; updateCamera(); },
+            setCamera: (next: { scale: number; translateX: number; translateY: number }) => { scale = next.scale; translateX = next.translateX; translateY = next.translateY; updateCamera(); },
             reset, onTap: () => { }, onCommit: () => updateCamera() });
         const listeners: Array<() => void> = [];
         updateButton.addEventListener('click', updateLayout);

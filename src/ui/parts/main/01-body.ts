@@ -28,7 +28,7 @@
                 const v = parseFloat(localStorage.getItem('planet-compo-huma') as any);
                 return isFinite(v) ? Math.max(0, Math.min(1, v)) : 0;
             }
-            catch (e: any) {
+            catch {
                 return 0;
             } })() },
         sx: { wind: false, pressure: false, currents: false, srivers: true },
@@ -365,7 +365,7 @@
             toastMain(error.message, 9000);
     }
     function startWorker() {
-        worker = new Worker('core/worker.js?build=1711r14');
+        worker = new Worker('core/worker.js?build=1711r15');
         worker.onmessage = (e: MessageEvent) => onMsg(e.data);
         worker.onerror = (e: ErrorEvent) => failWorkerPending(new Error('推演线程失败：' + (e.message || '未知错误')));
         worker.onmessageerror = () => failWorkerPending(new Error('推演线程消息反序列化失败'));
@@ -945,8 +945,8 @@
             try {
                 await creationBuild.onDone(savedRec, m);
             }
-            catch (e: any) {
-                creationNotice = '地图已保存，关联创作草稿时出错：' + e.message;
+            catch (err: unknown) {
+                creationNotice = '地图已保存，关联创作草稿时出错：' + (err instanceof Error ? err.message : String(err));
             }
         }
         if (myReadySeq !== readySeq)

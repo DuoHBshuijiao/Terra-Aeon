@@ -120,7 +120,7 @@
         }
     }
     function zipStore(files: any[]): Blob {
-        const parts: any[] = [], central: any[] = [], now = new Date();
+        const parts: BlobPart[] = [], central: ArrayBufferView[] = [], now = new Date();
         const time = (now.getHours() << 11) | (now.getMinutes() << 5) | (now.getSeconds() >> 1), date = ((now.getFullYear() - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate();
         let offset = 0;
         for (const f of files) {
@@ -968,7 +968,7 @@
             rivers: o.rivers && d.rivers ? { pts: d.rivers.pts, offs: d.rivers.offs, tiers: d.rivers.tiers, widths: d.rivers.widths, measuredStrokes, qth: d.qth, maxTier: m > 1 ? 3 : 2 } : null,
             riverW: Math.max(0.5, ow / 2600)
         };
-        const worker = new Worker('app/export-worker.js?build=1711r14');
+        const worker = new Worker('app/export-worker.js?build=1711r15');
         const blob = await new Promise<Blob>((resolve, reject) => {
             j.cancel = function () { this.cancelled = true; reject(CANCEL); };
             worker.onmessage = ({ data }: MessageEvent) => {

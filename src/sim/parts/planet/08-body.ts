@@ -12,11 +12,24 @@
             const xa = ((x0 % cW) + cW) % cW, xb = (xa + 1) % cW, r0 = y0 * cW, r1 = r0 + cW;
             return (src[r0 + xa] * (1 - tx) + src[r0 + xb] * tx) * (1 - ty) + (src[r1 + xa] * (1 - tx) + src[r1 + xb] * tx) * ty;
         };
+        const sampNearestC = (src: ArrayLike<number>, sx: number, sy: number): number => {
+            const yy = sy < 0 ? 0 : sy >= cH - 1 ? cH - 1 : Math.round(sy);
+            const xx = ((Math.round(sx) % cW) + cW) % cW;
+            return src[yy * cW + xx];
+        };
         const nRPl = simplex3Pl(cfg.seed + 21), nS = simplex3Pl(cfg.seed + 22), nTPl = simplex3Pl(cfg.seed + 23);
-        const elev = new Float32Array(WPl * HPl);
+        const fNPl = WPl * HPl;
+        const elev = new Float32Array(fNPl);
+        const upliftRate = new Float32Array(fNPl);
+        const lithology = new Uint8Array(fNPl);
+        const erodibility = new Float32Array(fNPl);
+        const tectonicType = new Uint8Array(fNPl);
+        const orogenAge = new Float32Array(fNPl);
+        const tectonicStrikeCos2 = new Int8Array(fNPl);
+        const tectonicStrikeSin2 = new Int8Array(fNPl);
         const coastDetail = [60, 120, 230][cfg.coast];
         // v2 的低频分区场（沿岸性格、起伏分区、扭曲）在粗网格上求一次，全分辨率双线性取样
-        let fCh: any = null, fHl: any = null, fWq: any = null;
+        let fCh: Float32Array | null = null, fHl: Float32Array | null = null, fWq: Float32Array | null = null;
         if (V2) {
             fCh = new Float32Array(cNPl);
             fHl = new Float32Array(cNPl);
@@ -38,12 +51,25 @@
                 const wx = (nW1(px * 11, py * 11, pz * 11) * 0.7 + nW1(px * 29 + 5.1, py * 29, pz * 29) * 0.3) * WA + nW1(px * 75, py * 75 + 1.3, pz * 75) * 0.9, wy = (nW2(px * 11, py * 11, pz * 11) * 0.7 + nW2(px * 29, py * 29 + 3.7, pz * 29) * 0.3) * WA + nW2(px * 75 + 2.2, py * 75, pz * 75) * 0.9;
                 const sxC = (x + 0.5) * fxC - 0.5 + wx / Math.max(0.2, cl), syC = (y + 0.5) * fyC - 0.5 + wy;
                 const b = sampC(base, sxC, syC), u = sampC(uplift, sxC, syC);
+                // M1：以与高程一致的域扭曲坐标采样构造与基岩场，确保山脉、构造带与岩性像素级对齐
+                upliftRate[i] = sampC(cUpliftRate, sxC, syC);
+                lithology[i] = sampNearestC(cLithology, sxC, syC);
+                erodibility[i] = sampC(cErodibility, sxC, syC);
+                tectonicType[i] = sampNearestC(cTectType, sxC, syC);
+                orogenAge[i] = sampC(cOrogenAge, sxC, syC);
+                const sc2 = sampC(cStrikeC2, sxC, syC), ss2 = sampC(cStrikeS2, sxC, syC);
+                const sm = Math.hypot(sc2, ss2);
+                if (sm > 1e-4) {
+                    const conf = smoothPl(0.03, 0.35, sm);
+                    tectonicStrikeCos2[i] = Math.round(Math.max(-1, Math.min(1, (sc2 / sm) * conf)) * 127);
+                    tectonicStrikeSin2[i] = Math.round(Math.max(-1, Math.min(1, (ss2 / sm) * conf)) * 127);
+                }
                 let e = b;
                 const mtn = Math.min(1, Math.abs(u) / 1800);
                 const rug = mtn > 0.0005 ? 0.5 + (ridged3Pl(nRPl, px * 7, py * 7, pz * 7, 4) - 0.5) * smoothPl(0, 0.08, mtn) : 0.5; // 平滑过渡，无开关式台阶
                 e += u * (0.45 + 1.05 * rug);
                 const det = fbm3Pl(nS, px * 16, py * 16, pz * 16, 3);
-                if (V2) {
+                if (V2 && fCh && fHl && fWq) {
                     // 沿岸性格（低频，0 平直沙岸、冲积平原 → 1 崎岖岩岸、溺谷与近岸岛屿）：同一片大陆上岸线繁简交替，
                     // 沿岸丘陵探入海中形成岛屿与湾岔，近岸高程也不再只是离岸距离的函数（等高线不再一圈圈平行于岸线）
                     const gx0 = (x + 0.5) * fxC - 0.5, gy0 = (y + 0.5) * fyC - 0.5;

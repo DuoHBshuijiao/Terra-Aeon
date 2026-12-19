@@ -15,19 +15,20 @@ interface MapImportScope {
     const esc = (value: unknown) => String(value).replace(/[&<>"']/g, (c: string) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' } as Record<string, string>)[c]);
     const seaPercent = (m: { seaGray: number; bitDepth: number }) => m.seaGray * 100 / (2 ** m.bitDepth - 1);
     const meters = (value: number) => `${Math.round(value).toLocaleString('zh-CN')} 米`;
-    function landCount(d: any, m: { bitDepth: number; seaGray: number; invert?: boolean }) {
+    function landCount(d: { gray?: ArrayLike<number> | null; histogramGray?: ArrayLike<number> | null; histogram?: Uint32Array }, m: { bitDepth: number; seaGray: number; invert?: boolean }) {
         if (!d.gray)
             return null;
-        if (d.histogramGray !== d.gray) {
-            const histogram = new Uint32Array(2 ** m.bitDepth + 1);
-            for (const value of d.gray)
-                histogram[value + 1]++;
+        let histogram = d.histogram;
+        if (!histogram || d.histogramGray !== d.gray) {
+            histogram = new Uint32Array(2 ** m.bitDepth + 1);
+            for (let i = 0; i < d.gray.length; i++)
+                histogram[d.gray[i] + 1]++;
             for (let i = 1; i < histogram.length; i++)
                 histogram[i] += histogram[i - 1];
             d.histogram = histogram;
             d.histogramGray = d.gray;
         }
-        return m.invert ? d.histogram[Math.ceil(m.seaGray)] : d.gray.length - d.histogram[Math.floor(m.seaGray) + 1];
+        return m.invert ? histogram[Math.ceil(m.seaGray)] : d.gray.length - histogram[Math.floor(m.seaGray) + 1];
     }
     function state(st: any) {
         let d = drafts.get(st);
@@ -77,7 +78,7 @@ interface MapImportScope {
         if (!(file instanceof Blob) || !file.size || file.size > 128 * 1024 * 1024)
             return Promise.reject(new Error('请选择 128 MB 以内的图片。'));
         return new Promise<any>((resolve, reject) => {
-            const worker = new Worker('app/image-import-worker.js?build=1711r14');
+            const worker = new Worker('app/image-import-worker.js?build=1711r15');
             let finished = false;
             const done = (error?: unknown, value?: unknown) => { if (finished)
                 return; finished = true; worker.terminate(); signal?.removeEventListener('abort', abort); error ? reject(error) : resolve(value); };
@@ -195,7 +196,7 @@ interface MapImportScope {
                     d.grayPainted = gray;
                 }
                 else {
-                    const coverage = root.querySelector('[data-map-coverage]'), fraction = land / gray.length;
+                    const coverage = root.querySelector('[data-map-coverage]'), fraction = (land ?? 0) / gray.length;
                     if (coverage)
                         coverage.textContent = `预览陆地约 ${(fraction * 100).toFixed(1)}% · 水域约 ${((1 - fraction) * 100).toFixed(1)}% · 高程 ${meters(m.minElevation)} 至 ${meters(m.maxElevation)} · 亮青为内湖，金黄为小岛`;
                 }

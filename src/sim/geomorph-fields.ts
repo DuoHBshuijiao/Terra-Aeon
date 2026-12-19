@@ -17,6 +17,10 @@ interface GeomorphPlanetInput {
     cH?: number;
     elev: ArrayLike<number>;
     bSegs?: ReadonlyArray<ArrayLike<number>>;
+    tectonicStrikeCos2?: ArrayLike<number>;
+    tectonicStrikeSin2?: ArrayLike<number>;
+    upliftRate?: ArrayLike<number>;
+    orogenAge?: ArrayLike<number>;
     F?: GeomorphGridMeta;
     C?: GeomorphGridMeta;
 }
@@ -630,11 +634,23 @@ interface GeomorphFieldsScope {
         }
 
         // 2. 板块边界走向扩散 + 山脊结构张量混合 -> strikeCos2/Sin2 & tectonicActivity
+        const pStrikeC2 = P.tectonicStrikeCos2;
+        const pStrikeS2 = P.tectonicStrikeSin2;
+        const hasContinuousStrike = Boolean(
+            pStrikeC2 && pStrikeS2 && pStrikeC2.length === N && pStrikeS2.length === N
+        );
+        const pUpliftRate = P.upliftRate && P.upliftRate.length === N ? P.upliftRate : null;
         const bC2Raw = new Float32Array(N);
         const bS2Raw = new Float32Array(N);
         const convSeed = new Uint8Array(N);
         let hasConvBoundary = false;
 
+        if (hasContinuousStrike && pStrikeC2 && pStrikeS2) {
+            for (let i = 0; i < N; i++) {
+                bC2Raw[i] = pStrikeC2[i] * INV_127;
+                bS2Raw[i] = pStrikeS2[i] * INV_127;
+            }
+        }
         const bSegs = P.bSegs;
         if (bSegs && bSegs.length > 0) {
             const segTypes: ReadonlyArray<readonly [number, number]> = [
@@ -665,8 +681,10 @@ interface GeomorphFieldsScope {
                         const cx = wrapX(Math.floor(x0 + dx * t), W);
                         const cy = clamp(Math.floor(y0 + dy * t), 0, H - 1);
                         const idx = cy * W + cx;
-                        bC2Raw[idx] += c2;
-                        bS2Raw[idx] += s2;
+                        if (!hasContinuousStrike) {
+                            bC2Raw[idx] += c2;
+                            bS2Raw[idx] += s2;
+                        }
                         if (typeIdx === 0) {
                             convSeed[idx] = 1;
                             hasConvBoundary = true;
@@ -677,8 +695,8 @@ interface GeomorphFieldsScope {
         }
 
         const strikeBlurR = Math.max(2, Math.round(Math.min(W, H) * 0.03));
-        const bC2 = boxBlur(bC2Raw, W, H, strikeBlurR, 2);
-        const bS2 = boxBlur(bS2Raw, W, H, strikeBlurR, 2);
+        const bC2 = hasContinuousStrike ? bC2Raw : boxBlur(bC2Raw, W, H, strikeBlurR, 2);
+        const bS2 = hasContinuousStrike ? bS2Raw : boxBlur(bS2Raw, W, H, strikeBlurR, 2);
         const ridgeBlurR = Math.max(1, Math.round(Math.min(W, H) * 0.014));
         const ridgeC2 = boxBlur(ridgeC2Raw, W, H, ridgeBlurR, 2);
         const ridgeS2 = boxBlur(ridgeS2Raw, W, H, ridgeBlurR, 2);
@@ -694,7 +712,7 @@ interface GeomorphFieldsScope {
             let c2 = 0;
             let s2 = 0;
             if (bm > 1e-6) {
-                const bw = clamp(bm * 4, 0, 1) * 0.65;
+                const bw = (hasContinuousStrike ? clamp(bm, 0, 1) : clamp(bm * 4, 0, 1)) * 0.65;
                 c2 += (bC2[i] / bm) * bw;
                 s2 += (bS2[i] / bm) * bw;
             }
@@ -715,7 +733,13 @@ interface GeomorphFieldsScope {
             const elevFactor = smoothstep(500, 3200, elevF32[i]);
             const macroRelief = clamp(0.65 * slopeFactor + 0.35 * elevFactor, 0, 1);
             let act: number;
-            if (convDistKm) {
+            if (pUpliftRate) {
+                const activeUplift = smoothstep(150, 2200, Math.abs(pUpliftRate[i]));
+                const convProx = convDistKm ? Math.exp(-convDistKm[i] / 380) : 0;
+                const tectSignal = Math.max(activeUplift, convProx * 0.55);
+                act = clamp(0.6 * tectSignal + 0.4 * macroRelief + 0.2 * tectSignal * macroRelief, 0, 1);
+                if (elevF32[i] <= 0) act *= 0.4;
+            } else if (convDistKm) {
                 const convProx = Math.exp(-convDistKm[i] / 380);
                 act = clamp(0.55 * convProx + 0.45 * macroRelief + 0.25 * convProx * macroRelief, 0, 1);
                 if (elevF32[i] <= 0) act *= 0.4;

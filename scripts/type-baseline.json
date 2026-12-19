@@ -30,7 +30,7 @@
       "genericAny": 1
     },
     "src/citygen/city-map.ts": {
-      "colonAny": 88,
+      "colonAny": 87,
       "genericAny": 6,
       "asAny": 13,
       "arrayAny": 10
@@ -255,19 +255,13 @@
       "arrayAny": 4
     },
     "src/sim/parts/planet/06-body.ts": {
-      "suppressIgnore": 1,
-      "colonAny": 1
-    },
-    "src/sim/parts/planet/08-body.ts": {
-      "colonAny": 3
+      "suppressIgnore": 1
     },
     "src/sim/parts/planet/11-body.ts": {
       "colonAny": 1
     },
     "src/sim/parts/planet/12-body.ts": {
-      "suppressIgnore": 1,
-      "colonAny": 1,
-      "arrayAny": 1
+      "suppressIgnore": 1
     },
     "src/sim/parts/planet/14-body.ts": {
       "colonAny": 20,
@@ -309,7 +303,7 @@
       "asAny": 1
     },
     "src/sim/parts/worker/01-body.ts": {
-      "colonAny": 10
+      "colonAny": 9
     },
     "src/sim/parts/worker/02-body.ts": {
       "colonAny": 84,
@@ -901,8 +895,8 @@
       "colonAny": 2
     },
     "src/town/site.ts": {
-      "colonAny": 28,
-      "arrayAny": 7,
+      "colonAny": 26,
+      "arrayAny": 5,
       "asAny": 1
     },
     "src/town/skeleton.ts": {
@@ -984,9 +978,9 @@
       "colonAny": 19
     },
     "src/ui/export-studio.ts": {
-      "colonAny": 107,
+      "colonAny": 105,
       "asAny": 4,
-      "arrayAny": 10,
+      "arrayAny": 8,
       "genericAny": 5
     },
     "src/ui/export-worker.ts": {
@@ -1037,7 +1031,7 @@
       "doubleAssert": 1
     },
     "src/ui/map-import.ts": {
-      "colonAny": 38,
+      "colonAny": 37,
       "genericAny": 1,
       "asAny": 1,
       "doubleAssert": 1
@@ -1061,7 +1055,7 @@
       "asAny": 3
     },
     "src/ui/parts/creation-studio/01-body.ts": {
-      "colonAny": 149,
+      "colonAny": 148,
       "asAny": 2
     },
     "src/ui/parts/creation-studio/02-body.ts": {
@@ -1072,7 +1066,7 @@
       "colonAny": 160
     },
     "src/ui/parts/creation-studio/04-body.ts": {
-      "colonAny": 219,
+      "colonAny": 218,
       "asAny": 5
     },
     "src/ui/parts/creation-studio/05-body.ts": {
@@ -1085,7 +1079,7 @@
       "genericAny": 2
     },
     "src/ui/parts/main/01-body.ts": {
-      "colonAny": 170,
+      "colonAny": 168,
       "asAny": 4,
       "genericAny": 1
     },

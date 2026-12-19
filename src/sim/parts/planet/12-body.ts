@@ -77,11 +77,27 @@
         // @ts-ignore 段内 return 在拼装后回到函数内，单独成段时是顶层 return
         return {
             W: WPl, H: HPl, F: FPl, C: CPl, cW, cH, elev, coreOf, cores: coresPl, polar, newWorld: newWorldPl, ...plateData(),
+            upliftRate, lithology, erodibility, tectonicType, orogenAge, tectonicStrikeCos2, tectonicStrikeSin2,
             maxE, minE, upsample, downsample, lakeSeed
         };
         function plateData() {
             // 板块信息
-            const plates: any[] = [];
+            interface PlateSummaryPl {
+                id: number;
+                n: number;
+                cont: number;
+                sx: number;
+                sy: number;
+                sz: number;
+                speed: number;
+                lat?: number;
+                lon?: number;
+                ve?: number;
+                vn?: number;
+                continental?: boolean;
+                area?: number;
+            }
+            const plates: PlateSummaryPl[] = [];
             for (let p = 0; p < PPl; p++)
                 plates.push({ id: p, n: 0, cont: 0, sx: 0, sy: 0, sz: 0, speed: 0 });
             for (let y = 0; y < cH; y++)
