@@ -264,7 +264,7 @@ interface MapDetailScope {
                 m.cv.focus({preventScroll:true});
             });
         }
-        scale(request: any, x: any, y: any) {
+        scale(request: number, x: number, y: number): number {
             const m = this.map, base = m.maxScale();
             let ns = Math.max(m.minScale(), request);
             if (this.entry && ns <= m.view.s) {
@@ -272,12 +272,14 @@ interface MapDetailScope {
                 this.deferred = null;
                 return ns;
             }
-            if (!this.supported) return Math.min(base, ns);
+            // 1 km = 100 CSS 像素。原 48 倍阈值仅供地点实景接管。
+            const terrainLimit = Math.max(base, m.kmPerGrid * 100);
+            if (!this.supported) return Math.min(terrainLimit, ns);
             if (!this.entry && ns > base && ns > m.view.s) {
                 const t = this.pick(x, y);
                 if (t) this.enter(t, x, y);
             }
-            if (!this.entry) return Math.min(base, ns);
+            if (!this.entry) return Math.min(terrainLimit, ns);
             // 生成时继续显示世界底图，累计快速滚轮的距离。就绪后平滑接上。
             if (this.deferred && ns > m.view.s) ns *= this.deferred.s / m.view.s;
             ns = Math.min(8 * this.metres, ns);

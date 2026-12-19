@@ -308,8 +308,6 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
         this.detail.reset();
         G.CompoMap?.resetWorld?.();
         this.stillView=null;
-        this.previousOverview?.img.close?.();
-        this.previousOverview = null;
         for (const canvas of this.overviewPreviews?.values() || []) canvas.width = canvas.height = 0;
         this.overviewPreviews = new Map();
         this.waitingOverview = false;
@@ -796,11 +794,15 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
             return this.tex;
         return this.overviewPreviews?.get(this.texKey);
     };
-    MP.retainPreview = function (this: any, key: any, image: any) {
-        const cache = this.overviewPreviews, budget = (compactRaster(this.vw) ? 12 : 40) * 1024 * 1024;
+    // 窗口缩小后，低精度预览也可能达到目标宽度，仍须等待正式帧。
+    const completeOverviews = new WeakSet<HTMLCanvasElement>();
+    MP.retainPreview = function (this: any, key: string, image: HTMLCanvasElement) {
+        const cache = this.overviewPreviews, budget = (compactRaster(this.vw) ? 16 : 64) * 1024 * 1024;
+        const replaced = cache.get(key);
+        if (replaced && replaced !== image) replaced.width = replaced.height = 0;
         cache.delete(key);
         cache.set(key, image);
-        let bytes: any = 0;
+        let bytes = 0;
         for (const item of cache.values()) bytes += item.width * item.height * 4;
         while (bytes > budget && cache.size > 1) {
             const oldest = cache.keys().next().value, item = cache.get(oldest);
@@ -817,16 +819,13 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
         if (key !== this.texKey) {
             this.texKey = key;
             this.waitingOverview = false;
-            this.clearTiles();
+            // 瓦片键已含世界、专题和季节。编辑及遮罩模式仍隔离，普通浏览沿用原有瓦片上限。
+            const reuse = !this.surfaceEnabled && !G.Studio?.isOpen && !G.Studio?.terrainPreview;
+            if (!reuse || !this.overviewReusable) this.clearTiles();
             this.cancelTiles();
             if (this.textureRequest)
                 this.app.cancelRender(this.textureRequest);
             this.textureRequest = null;
-            const reuse = !this.surfaceEnabled && !G.Studio?.isOpen && !G.Studio?.terrainPreview;
-            if (!reuse && this.previousOverview) {
-              this.previousOverview.img.close?.();
-              this.previousOverview = null;
-            }
             const layout = this.overviewLayout(), first = layout.first;
             this.fullOverviewWidth = reuse ? layout.base : 2048;
             const previews = this.overviewPreviews;
@@ -834,8 +833,8 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
             const install = (img: any) => {
               if (this.tex && this.tex !== img) {
                 if (reuse && this.overviewReusable) {
-                  this.previousOverview?.img.close?.();
-                  this.previousOverview = { key: this.texDataKey, img: this.tex };
+                  completeOverviews.add(this.tex);
+                  this.retainPreview(this.texDataKey, this.tex);
                 } else {
                   this.tex.close?.();
                   this.tex.surfaceMask?.close?.();
@@ -850,14 +849,11 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
               G.Studio?.onMapDraw?.();
               this.app.onTexture?.(img, key);
             };
-            if (reuse && this.previousOverview?.key === key) {
-              const img = this.previousOverview.img;
-              this.previousOverview = null;
-              install(img);
-              if (img.width >= layout.base * .96) {
-                  this.updateTiles();
-                  return;
-              }
+            // 先取出命中的完整底图，避免旧底图入缓存时淘汰它。
+            if (cached && completeOverviews.has(cached) && cached.width >= layout.base * .96) {
+                previews.delete(key);
+                install(cached);
+                return;
             }
             // A rapid A → B → A switch can return before B's overview arrives.
             if (reuse && this.tex && this.texDataKey === key && this.tex.width >= layout.base * .96) {
@@ -924,7 +920,7 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
     };
     // ---------- 瓦片（类似谷歌/苹果地图的分块加载） ----------
     const TILE = 256;
-    const MAX_TILE_Z = 10;
+    const MAX_TILE_Z = 14;
     MP.tileZoom = function (this: any): number {
         if (!this.d || !(this.W > 0))
             return 0;
@@ -937,7 +933,7 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
             return 0;
         const need = screenWorldPx / 2048;
         // 临界处仅容忍约 6% 轻微放大即切入下一级瓦片，避免卡在欠采样区间出现模糊海岸线与等高线。
-        return Math.max(1, Math.min(this.detail?.active ? MAX_TILE_Z : 7, Math.ceil(Math.log2(need) - 0.08)));
+        return Math.max(1, Math.min(this.detail?.active ? 10 : MAX_TILE_Z, Math.ceil(Math.log2(need) - 0.08)));
     };
     MP.tileGeom = function (this: any, z: number) { const g = (this.W / 2048) / Math.pow(2, z); return { g, span: TILE * g, nx: Math.ceil(this.W / (TILE * g)), ny: Math.ceil(this.H / (TILE * g)) }; };
     MP.visibleTiles = function (this: { view: { x: number; y: number; s: number }; tileGeom(z: number): { span: number; nx: number; ny: number }; vw: number; vh: number; H: number }, z: number, prioritize: boolean = true): MapTileCoord[] {
@@ -953,7 +949,7 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
         if (prioritize) out.sort((a, b) => a.d - b.d);
         return out;
     };
-    MP.tileKey = function (this: any, z: number, txm: number, ty: number): string { return this.texKey + '|' + z + '|' + txm + '|' + ty; };
+    MP.tileKey = function (this: { texKey: string }, z: number, txm: number, ty: number): string { return this.texKey + '|relief1|' + z + '|' + txm + '|' + ty; };
     MP.cappedTileZoom = function (this: any, rawZ?: number): number {
         let z = rawZ ?? this.tileZoom();
         if (!(z > 0)) return 0;
@@ -1084,7 +1080,11 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
         const limit = compact
             ? (G.AtlasViewport.android ? (this.surfaceEnabled ? 48 : 80) : (this.surfaceEnabled ? 96 : 160))
             : 512;
-        let z = this.tileZoom();
+        // 全景正式帧足以覆盖视口时，不让仅为预览补清晰度的瓦片抢占同一个 Worker。
+        // 绘制仍可使用已有瓦片，镜头放大超过正式帧分辨率后立即恢复调度。
+        const covered = this.textureRequest && this.texDataKey !== this.texKey &&
+            this.view.s * this.dpr * this.W <= this.fullOverviewWidth * 1.04;
+        let z = covered ? 0 : this.tileZoom();
         let want: MapTileCoord[] = z ? this.visibleTiles(z) : [];
         const maxVisible = compact || this.surfaceEnabled ? limit : 384;
         while (want.length > maxVisible && z > 0) {
@@ -1132,6 +1132,14 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
             this.inflight.delete(key);
             if (tile.id != null) this.app.cancelRender(tile.id);
             releaseTile(tile);
+        }
+        // 让最近访问的可见瓦片在跨专题淘汰时排到最后。
+        for (const key of keys) {
+            const tile = this.tiles.get(key);
+            if (tile) {
+                this.tiles.delete(key);
+                this.tiles.set(key, tile);
+            }
         }
         this.tilePins = pins;
         this.tileLimit = Math.max(limit, pins.size);
@@ -1269,7 +1277,7 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
             if (az > 0) {
                 const anc = imgOf(this.tiles.get(this.tileKey(az, t.txm >> (z - az), t.ty >> (z - az))));
                 if (anc) {
-                    const shift = z - az, sub = TILE >> shift, maskBits = (1 << shift) - 1;
+                    const shift = z - az, sub = TILE / (1 << shift), maskBits = (1 << shift) - 1;
                     const sx = (t.txm & maskBits) * sub, sy = (t.ty & maskBits) * sub;
                     if (surface) c.clearRect(left, top, width, height);
                     c.drawImage(anc, sx, sy, sub, sub, left, top, width, height);

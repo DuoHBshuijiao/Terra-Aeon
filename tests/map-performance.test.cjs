@@ -128,3 +128,138 @@ test('bridge deduplication across row boundaries preserves road priority', () =>
     });
     assert.deepEqual(Array.from(bridges, b => b[3]), [0, 2]);
 });
+
+test('geography round trips reuse full overviews and keyed tiles, but never promote previews', () => {
+    const G = { Noise: {}, MapIcons: {}, AtlasViewport: { android: true } };
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../site/engine/app/map.js'), 'utf8'), {
+        window: G, self: G, ImageData: class {},
+        document: { createElement: () => ({ getContext: () => ({ putImageData() {} }) }) },
+    });
+    let receive;
+    const map = Object.create(G.MapView.prototype);
+    let key = 'koppen';
+    const requests = [];
+    const terrain = { width: 1024, height: 512 };
+    const tile = { img: { width: 256 } };
+    Object.assign(map, {
+        d: {}, W: 1088, vw: 1200, tex: terrain, texKey: 'terrain', texDataKey: 'terrain',
+        overviewReusable: true, overviewPreviews: new Map(), tiles: new Map([['terrain|1|0|0', tile]]),
+        rasterKey: () => key, rasterTopic: () => key,
+        overviewLayout: () => ({ base: 1024, first: { w: 512 } }),
+        draw() {}, updateTiles() {},
+        app: {
+            auxObj: () => ({}),
+            render(opts, callback) {
+                receive = callback;
+                requests.push(opts.topic);
+                return { renderId: requests.length, then() {} };
+            },
+        },
+    });
+    for (key of ['koppen', 'biome']) {
+        map.retainPreview(key, { width: 1024, height: 512 });
+        map.refreshRaster();
+        assert.equal(requests.at(-1), key);
+        receive({ w: 1024, h: 512 });
+        map.textureRequest = null;
+    }
+    for (key of ['terrain', 'koppen', 'biome', 'terrain']) {
+        map.refreshRaster();
+        assert.equal(map.texDataKey, key);
+    }
+    assert.deepEqual(requests, ['koppen', 'biome']);
+    assert.equal(map.tex, terrain);
+    assert.equal(map.tiles.get('terrain|1|0|0'), tile);
+    G.Studio = { isOpen: true };
+    key = 'studio';
+    map.refreshRaster();
+    assert.equal(tile.img.width, 0);
+    assert.equal(map.tiles.size, 0);
+});
+
+test('a pending full overview suppresses redundant tile work only while it covers the viewport', () => {
+    const map = Object.create(load('app/map.js').MapView.prototype);
+    Object.assign(map, {
+        d: {}, W: 1088, H: 544, vw: 1024, vh: 680, dpr: 1, detail: {}, view: { x: 0, y: 0, s: 1 },
+        texKey: 'koppen', texDataKey: 'terrain', textureRequest: 1, fullOverviewWidth: 1088,
+        overviewPreviews: new Map([['koppen', { width: 512 }]]), draw() {}, pump() {},
+    });
+    assert.equal(map.tileZoom(), 1);
+    map.updateTiles();
+    assert.equal(map.queue.length, 0);
+    map.view.s = 4;
+    map.updateTiles();
+    assert.ok(map.queue.length > 0);
+});
+
+test('overview eviction releases the least recently used pixels within budget', () => {
+    const map = Object.create(load('app/map.js').MapView.prototype);
+    map.overviewPreviews = new Map();
+    const first = { width: 2048, height: 1024 };
+    map.retainPreview('terrain', first);
+    map.retainPreview('koppen', { width: 2048, height: 1024 });
+    map.retainPreview('biome', { width: 2048, height: 1024 });
+    assert.equal(first.width, 0);
+    assert.deepEqual([...map.overviewPreviews.keys()], ['koppen', 'biome']);
+});
+
+test('viewport PNG captures the current canvas once and protects against stale topic downloads', () => {
+    let click, encode, saved, count = 0;
+    class Canvas {
+        width = 1600;
+        height = 900;
+        toBlob(callback, type) {
+            assert.equal(type, 'image/png');
+            count++;
+            encode = callback;
+        }
+    }
+    const app = { data: {}, map: { waitingOverview: true }, topic: () => 'stemp', season: 1 };
+    const elements = {
+        saveViewport: { addEventListener(event, handler) { if (event === 'click') click = handler; } },
+        map: new Canvas(),
+        worldName: { textContent: '海/陆' },
+    };
+    const document = {
+        getElementById: id => elements[id],
+        body: { append() {} },
+        createElement(tag) {
+            assert.equal(tag, 'a');
+            return { click() { saved = this.download; }, remove() {} };
+        },
+    };
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../site/engine/app/export-studio.js'), 'utf8'), {
+        window: { app }, document, HTMLCanvasElement: Canvas, URL, TextEncoder, setTimeout: fn => fn(),
+    });
+    click();
+    assert.equal(count, 0);
+    app.map.waitingOverview = false;
+    click();
+    click();
+    assert.equal(count, 1);
+    encode(null);
+    click();
+    app.season = 2;
+    encode(new Blob());
+    assert.equal(saved, '海_陆-气温 · 夏至-当前视野.png');
+});
+
+test('无地点时普通地图可以放大至每公里 100 像素，并使用高分辨率瓦片', () => {
+    const map = Object.create(load('app/map.js').MapView.prototype);
+    const detail = Object.create(load('app/map-detail.js').MapDetail.prototype);
+    Object.assign(map, {
+        detail, d: {}, app: {}, view: { s: 48 }, W: 1088, dpr: 1,
+        kmPerGrid: 40000 / 1088, fitScale: () => 1
+    });
+    detail.map = map;
+    detail.pick = () => null;
+    for (const tool of ['info', 'measure']) {
+        map.app.tool = tool;
+        map.view.s = 48;
+        map.view.s = detail.scale(1e6, 300, 200);
+        assert.equal(map.view.s / map.kmPerGrid, 100);
+        assert.equal(map.tileZoom(), 11);
+        assert.equal(detail.scale(50, 300, 200), 50);
+        assert.equal(detail.scale(1e6, 300, 200), map.view.s);
+    }
+});
