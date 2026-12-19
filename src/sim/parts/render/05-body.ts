@@ -18,8 +18,8 @@
         const authoredLakes = surveyedRen || !!(PRen.editedLakes || PRen.terrainImport?.editor);
         // Negative authored lake samples encode depth below their local water surface.
         // Only the marine field may be tested against sea level to draw the ocean.
-        const liftedBeds = authoredLakes && HyRen.lakeLv && HyRen.lake.some((wet: any, i: number) => wet && elevRen[i] <= 0);
-        const marineElev = liftedBeds ? Float32Array.from(elevRen, (z: any, i: number) => z <= 0 && HyRen.lake[i] ? Math.max(.5, HyRen.lakeLv[i]) : z) : elevRen;
+        const liftedBeds = authoredLakes && HyRen.lakeLv && HyRen.lake.some((wet: number, i: number) => wet && elevRen[i] <= 0);
+        const marineElev = liftedBeds ? Float32Array.from(elevRen, (z: number, i: number) => z <= 0 && HyRen.lake[i] ? Math.max(.5, HyRen.lakeLv[i]) : z) : elevRen;
         const inputLakesRen = authoredLakes && HyRen.lakeRel ? null : PRen.editedLakes || PRen.terrainImport?.lakes;
         if (faithful) {
             G.TerrainImport.bind(PRen);
@@ -56,24 +56,61 @@
                 pal.system[i * 3 + j] = Math.round(c[j] * (1 - w) + 255 * w); });
         }
         const cellKmRen = 2 * Math.PI * world.cfg.radius / WRen;
+        // L1/L1.5 地貌控制场与 L2 中观 FastScape 水系缓存（惰性派生，零存档改动，供渲染与 sampleElev 共用）
+        let geomorphPack: GeomorphFieldPack | null | undefined;
+        let mesoCache: {
+            readonly W: number;
+            readonly H: number;
+        } | null | undefined;
+        const geoSampleRen: GeomorphFieldSample = {
+            strikeCos2: 1, strikeSin2: 0, tectonicActivity: 0.5,
+            wetWindX: 0, wetWindY: 0, orographicWet: 0,
+            localRunoff: 0.5, throughflow: 0, glacialIndex: 0,
+            aggradation: 0, aeolianX: 0, aeolianY: 0, sandSupply: 0
+        };
+        const fanSampleRen: AlluvialFanSample = { lift: 0, channelCut: 0, fanMask: 0 };
+        const mesoSampleRen = { deltaH: 0, order: 0, gradX: 0, gradY: 0 };
+        function ensureGeomorph(): GeomorphFieldPack | null {
+            if (geomorphPack !== undefined) return geomorphPack;
+            const mod = G.GeomorphFields as GeomorphFieldsApi | undefined;
+            geomorphPack = !faithful && !surveyedRen && !PRen.surveyedRelief && mod?.build
+                ? mod.build(world)
+                : null;
+            return geomorphPack;
+        }
+        function ensureMeso(): typeof mesoCache {
+            if (mesoCache !== undefined) return mesoCache;
+            const gp = ensureGeomorph();
+            const mt = G.MesoTerrain as {
+                createCache?: (
+                    w: { W: number; H: number; elev: Float32Array; seed?: number; cellKm?: number },
+                    gp?: GeomorphFieldPack | null,
+                    vk?: { near?: (gx: number, gy: number) => boolean; apply?: (gx: number, gy: number, e: number) => number } | null
+                ) => { readonly W: number; readonly H: number };
+            } | undefined;
+            mesoCache = gp && mt?.createCache
+                ? mt.createCache({ W: WRen, H: HRen, elev: elevDRen, seed: world.cfg.seed, cellKm: cellKmRen }, gp, valleys)
+                : null;
+            return mesoCache;
+        }
         // 波长用公里表示。相邻瓦片、逐点取样和导出共享同一组世界坐标。
         function reliefFade(t: number): number {
             t = Math.max(0, Math.min(1, t));
             return t * t * (3 - 2 * t);
         }
-        function uplandNoise(x: number, y: number, km: number, elevation: number): number {
+        function uplandNoise(x: number, y: number, km: number, elevation: number, cosS: number, sinS: number, tect: number): number {
             const zone = n2Ren(x / 175 + 9, y / 175 - 12);
             const hills = reliefFade((zone + 0.35) * 1.55);
             const plateau = reliefFade((elevation - 650) / 1600);
-            const rugged = reliefFade((elevation - 950) / 2300 + zone * 0.55);
+            const rugged = Math.min(1, reliefFade((elevation - 950) / 2300 + zone * 0.55) * (0.72 + 0.56 * tect));
             // 低地保留连片平原。高原面与侵蚀带交替，扭曲场同时控制局部山势。
             const amp = 12 + 105 * hills + plateau * (75 + 85 * hills);
             const u = x + 8 * j2(x / 65, y / 65) + 1.5 * n2Ren(x / 13, y / 13);
             const v = y + 9 * j2(x / 70 + 17, y / 70) + 1.6 * j2(x / 14, y / 14);
-            const along = x * 0.8 + y * 0.6, across = y * 0.8 - x * 0.6;
-            const da = (u - x) * 0.8 + (v - y) * 0.6, db = (v - y) * 0.8 - (u - x) * 0.6;
+            const along = x * cosS + y * sinS, across = y * cosS - x * sinS;
+            const da = (u - x) * cosS + (v - y) * sinS, db = (v - y) * cosS - (u - x) * sinS;
             let sum = 0, weight = 1, gain = 1;
-            // 长轴斜向的主脊与交错支脉。逐级衰减，屏幕不足以分辨的频段不采样。
+            // 长轴沿构造走向的主脊与交错支脉。逐级衰减，屏幕不足以分辨的频段不采样。
             for (let wave = 48; wave > 0.09 && wave > 4 * km; wave *= 0.40625) {
                 const bend = Math.min(1, 0.22 + wave / 10);
                 const a = along + da * bend, b = across + db * bend;
@@ -119,16 +156,81 @@
             if (km >= 12 || e <= floor + 2 || faithful || surveyedRen || PRen.surveyedRelief) return e;
             const x = (gx - Math.floor(gx / WRen) * WRen) * cellKmRen, y = gy * cellKmRen;
             const circumference = WRen * cellKmRen;
-            let d = uplandNoise(x, y, km, e);
+            const gp = ensureGeomorph();
+            let cosS = 0.8, sinS = 0.6, tect = 0.5, aggr = 0, sand = 0, aeolX = 0, aeolY = 0;
+            let fanDelta = 0;
+            if (gp) {
+                const mod = G.GeomorphFields as GeomorphFieldsApi;
+                mod.sampleFields(gp, gx, gy, geoSampleRen);
+                const theta = 0.5 * Math.atan2(geoSampleRen.strikeSin2, geoSampleRen.strikeCos2);
+                cosS = Math.cos(theta);
+                sinS = Math.sin(theta);
+                tect = geoSampleRen.tectonicActivity;
+                aggr = geoSampleRen.aggradation;
+                sand = geoSampleRen.sandSupply;
+                aeolX = geoSampleRen.aeolianX;
+                aeolY = geoSampleRen.aeolianY;
+                mod.sampleFanDelta(gp, gx, gy, fanSampleRen);
+                if (fanSampleRen.fanMask > 0)
+                    fanDelta = (fanSampleRen.lift - fanSampleRen.channelCut) * reliefFade(1 - km / 12);
+            }
+            const bedrockMask = Math.max(0.06, 1 - 0.92 * aggr);
+            let d = uplandNoise(x, y, km, e, cosS, sinS, tect);
             const seam = Math.min(200, circumference * 0.25);
             if (x > circumference - seam)
-                d += (uplandNoise(x - circumference, y, km, e) - d) * reliefFade((x - circumference + seam) / seam);
-            // 保留原有雪峰轮廓，近岸只在可用高差内增加起伏。
-            const fade = 1 - 0.85 * reliefFade((e - 3800) / 1800);
+                d += (uplandNoise(x - circumference, y, km, e, cosS, sinS, tect) - d) * reliefFade((x - circumference + seam) / seam);
+            // 保留宏观峰顶轮廓，同时在高海拔维持脊线与河谷下切细节；仅对极高处上冲尖峰做平滑封顶。
+            const high = reliefFade((e - 4000) / 2000);
+            const scale = d >= 0 ? 1 - 0.30 * high : 1 - 0.20 * high;
             const drainage = drainageRelief(gx, gy, e);
-            d = d * drainage + Math.max(0, drainage - 1) * 110 * reliefFade(1 - km / 12);
+            d = (d * drainage + Math.max(0, drainage - 1) * 110 * reliefFade(1 - km / 12)) * bedrockMask;
+            // L2 中观 FastScape 树枝状侵蚀 + L3 顺坡微冲沟（近景 km < 4.5 渐入）
+            let mesoDelta = 0;
+            if (km < 4.5 && aggr < 0.88) {
+                const mc = ensureMeso();
+                const mt = G.MesoTerrain as {
+                    sampleMeso?: (cache: unknown, gx: number, gy: number, out: typeof mesoSampleRen) => typeof mesoSampleRen;
+                } | undefined;
+                if (mc && mt?.sampleMeso) {
+                    mt.sampleMeso(mc, gx, gy, mesoSampleRen);
+                    const mesoFade = reliefFade(1 - km / 4.5) * (1 - 0.85 * aggr);
+                    mesoDelta = mesoSampleRen.deltaH * mesoFade;
+                    if (km < 1.8 && aggr < 0.5) {
+                        const gMag = Math.hypot(mesoSampleRen.gradX, mesoSampleRen.gradY);
+                        if (gMag > 12) {
+                            const gnx = mesoSampleRen.gradX / gMag, gny = mesoSampleRen.gradY / gMag;
+                            const acrossSlope = x * (-gny) + y * gnx;
+                            const alongSlope = x * gnx + y * gny;
+                            const gully = Math.abs(j2(acrossSlope / 0.85, alongSlope / 3.4));
+                            const gullyCut = (0.35 - gully) * 28 * reliefFade(1 - km / 1.8) * reliefFade((gMag - 12) / 90) * (1 - aggr);
+                            mesoDelta += gullyCut;
+                        }
+                    }
+                }
+            }
+            // L3 干旱盆地风成沙丘（由干风矢量与沙源供给共同驱动）
+            let duneDelta = 0;
+            if (km < 2.5 && sand > 0.15 && aggr > 0.3) {
+                const windMag = Math.hypot(aeolX, aeolY);
+                if (windMag > 0.12) {
+                    const wx = aeolX / windMag, wy = aeolY / windMag;
+                    const phase = (x * wx + y * wy) / 1.6 + 0.65 * n2Ren(x / 6.5, y / 6.5);
+                    const sWave = Math.sin(phase * Math.PI * 2);
+                    const asym = sWave + 0.28 * Math.sin(phase * Math.PI * 4 - 0.6);
+                    duneDelta = asym * 14 * sand * aggr * reliefFade(1 - km / 2.5) * Math.min(1, windMag);
+                }
+            }
             const headroom = e - floor;
-            return e + Math.max(-0.75 * headroom, d * strength * fade * reliefFade(headroom / 130));
+            let delta = (d * scale + mesoDelta + fanDelta + duneDelta) * strength * reliefFade(headroom / 130);
+            if (delta > 0) {
+                const capBlend = reliefFade((e - 4600) / 1200);
+                if (capBlend > 0) {
+                    const cap = Math.max(160, (PRen.maxE || 6000) + 400 - e);
+                    const capped = delta * cap / (delta + cap);
+                    delta += (capped - delta) * capBlend;
+                }
+            }
+            return e + Math.max(-0.75 * headroom, delta);
         }
         G.Noise.setCoastScale(cellKmRen);
         // 地形 v2 的海岸（新世界）；旧存档为 v1；编辑器与上传图纸的海岸是作者画定的，不加扭曲。
@@ -197,7 +299,7 @@
         };
         const tmpC = [0, 0, 0], acc = [0, 0, 0];
         // 国家 / 实际治理 / 省份：使用全分辨率细化疆界（与矢量国界、省界完全一致）
-        const FULL: any = { country: 1, govern: 1, province: 1, heritage: 1, poi: 1, atlas: 1, system: 1, dejure: 1 };
+        const FULL: Record<string, number> = { country: 1, govern: 1, province: 1, heritage: 1, poi: 1, atlas: 1, system: 1, dejure: 1 };
         // 法理疆域：全分辨率区块编号图上的最高法理头衔；有国家而无法理头衔的土地画浅灰褐，无主之地沿用部族 / 荒野底色
         const DJ_NONE = hexRen('#e4ddcf');
         const dejureCol = (f: number, out: any, A?: any) => {

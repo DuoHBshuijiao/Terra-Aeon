@@ -144,7 +144,7 @@
             return true;
         };
     }
-    function magicTide(M: any, y: number, season: number) {
+    function magicTide(M: { settings: { flow?: string } }, y: number, season: number) {
         if (M.settings.flow !== 'tide') return 1;
         const phase = season * Math.PI / 2;
         return 1 + 0.26 * Math.sin(phase) * Math.cos(Math.PI * y) +
@@ -153,7 +153,7 @@
     const RAMPS = {
         magic: lut([[0,'#11182f'], [19,'#30275e'], [35,'#574594'], [48,'#3666a2'],
             [60,'#188c9b'], [73,'#5ec8be'], [88,'#f4ca77'], [100,'#fff4d1']], 0, 100),
-        land: lut([[0, '#a9d18a'], [150, '#bcd98f'], [450, '#dfe29c'], [900, '#efd796'], [1500, '#e6b878'], [2200, '#d09062'], [3000, '#ae7452'], [3900, '#94705e'], [4800, '#d9d2cc'], [5600, '#f7f5f2']], 0, 6000),
+        land: lut([[0, '#a9d18a'], [150, '#bcd98f'], [450, '#dfe29c'], [900, '#efd796'], [1500, '#e6b878'], [2200, '#d09062'], [3000, '#ae7452'], [3900, '#94705e'], [4800, '#84746b'], [5600, '#726b68']], 0, 6000),
         sea: lut([[-7000, '#86bcdc'], [-4500, '#93c6e2'], [-2500, '#a6d2ea'], [-900, '#b9ddee'], [-180, '#cbe7f3'], [0, '#d7eef6']], -7000, 0),
         agri: lut([[0, '#f6f1df'], [0.2, '#e9d697'], [0.45, '#bfbe69'], [0.7, '#739844'], [1, '#366539']], 0, 1),
         habit: lut([[0, '#f2ece4'], [0.2, '#d5ded5'], [0.45, '#9fcabf'], [0.7, '#559d98'], [1, '#236268']], 0, 1),
@@ -227,7 +227,7 @@
     // 计曲线改为每 6 层一条，粗线位置与旧版相同，其间加密细线
     const CONTOUR_MAJOR = 6;
     function contourLevels(maxElevation: number = 6000, n: number = 35) {
-        return Array.from({ length: n }, (_: any, i: number) => {
+        return Array.from({ length: n }, (_: unknown, i: number) => {
             const t = (i + 1) / (n + 1);
             return Math.max(5, Math.round(maxElevation * t * t));
         });

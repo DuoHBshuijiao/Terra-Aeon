@@ -30,11 +30,11 @@ declare const edit: any;
             const classColors = topic === 'koppen' ? KC : topic === 'biome' ? BC : topic === 'soil' ? SC : pal[blendTopic];
             const colorsRen = topic === 'soil' ? soilSampler(classes, SC, WRen, HRen, elevRenB, seasonLake, n2Ren, s) :
               classes ? classSampler(classes, classColors, WRen, HRen, elevRenB, seasonLake, influenceRen ? WILD : null) : null;
-            const ST = analytical ? thematicStyle : (STYLES as any)[aux.style] || STYLES.default, CROSSD = ST.crossDeep ? hexRen(ST.crossDeep) : null, lakeDF = ST.lakeDepth ? (waterRen?.depth || lakeDFget()) : null, CROSS = ST.cross ? hexRen(ST.cross) : null, LKR = ST.lakeDepth || null, COASTA = ST.coastA || 0.9, LEC = ST.lakeEdge ? hexRen(ST.lakeEdge) : [92, 140, 176], LEA = ST.lakeEdgeA || 0.75, CTA = ST.contourA ?? 1, GLOWC: any = ST.glow ? hexRen(ST.glow) : null, GLOWF = GLOWC ? glowField() : null, SHMIN = ST.shMin || 0.55, SHMAX = ST.shMax || 1.2, LINEK = Math.max(1, Math.min(6, +aux.lineK || 1)), LANDR = ST.land || RAMPS.land, SEAR = ST.sea || RAMPS.sea, LAKEC = ST.lake ? hexRen(ST.lake) : LAKE, COASTC = ST.coast ? hexRen(ST.coast) : COAST, SHK = ST.shade || 0.62, BG = ST.bg ? hexRen(ST.bg) : [236, 242, 245];
+            const ST = analytical ? thematicStyle : (STYLES as any)[aux.style] || STYLES.default, CROSSD = ST.crossDeep ? hexRen(ST.crossDeep) : null, lakeDF = ST.lakeDepth ? (waterRen?.depth || lakeDFget()) : null, CROSS = ST.cross ? hexRen(ST.cross) : null, LKR = ST.lakeDepth || null, COASTA = ST.coastA || 0.9, LEC = ST.lakeEdge ? hexRen(ST.lakeEdge) : [92, 140, 176], LEA = ST.lakeEdgeA || 0.75, CTA = ST.contourA ?? 1, GLOWC: number[] | null = ST.glow ? hexRen(ST.glow) : null, GLOWF = GLOWC ? glowField() : null, SHMIN = ST.shMin || 0.55, SHMAX = ST.shMax || 1.2, LINEK = Math.max(1, Math.min(6, +aux.lineK || 1)), LANDR = ST.land || RAMPS.land, SEAR = ST.sea || RAMPS.sea, LAKEC = ST.lake ? hexRen(ST.lake) : LAKE, COASTC = ST.coast ? hexRen(ST.coast) : COAST, SHK = ST.shade || 0.62, BG = ST.bg ? hexRen(ST.bg) : [236, 242, 245];
             // 综合地图：群系水彩表；人文叠图（不透明度 humA）把底图褶成暖灰并以正片叠底叠上人文颜色
             const compo = topic === 'compo', dprK = compo ? Math.max(1, Math.min(3, aux.dpr || 1)) : 1, bioT = compo ? table('compoBio') : null;
             let HLRen: any = null;
-            const humEnabled = compo && (HUM_OK as any)[aux.hum] && aux.humA > 0.001;
+            const humEnabled = compo && typeof aux.hum === 'string' && Object.prototype.hasOwnProperty.call(HUM_OK, aux.hum) && aux.humA > 0.001;
             const humT = humEnabled && !colorsRen ? table(aux.hum === 'dejure' && aux.djRoot && Cv.dejureRootF ? 'dejureRoot' : aux.hum) : null, humA = humEnabled ? Math.min(1, aux.humA) : 0, humCrisp = !!(humT && FULL[aux.hum] && Cv.countryF && humT.lab);
             if (humT && humCrisp) {
                 HLRen = new Int32Array(w * hRen).fill(-9);
@@ -215,8 +215,18 @@ declare const edit: any;
                 return { height, lake };
             }
             const outRen = new Uint8ClampedArray(w * hRen * 4), surfaceRen = req.surfaceMask ? new Uint8ClampedArray(w * hRen * 4) : null;
-            const lx = -0.5, ly = -0.5, lz = 0.7071, Z = 12 * Math.pow(Math.min(1, Math.max(0.04, s)), 0.6) * (aux.relief || 1);
-            const isHuman = ({ country: 1, province: 1, culture: 1, species: 1, language: 1, religion: 1, govern: 1, heritage: 1, poi: 1, system: 1, dejure: 1 } as any)[topic];
+            const lx = -0.5, ly = -0.5, lz = 0.7071, lx2 = 0.34, ly2 = -0.68, lz2 = 0.6495, Z = 12 * Math.pow(Math.min(1, Math.max(0.04, s)), 0.6) * (aux.relief || 1);
+            const snowLineField: Float32Array | undefined = ClRen.snowLine;
+            const pannField: Float32Array | undefined = ClRen.Pann;
+            const snowSlopeRetention = (deg: number): number => {
+                if (deg <= 15) return 1;
+                if (deg <= 30) return 1 - 0.10 * reliefFade((deg - 15) / 15);
+                if (deg <= 40) return 0.90 - 0.25 * reliefFade((deg - 30) / 10);
+                if (deg <= 50) return 0.65 - 0.30 * reliefFade((deg - 40) / 10);
+                if (deg <= 65) return 0.35 - 0.25 * reliefFade((deg - 50) / 15);
+                return Math.max(0.03, 0.10 - 0.07 * reliefFade((deg - 65) / 15));
+            };
+            const isHuman = topic === 'country' || topic === 'province' || topic === 'culture' || topic === 'species' || topic === 'language' || topic === 'religion' || topic === 'govern' || topic === 'heritage' || topic === 'poi' || topic === 'system' || topic === 'dejure';
             const zoomR = WRen / (s * 1400), lfOn = aux.landform !== false && zoomR >= 2.2 && topic !== 'plates' && topic !== 'compo' && !ST.political;
             const polT = ST.political && topic === 'terrain' && Cv.countryF ? table('atlas') : null; // 政区图：底图陆地改用国家粉彩
             // 原版地貌面状图式：8×8 短线纹（屏幕像素对齐，跨瓦片连续）
@@ -227,8 +237,9 @@ declare const edit: any;
             for (let py = 0; py < hRen; py++) {
                 const gy = gyA[py], inMap = gy >= 0 && gy < HRen;
                 if (colorsRen && inMap) colorsRen.setRow(gy);
-                const latR = (90 - gy / HRen * 180) * Math.PI / 180, cl = Math.max(0.05, Math.cos(latR));
+                const latR = (90 - gy / HRen * 180) * Math.PI / 180, cl = Math.max(0.05, Math.cos(latR)), sinLat = Math.sin(latR);
                 const pxKmX = s * cellKmRen * cl, pxKmY = s * cellKmRen;
+                const cellM = Math.max(10, Math.sqrt(pxKmX * pxKmY) * 1000);
                 const tide = magic ? magicTide(magic, gy / HRen, season) : 1;
                 const Ys = Math.floor(gy / s), rpW = rowP(gy, WRen, HRen), rpC = rowP(gy, cWRen, cHRen), rpV = rowP(gy, vW, vH);
                 for (let px = 0; px < w; px++) {
@@ -388,16 +399,95 @@ declare const edit: any;
                             if (forest(gx,gy,tint)) [r,g,b]=tint;
                         }
                         // 附庸不再画斜纹：同色系已能看出宗藩关系
+                        // 局部几何：从最终高程场 er 计算真实坡度、坡向与曲率，供微地形积雪与统一多向晕渲共用
+                        let dzdx = 0, dzdy = 0, slopeDeg = 0, warmAspect = 0, curv = 0, nx = 0, ny = 0;
+                        if (aux.elev !== false || aux.snow) {
+                            const el = Math.max(0, px > 0 ? er[o - 1] : e);
+                            const erR = Math.max(0, px < w - 1 ? er[o + 1] : e);
+                            const eu = Math.max(0, py > 0 ? er[o - w] : e);
+                            const ed = Math.max(0, py < hRen - 1 ? er[o + w] : e);
+                            const e0 = Math.max(0, e);
+                            const dxM = (px > 0 && px < w - 1 ? 2000 : 1000) * pxKmX;
+                            const dyM = (py > 0 && py < hRen - 1 ? 2000 : 1000) * pxKmY;
+                            dzdx = (erR - el) / dxM;
+                            dzdy = (ed - eu) / dyM;
+                            const gradSq = dzdx * dzdx + dzdy * dzdy;
+                            const gradMag = Math.sqrt(gradSq);
+                            slopeDeg = Math.atan(gradMag) * 57.2957795;
+                            // 表面法向水平分量：北半球朝南坡（eu > ed, dzdy < 0）ny > 0 受阳更暖、抬高雪线；南半球相反
+                            const invNorm = 1 / Math.sqrt(gradSq + 1);
+                            nx = -dzdx * invNorm;
+                            ny = -dzdy * invNorm;
+                            warmAspect = ny * sinLat;
+                            const curvM = e0 - 0.25 * (el + erR + eu + ed);
+                            curv = Math.max(-1, Math.min(1, curvM / Math.max(35, cellM * 0.14)));
+                        }
+                        // L1 气流与沉积调制（若已初始化地貌控制场）
+                        let windSnowShift = 0, plainCalm = 1;
+                        const gp08 = ensureGeomorph();
+                        if (gp08) {
+                            const mod = G.GeomorphFields as GeomorphFieldsApi;
+                            mod.sampleFields(gp08, gx, gy, geoSampleRen);
+                            const windFace = nx * (-geoSampleRen.wetWindX) + ny * (-geoSampleRen.wetWindY);
+                            windSnowShift = -(windFace * 220 + geoSampleRen.orographicWet * 240);
+                            plainCalm = 1 - 0.85 * geoSampleRen.aggradation;
+                        }
+                        // 微地形积雪：在光照前混入反照率，使积雪与裸岩共用同一套山体阴影
+                        let snowMix = 0;
+                        if (aux.snow) {
+                            let amt: number;
+                            if (seasonal) {
+                                amt = Math.max(bilinR(ClRen.snow, gx, rpW, WRen) >= 1.5 ? 0.86 : 0, 0.34 * Math.min(1, Math.max(0, (-1 - temp) / 4)));
+                            }
+                            else {
+                                amt = bilinR(snowField, gx, rpW, WRen);
+                            }
+                            if (snowLineField) {
+                                const sl = bilinR(snowLineField, gx, rpW, WRen);
+                                if (Number.isFinite(sl)) {
+                                    const effSL = sl + warmAspect * 750 + curv * 180 + windSnowShift;
+                                    const relH = Math.max(0, e) - effSL;
+                                    if (amt > 0.34) {
+                                        // 终年积雪/冰川按最终高程相对有效雪线调制：深切河谷露出暗谷底，山脊保留清晰雪线
+                                        const cap = reliefFade((relH + 220) / 520);
+                                        amt = amt * (0.12 + 0.88 * cap) * (relH < -280 ? reliefFade((relH + 520) / 240) : 1);
+                                    } else if (relH > 0) {
+                                        // 湿润山区中局部抬升超过有效雪线的新峰顶可形成清晰雪帽；干旱裸岩高原不强行覆雪
+                                        const wetEnough = amt > 0.02 || (!pannField || bilinR(pannField, gx, rpW, WRen) > 120);
+                                        if (wetEnough) {
+                                            const localCap = 0.86 * reliefFade(relH / 320);
+                                            if (localCap > amt) amt = localCap;
+                                        }
+                                    }
+                                }
+                            }
+                            if (amt > 0.01) {
+                                // 风吹重分布（凸脊略吹散、凹谷略积聚）与陡坡滑落（悬崖裸露深色岩石）
+                                amt *= Math.max(0.75, Math.min(1.18, 1 - curv * 0.16));
+                                amt *= snowSlopeRetention(slopeDeg);
+                            }
+                            if (amt > 0.01) {
+                                const glacial = realms && realms.surface.zone[(gy | 0) * WRen + (gx | 0)] === 3;
+                                snowMix = Math.min(0.92, amt) * (glacial ? 1 - 0.82 * bilinR(realms.surface.strength, gx, rpW, WRen) / 255 : 1);
+                                const sr = compo ? 246 : 248, sg = compo ? 245 : 250, sb = compo ? 240 : 252;
+                                r += (sr - r) * snowMix;
+                                g += (sg - g) * snowMix;
+                                b += (sb - b) * snowMix;
+                            }
+                        }
+                        // 统一多向晕渲 + 曲率环境光遮蔽 + 积雪冷暖光影（作用于裸岩与积雪）
                         if (aux.elev !== false) {
-                            const xl = px > 0 ? er[o - 1] : e, xr = px < w - 1 ? er[o + 1] : e, yu = py > 0 ? er[o - w] : e, yd = py < hRen - 1 ? er[o + w] : e;
-                            // 只增强低山明暗，不改变坡向或高程。
+                            // 只增强低山明暗，沉积平原通过 plainCalm 保持平缓反差。
                             const boost = octs && !faithful && !surveyedRen && !edit && topic === 'terrain'
-                                ? reliefFade(1 - pxKmY / 3) * (1 - reliefFade((e - 2000) / 2700)) * 1.2 : 0;
+                                ? reliefFade(1 - pxKmY / 3) * (1 - reliefFade((e - 2000) / 2700)) * 1.2 * plainCalm : 0;
                             const vertical = Z + boost * (aux.relief || 1);
-                            const sx = (Math.max(0, xr) - Math.max(0, xl)) * vertical / (2000 * pxKmX);
-                            const sy = (Math.max(0, yd) - Math.max(0, yu)) * vertical / (2000 * pxKmY);
+                            const sx = dzdx * vertical;
+                            const sy = dzdy * vertical;
                             const nl = Math.sqrt(sx * sx + sy * sy + 1);
-                            let sh = ((-sx) * lx + (-sy) * ly + lz) / nl / lz;
+                            const sh1 = ((-sx) * lx + (-sy) * ly + lz) / nl / lz;
+                            const sh2 = ((-sx) * lx2 + (-sy) * ly2 + lz2) / nl / lz2;
+                            const ao = curv < 0 ? 1 + curv * 0.12 : 1 + curv * 0.04;
+                            let sh = (sh1 * 0.80 + sh2 * 0.20) * ao;
                             sh = 1 + (sh - 1) * (topic === 'terrain' ? SHK : compo ? 0.78 : 0.4 * SHK / 0.62);
                             if (sh < SHMIN)
                                 sh = SHMIN;
@@ -405,16 +495,41 @@ declare const edit: any;
                                 sh = SHMAX;
                             if (compo) {
                                 const w2 = sh < 1 ? 1 - sh : 0;
-                                r *= sh;
-                                g *= sh * (1 - w2 * 0.06);
-                                b *= sh * (1 - w2 * 0.2);
-                            } // 暖褐阴影：像墨里掺了赭石
+                                const rockK = 1 - snowMix;
+                                const coolSh = w2 * snowMix;
+                                if (sh < 1) {
+                                    r *= sh * (1 - 0.16 * coolSh);
+                                    g *= sh * (1 - w2 * 0.06 * rockK - 0.04 * coolSh);
+                                    b *= sh * (1 - w2 * 0.20 * rockK + 0.14 * coolSh);
+                                } else {
+                                    const rockSh = 1 + (sh - 1) * rockK;
+                                    const litB = Math.min(0.06, (sh - 1) * snowMix * 0.35);
+                                    r = Math.min(255, r * rockSh * (1 + litB * 1.15));
+                                    g = Math.min(254, g * rockSh * (1 + litB * 0.95));
+                                    b = Math.min(250, b * rockSh * (1 + litB * 0.45));
+                                }
+                            } // 暖褐阴影（裸岩）与冰蓝冷影（积雪）
                             else {
                                 if (topic === 'terrain' && !polT && (edit || PRen.terrainImport?.editor || PRen.editedLakes))
                                     sh = reliefLight(sh, Math.max(r, g, b), e);
-                                r *= sh;
-                                g *= sh;
-                                b *= sh;
+                                if (snowMix > 0.01) {
+                                    if (sh < 1) {
+                                        const coolSh = (1 - sh) * snowMix;
+                                        r *= sh * (1 - 0.16 * coolSh);
+                                        g *= sh * (1 - 0.04 * coolSh);
+                                        b *= sh * (1 + 0.14 * coolSh);
+                                    } else {
+                                        const rockSh = 1 + (sh - 1) * (1 - snowMix);
+                                        const litB = Math.min(0.06, (sh - 1) * snowMix * 0.35);
+                                        r = Math.min(255, r * rockSh * (1 + litB * 1.15));
+                                        g = Math.min(254, g * rockSh * (1 + litB * 0.95));
+                                        b = Math.min(250, b * rockSh * (1 + litB * 0.45));
+                                    }
+                                } else {
+                                    r *= sh;
+                                    g *= sh;
+                                    b *= sh;
+                                }
                             }
                         }
                         // 地貌符号：湿地范围、三角洲平原（面状短线纹 + 极淡底色）
@@ -443,28 +558,6 @@ declare const edit: any;
                                     r += (68 - r) * k;
                                     g += (125 - g) * k;
                                     b += (140 - b) * k;
-                                }
-                            }
-                        }
-                        if (aux.snow) {
-                            let amt: number;
-                            if (seasonal) {
-                                amt = Math.max(bilinR(ClRen.snow, gx, rpW, WRen) >= 1.5 ? 0.86 : 0, 0.34 * Math.min(1, Math.max(0, (-1 - temp) / 4)));
-                            }
-                            else
-                                amt = bilinR(snowField, gx, rpW, WRen);
-                            if (amt > 0.01) {
-                                const glacial = realms && realms.surface.zone[(gy|0)*WRen+(gx|0)]===3;
-                                const a = Math.min(0.9, amt)*(glacial ? 1-.82*bilinR(realms.surface.strength,gx,rpW,WRen)/255 : 1);
-                                if (compo) {
-                                    r += (246 - r) * a;
-                                    g += (245 - g) * a;
-                                    b += (240 - b) * a;
-                                }
-                                else {
-                                    r += (250 - r) * a;
-                                    g += (252 - g) * a;
-                                    b += (253 - b) * a;
                                 }
                             }
                         }
@@ -565,7 +658,7 @@ declare const edit: any;
                             whirlpool=paintRealm(gx,gy,rpW,false,tint,e);
                             if (whirlpool) [r,g,b]=tint;
                         }
-                        if (GLOWF) {
+                        if (GLOWF && GLOWC) {
                             const gl = Math.min(1, 2 * bilinR(GLOWF, gx, rpW, WRen));
                             if (gl > 0.002) {
                                 const a = gl * (0.75 + 0.25 * gl);
