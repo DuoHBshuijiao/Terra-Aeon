@@ -536,3 +536,28 @@ export interface KernelProvider {
   onshore: OnshoreExports;
   swater: SWaterExports;
 }
+
+/** meso_buffer 槽位：L2 中尺度 FastScape 河流水力下切与分水岭侵蚀（meso_erode.rs），与 meso-terrain.ts 一致。 */
+export const MesoErodeBuffer = {
+  Elev: 0, // Float32Array（输入初始高程，w×h，如 384×384）
+  Runoff: 1, // Float32Array（输入局地有效径流/可蚀权重）
+  SinkMask: 2, // Uint8Array（1 = 固定 Dirichlet 汇点：L1 干流河道、海洋、湖泊或块外边界）
+  OutElev: 3, // Float32Array（输出侵蚀后高程）
+  OutOrder: 4, // Uint8Array（输出量化 log1p 汇水面积 / 河网级别 0..255）
+} as const;
+
+export interface MesoErodeExports {
+  memory: WebAssembly.Memory;
+  meso_prepare(w: number, h: number): number;
+  meso_buffer(slot: number): number;
+  meso_run(
+    w: number,
+    h: number,
+    iterations: number,
+    kIncision: number,
+    mExp: number,
+    nExp: number,
+    diffCoeff: number,
+    maxDrop: number,
+  ): void;
+}

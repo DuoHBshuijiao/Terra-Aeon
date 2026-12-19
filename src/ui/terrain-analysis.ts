@@ -2,7 +2,8 @@
 declare const Hydro: any;
 declare const AtlasCoastField: any;
 declare const Noise: any;
-declare const Timeline: any;
+declare const Timeline: { bindGradient?: (instance: WebAssembly.Instance) => void; bindGradientFallback?: () => void } | undefined;
+declare const MesoTerrain: { bindMesoErode?: (instance: WebAssembly.Instance) => void; bindMesoErodeFallback?: () => void } | undefined;
 (() => {
   // terrain-analysis/src/kernel.ts
   var BufferSlot = {
@@ -187,6 +188,7 @@ declare const Timeline: any;
         if (typeof Noise !== "undefined" && Noise.bindCoastDt) Noise.bindCoastDt(loaded.instance);
         if (typeof Noise !== "undefined" && Noise.bindCoastProx) Noise.bindCoastProx(loaded.instance);
         if (typeof Hydro !== "undefined" && Hydro.bindRunoff) Hydro.bindRunoff(loaded.instance);
+        if (typeof MesoTerrain !== "undefined" && MesoTerrain.bindMesoErode) MesoTerrain.bindMesoErode(loaded.instance);
         if (typeof Timeline !== "undefined" && Timeline.bindGradient) Timeline.bindGradient(loaded.instance);
         registerTrapTa(ex, () => { if (runtime?.instance?.exports === ex) markFallback(false); });
         runtime = loaded;
@@ -218,6 +220,7 @@ declare const Timeline: any;
     if (typeof Noise !== "undefined" && Noise.bindCoastDtFallback) Noise.bindCoastDtFallback();
     if (typeof Noise !== "undefined" && Noise.bindCoastProxFallback) Noise.bindCoastProxFallback();
     if (typeof Hydro !== "undefined" && Hydro.bindRunoffFallback) Hydro.bindRunoffFallback();
+    if (typeof MesoTerrain !== "undefined" && MesoTerrain.bindMesoErodeFallback) MesoTerrain.bindMesoErodeFallback();
     if (typeof Timeline !== "undefined" && Timeline.bindGradientFallback) Timeline.bindGradientFallback();
     if (typeof AtlasCoastField !== "undefined" && AtlasCoastField.bindFallback) AtlasCoastField.bindFallback();
   }

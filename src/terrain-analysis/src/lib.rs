@@ -11,6 +11,7 @@ mod dt;
 mod erode;
 mod evap;
 mod itcz;
+mod meso_erode;
 mod mexp;
 mod ocean;
 mod onshore;
