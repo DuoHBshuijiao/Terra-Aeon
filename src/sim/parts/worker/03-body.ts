@@ -11,12 +11,23 @@
         progress('地理 · 推演魔法之风与灵脉', 0.861);
         w.M = GWor.MagicField.build(w, magic, magicSeed(w.cfg));
     }
-    // 先用自然水系选址。程序地形只塑形一次，手绘河流在最终地形上汇流。
-    function naturalWorld(P: any, cfg: any, progress: any, earthReference: any, procedural: any) {
+    // 先用自然水系选址。程序地形先经两段式气候-植被回流耦合演化，再求终态气候与水文；手绘河流在最终地形上汇流。
+    function naturalWorld(P: any, cfg: any, progress: (stage: string, f: number) => void, earthReference: any, procedural: boolean) {
         const climate = stageConfig(cfg,'c'), hydro = stageConfig(cfg,'t');
         const sculpt = procedural && cfg.magic?.enabled && cfg.magic.terrain;
-        const K = GWor.Climate.simulate(P, climate, progress);
-        const Cl = GWor.Climate.derive(P, K, climate, progress);
+        let K = GWor.Climate.simulate(P, climate, progress);
+        let Cl = GWor.Climate.derive(P, K, climate, progress);
+        // M2：仅对纯过程生成地形执行两段式气候-植被回流全星演化（地球参考、导入地形与手绘底稿跳过）
+        if (procedural && !earthReference && !cfg.terrainInput && P.upliftRate && P.erodibility && GWor.TerrainEvolve) {
+            progress('地理 · 全星气候耦合演化（上）', 0.81);
+            GWor.TerrainEvolve.evolve(P, Cl, cfg, { steps: 5, finalGlacialPass: false, accumulateOutputs: false });
+            K = GWor.Climate.simulate(P, climate, (s: string, f: number) => progress(s, 0.815 + (f - 0.55) * 0.01));
+            Cl = GWor.Climate.derive(P, K, climate, (s: string, f: number) => progress(s, 0.825 + (f - 0.76) * 0.01));
+            progress('地理 · 全星气候耦合演化（下）', 0.835);
+            GWor.TerrainEvolve.evolve(P, Cl, cfg, { steps: 5, finalGlacialPass: true, accumulateOutputs: true });
+            K = GWor.Climate.simulate(P, climate, (s: string, f: number) => progress(s, 0.84 + (f - 0.55) * 0.01));
+            Cl = GWor.Climate.derive(P, K, climate, (s: string, f: number) => progress(s, 0.85 + (f - 0.76) * 0.01));
+        }
         const Hy = GWor.Hydro.simulate(P, Cl, sculpt && hydro.riverEdits?.length ? { ...hydro, riverEdits: null } : hydro, progress);
         const riverNames = earthReference && applyEarthRivers(P, Hy, earthReference.geo, cfg.radius);
         const fields: any = { P, K, Cl, Hy, cfg };

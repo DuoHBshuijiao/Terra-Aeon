@@ -561,3 +561,39 @@ export interface MesoErodeExports {
     maxDrop: number,
   ): void;
 }
+
+/** global_erode_buffer 槽位：M2 全星耦合演化内核（global_erode.rs），与 terrain-evolve.ts 一致。 */
+export const GlobalErodeBuffer = {
+  Elev: 0, // Float32Array（输入初始高程 m）
+  Uplift: 1, // Float32Array（输入活跃抬升率，古老造山带与克拉通为 0）
+  Erodibility: 2, // Float32Array（输入基岩抗蚀度 K ∈ [0.25, 1.85]）
+  Runoff: 3, // Float32Array（输入气候驱动有效径流）
+  VegProtect: 4, // Float32Array（输入植被保护系数 ∈ [0.25, 1.0]）
+  PaleoGlacial: 5, // Float32Array（输入古冰期冰川包络 ∈ [0, 1]）
+  Evap: 6, // Float32Array（输入干旱蒸发亏缺，驱动内流盆地截留）
+  OutElev: 7, // Float32Array（输出演化后高程 m）
+  OutSediment: 8, // Float32Array（输出累积净沉积厚度 m，供 M5 soil.ts 消费）
+  OutErosionRate: 9, // Float32Array（输出末期净剥蚀率 m，供 M5 soil.ts 消费）
+  OutGlacialErosion: 10, // Float32Array（输出冰蚀强度 m，供 M5 soil.ts 消费）
+} as const;
+
+export interface GlobalErodeExports {
+  memory: WebAssembly.Memory;
+  global_erode_prepare(w: number, h: number): number;
+  global_erode_buffer(slot: number): number;
+  global_erode_run(
+    w: number,
+    h: number,
+    steps: number,
+    cellKm: number,
+    kBase: number,
+    mExp: number,
+    nExp: number,
+    gDep: number,
+    diffBase: number,
+    maxSlopeTan: number,
+    glacialK: number,
+    flexuralR: number,
+    finalGlacialPass: number,
+  ): void;
+}

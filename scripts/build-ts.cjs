@@ -275,6 +275,7 @@ const entries = [
   ["src/sim/admin.ts", "site/engine/core/admin.js"],
   ["src/sim/soil.ts", "site/engine/core/soil.js"],
   ["src/sim/geomorph-fields.ts", "site/engine/core/geomorph-fields.js"],
+  ["src/sim/terrain-evolve.ts", "site/engine/core/terrain-evolve.js"],
   ["src/sim/meso-terrain.ts", "site/engine/core/meso-terrain.js"],
   ["src/sim/ancient-sea.ts", "site/engine/core/ancient-sea.js"],
   ["src/sim/creation-finalize.ts", "site/engine/core/creation-finalize.js"],

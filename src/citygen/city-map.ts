@@ -74,7 +74,7 @@ interface CityMapCreateOptions {
         if (!workerFailed && typeof Worker === 'function') {
             try {
                 if (!worker) {
-                    worker = new Worker(new URL('assets/city-worker.js?build=1711r15', document.baseURI));
+                    worker = new Worker(new URL('assets/city-worker.js?build=1711r16', document.baseURI));
                     worker.onmessage = event => {
                         if (!event.data || typeof event.data !== 'object') return;
                         workerCrashCount = 0;
@@ -1207,9 +1207,9 @@ interface CityMapCreateOptions {
                     return null;
                 return drawLayout(stored, true);
             }
-            catch (error: any) {
+            catch (error: unknown) {
                 if (current === request && !signal?.aborted)
-                    notify('名称保存失败：' + error.message);
+                    notify('名称保存失败：' + (error instanceof Error ? error.message : String(error)));
                 throw error;
             }
         }

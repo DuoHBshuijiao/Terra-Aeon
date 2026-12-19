@@ -30,7 +30,7 @@ interface MapImportScope {
         }
         return m.invert ? histogram[Math.ceil(m.seaGray)] : d.gray.length - histogram[Math.floor(m.seaGray) + 1];
     }
-    function state(st: any) {
+    function state(st: { terrainInput?: unknown }) {
         let d = drafts.get(st);
         if (!d) {
             d = { input: st.terrainInput || null, gray: null, pending: false, failed: false, message: '', serial: 0 };
@@ -78,7 +78,7 @@ interface MapImportScope {
         if (!(file instanceof Blob) || !file.size || file.size > 128 * 1024 * 1024)
             return Promise.reject(new Error('请选择 128 MB 以内的图片。'));
         return new Promise<any>((resolve, reject) => {
-            const worker = new Worker('app/image-import-worker.js?build=1711r15');
+            const worker = new Worker('app/image-import-worker.js?build=1711r16');
             let finished = false;
             const done = (error?: unknown, value?: unknown) => { if (finished)
                 return; finished = true; worker.terminate(); signal?.removeEventListener('abort', abort); error ? reject(error) : resolve(value); };
@@ -390,7 +390,7 @@ interface MapImportScope {
             }
         }
     }
-    function validateForGenerate(st: unknown, container: Element) {
+    function validateForGenerate(st: { terrainInput?: unknown }, container: Element) {
         const d = state(st);
         if (!d.pending && !d.failed) {
             if (!d.input) return true;

@@ -10,6 +10,7 @@ mod cost;
 mod dt;
 mod erode;
 mod evap;
+mod global_erode;
 mod itcz;
 mod meso_erode;
 mod mexp;

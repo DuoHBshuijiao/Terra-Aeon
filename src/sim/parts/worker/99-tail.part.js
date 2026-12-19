@@ -49,6 +49,7 @@
                         tryBind(GWor.Climate, 'bindSeasonalWater', 'bindSeasonalWaterFallback');
                         tryBind(GWor.Hydro, 'bindRunoff', 'bindRunoffFallback');
                         tryBind(GWor.MesoTerrain, 'bindMesoErode', 'bindMesoErodeFallback');
+                        tryBind(GWor.TerrainEvolve, 'bindGlobalErode', 'bindGlobalErodeFallback');
                     });
                 await nativeReady;
             }
@@ -81,6 +82,7 @@
                 if (GWor.Climate && GWor.Climate.bindSeasonalWaterFallback) GWor.Climate.bindSeasonalWaterFallback();
                 if (GWor.Hydro.bindRunoffFallback) GWor.Hydro.bindRunoffFallback();
                 if (GWor.MesoTerrain && GWor.MesoTerrain.bindMesoErodeFallback) GWor.MesoTerrain.bindMesoErodeFallback();
+                if (GWor.TerrainEvolve && GWor.TerrainEvolve.bindGlobalErodeFallback) GWor.TerrainEvolve.bindGlobalErodeFallback();
                 nativeReady = Promise.resolve();
             }
             handle(data, (m, t) => self.postMessage(m, t || []));
