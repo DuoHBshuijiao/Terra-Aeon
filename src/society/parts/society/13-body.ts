@@ -461,50 +461,61 @@
                         }
                     }
                     const laneCnt = new Uint16Array(N), laneDirX = new Float32Array(N), laneDirY = new Float32Array(N);
-                    const seaStepMul = (i: any, j: any, y: any, d: any, seasonMode: any, isLake: any) => {
+                    // 洋流/季风/离岸阻力在本次海运网络内只依赖 (i, d, seasonMode)，按需缓存 64 位基础乘数，
+                    // 与航道汇流 bundle 分离，保持与原式 flowMul * reef * openPen * bundle 逐位一致。
+                    const seaBaseMul1 = hasWeather ? new Float64Array(N * 8) : null;
+                    const seaBaseMul3 = hasWeather ? new Float64Array(N * 8) : null;
+                    const seaStepMul = (i: number, j: number, y: number, d: number, seasonMode: number, isLake: boolean) => {
                         if (isLake || !hasWeather) {
                             const cf = dCoast[j] <= 1 ? 1.25 : 0.96;
                             return cf * (laneCnt[j] ? 0.7 : 1);
                         }
                         const hx = stepHeadingX[y * 8 + d], hy = stepHeadingY[y * 8 + d];
-                        const cu = 0.5 * (curX[i] + curX[j]), cv = 0.5 * (curY[i] + curY[j]);
-                        const cAlong = cu * hx + cv * hy;
-                        const cNorm = clampSoc(cAlong / 0.46, -1.75, 1.95);
-                        const curMul = Math.exp(-shipEra.curWeight * cNorm);
-                        const wx = seasonMode === 1 ? 0.5 * (w1X[i] + w1X[j]) : 0.5 * (w3X[i] + w3X[j]);
-                        const wy = seasonMode === 1 ? 0.5 * (w1Y[i] + w1Y[j]) : 0.5 * (w3Y[i] + w3Y[j]);
-                        const wAlong = wx * hx + wy * hy, wSpd = Math.hypot(wx, wy);
-                        const wNorm = clampSoc(wAlong / 8.2, -1.55, 1.55);
-                        const calmPen = shipEra.calmPen > 0 && wSpd < 2.6 ? 1 + shipEra.calmPen * (1 - wSpd / 2.6) : 1;
-                        const stormPen = shipEra.stormPen > 0 && wSpd > 14 && wAlong < -1.5 ? 1 + shipEra.stormPen * (wSpd - 14) : 1;
-                        const windMul = Math.exp(-shipEra.windWeight * wNorm) * calmPen * stormPen;
-                        const flowMul = clampSoc(curMul * windMul, shipEra.flowMin, shipEra.flowMax);
-                        // 时代决定远洋能力：青铜/古典时代船只忌惮深海离岸；大航海时代借顺风洋流放开远洋；近现代蒸汽轮无惧无风带与深海
-                        const reef = dCoast[j] <= 1 ? (shipEra.tier <= 1 ? 1.12 : 1.26) : 1;
-                        let openPen = shipEra.openDeepMul;
-                        if (shipEra.openPenBase > 0 && dCoast[j] > shipEra.openCoastBand) {
-                            const extraOff = Math.min(18, dCoast[j] - shipEra.openCoastBand);
-                            if (shipEra.tier <= 1) {
-                                // 早期桨帆船离岸即大幅增阻，仅在顺风季风海区略微缓解
-                                const relief = flowMul < 0.78 ? 0.65 : 1;
-                                openPen = 1 + shipEra.openPenBase * extraOff * relief;
+                        const cache = seasonMode === 1 ? seaBaseMul1! : seaBaseMul3!;
+                        const eIdx = i * 8 + d;
+                        let base = cache[eIdx];
+                        if (base === 0) {
+                            const cu = 0.5 * (curX[i] + curX[j]), cv = 0.5 * (curY[i] + curY[j]);
+                            const cAlong = cu * hx + cv * hy;
+                            const cNorm = clampSoc(cAlong / 0.46, -1.75, 1.95);
+                            const curMul = Math.exp(-shipEra.curWeight * cNorm);
+                            const wx = seasonMode === 1 ? 0.5 * (w1X[i] + w1X[j]) : 0.5 * (w3X[i] + w3X[j]);
+                            const wy = seasonMode === 1 ? 0.5 * (w1Y[i] + w1Y[j]) : 0.5 * (w3Y[i] + w3Y[j]);
+                            const wAlong = wx * hx + wy * hy, wSpd = Math.hypot(wx, wy);
+                            const wNorm = clampSoc(wAlong / 8.2, -1.55, 1.55);
+                            const calmPen = shipEra.calmPen > 0 && wSpd < 2.6 ? 1 + shipEra.calmPen * (1 - wSpd / 2.6) : 1;
+                            const stormPen = shipEra.stormPen > 0 && wSpd > 14 && wAlong < -1.5 ? 1 + shipEra.stormPen * (wSpd - 14) : 1;
+                            const windMul = Math.exp(-shipEra.windWeight * wNorm) * calmPen * stormPen;
+                            const flowMul = clampSoc(curMul * windMul, shipEra.flowMin, shipEra.flowMax);
+                            // 时代决定远洋能力：青铜/古典时代船只忌惮深海离岸；大航海时代借顺风洋流放开远洋；近现代蒸汽轮无惧无风带与深海
+                            const reef = dCoast[j] <= 1 ? (shipEra.tier <= 1 ? 1.12 : 1.26) : 1;
+                            let openPen = shipEra.openDeepMul;
+                            if (shipEra.openPenBase > 0 && dCoast[j] > shipEra.openCoastBand) {
+                                const extraOff = Math.min(18, dCoast[j] - shipEra.openCoastBand);
+                                if (shipEra.tier <= 1) {
+                                    // 早期桨帆船离岸即大幅增阻，仅在顺风季风海区略微缓解
+                                    const relief = flowMul < 0.78 ? 0.65 : 1;
+                                    openPen = 1 + shipEra.openPenBase * extraOff * relief;
+                                }
+                                else if (shipEra.tier === 2) {
+                                    // 中世纪商船可在顺风海区离岸，但仍对大洋深处偏谨慎
+                                    openPen = flowMul < 0.80 ? 1 + shipEra.openPenBase * 0.35 * extraOff : 1 + shipEra.openPenBase * extraOff * clampSoc((flowMul - 0.72) / 0.65, 0.3, 1.15);
+                                }
+                                else {
+                                    // 大航海时代：顺流顺风的远洋不再被离岸惩罚压回海岸
+                                    openPen = flowMul < 0.86 ? shipEra.openDeepMul : 1 + shipEra.openPenBase * Math.min(12, extraOff) * clampSoc((flowMul - 0.82) / 0.65, 0, 1);
+                                }
                             }
-                            else if (shipEra.tier === 2) {
-                                // 中世纪商船可在顺风海区离岸，但仍对大洋深处偏谨慎
-                                openPen = flowMul < 0.80 ? 1 + shipEra.openPenBase * 0.35 * extraOff : 1 + shipEra.openPenBase * extraOff * clampSoc((flowMul - 0.72) / 0.65, 0.3, 1.15);
-                            }
-                            else {
-                                // 大航海时代：顺流顺风的远洋不再被离岸惩罚压回海岸
-                                openPen = flowMul < 0.86 ? shipEra.openDeepMul : 1 + shipEra.openPenBase * Math.min(12, extraOff) * clampSoc((flowMul - 0.82) / 0.65, 0, 1);
-                            }
+                            base = flowMul * reef * openPen;
+                            cache[eIdx] = base;
                         }
                         // 同向干道汇流成束；反向航道不吸附，从而在信风/西风与洋流环流带自然拉开双轨环线
-                        let bundle = 1;
                         if (laneCnt[j] > 0) {
                             const align = laneDirX[j] * hx + laneDirY[j] * hy;
-                            bundle = align > 0.35 ? 0.86 : align < -0.25 ? 1.03 : 0.96;
+                            const bundle = align > 0.35 ? 0.86 : align < -0.25 ? 1.03 : 0.96;
+                            return base * bundle;
                         }
-                        return flowMul * reef * openPen * bundle;
+                        return base;
                     };
                     // 1) 按洋流/季风航道亲和度做海上成本 Voronoi，发现自然通航邻接
                     const label = new Int32Array(N).fill(-1), dist = new Float64Array(N).fill(Infinity), pred = new Int32Array(N).fill(-1), hp = new (Heap as any)(N);

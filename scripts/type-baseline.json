@@ -452,9 +452,6 @@
       "colonAny": 108,
       "arrayAny": 4
     },
-    "src/society/navigation-overland.ts": {
-      "colonAny": 26
-    },
     "src/society/navigation.ts": {
       "colonAny": 113
     },
@@ -642,7 +639,7 @@
     },
     "src/society/parts/society/13-body.ts": {
       "suppressIgnore": 1,
-      "colonAny": 147,
+      "colonAny": 141,
       "genericAny": 17,
       "arrayAny": 11,
       "asAny": 4
