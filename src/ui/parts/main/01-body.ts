@@ -57,8 +57,8 @@
         return (category === 0 ? `≤ ${limits[0]}` : category === 4 ? `≥ ${limits[3]}` : `${limits[category - 1]}–${limits[category]}`) + ' 人/km²';
     };
     const cultureOwnerMain = (d: any, c: any) => d.species.find((s: any) => s.id === c.species)?.label || '未指定种族';
-    const topicKinds: any = { country: '国家', province: '省份', culture: '文明', language: '语言', religion: '宗教', species: '种族' };
-    const topicKind = (topic: any) => topic === 'govern' || topic === 'system' ? 'country' : topic;
+    const topicKinds: Record<string, string> = { country: '国家', province: '省份', culture: '文明', language: '语言', religion: '宗教', species: '种族' };
+    const topicKind = (topic: string) => topic === 'govern' || topic === 'system' ? 'country' : topic;
     const topicItems = (d: any, kind: any) => kind === 'species' ? d.species : (d.mapTables[NAME_SRC[kind]] || d[NAME_SRC[kind]]);
     // 法定身份取自国家本身，地图上的地方分布（含独立重摇）与历史人口构成分别展示。
     function countryFacts(d: any, k: any) {
@@ -365,7 +365,7 @@
             toastMain(error.message, 9000);
     }
     function startWorker() {
-        worker = new Worker('core/worker.js?build=1711r13');
+        worker = new Worker('core/worker.js?build=1711r14');
         worker.onmessage = (e: MessageEvent) => onMsg(e.data);
         worker.onerror = (e: ErrorEvent) => failWorkerPending(new Error('推演线程失败：' + (e.message || '未知错误')));
         worker.onmessageerror = () => failWorkerPending(new Error('推演线程消息反序列化失败'));

@@ -722,14 +722,22 @@
                 let n1: number;
                 let n2: number;
                 if (strikeField || (strikeCos2Field && strikeSin2Field)) {
-                    const cellIdx =
-                        Math.min(H - 1, Math.max(0, Math.floor(gy))) * W +
-                        (Math.floor(gx) % W + W) % W;
-                    const theta = strikeField
-                        ? (strikeField[cellIdx] ?? 0)
-                        : 0.5 * Math.atan2(strikeSin2Field![cellIdx] ?? 0, strikeCos2Field![cellIdx] ?? 127);
-                    const cs = Math.cos(theta) * 0.12;
-                    const sn = Math.sin(theta) * 0.12;
+                    let cs = 0;
+                    let sn = 0;
+                    if (strikeField) {
+                        const theta = sampleGridBilinear(strikeField, W, H, gx, gy);
+                        cs = Math.cos(theta) * 0.12;
+                        sn = Math.sin(theta) * 0.12;
+                    } else {
+                        const c2 = sampleGridBilinear(strikeCos2Field!, W, H, gx, gy) * (1 / 127);
+                        const s2 = sampleGridBilinear(strikeSin2Field!, W, H, gx, gy) * (1 / 127);
+                        const conf = Math.min(1, Math.hypot(c2, s2));
+                        if (conf > 1e-3) {
+                            const theta = 0.5 * Math.atan2(s2, c2);
+                            cs = Math.cos(theta) * 0.12 * conf;
+                            sn = Math.sin(theta) * 0.12 * conf;
+                        }
+                    }
                     n1 =
                         0.55 * periodicNoise2(gx + cs, gy + sn, 2, W, seed ^ 0x51f15e) +
                         0.45 * periodicNoise2(gx - cs, gy - sn, 2, W, seed ^ 0x51f15e);

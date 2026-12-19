@@ -705,8 +705,10 @@ interface GeomorphFieldsScope {
             }
             const cm = Math.hypot(c2, s2);
             if (cm > 1e-6) {
-                strikeCos2[i] = toI8(c2 / cm);
-                strikeSin2[i] = toI8(s2 / cm);
+                // 保留方向置信度：弱坡/平缓区平滑衰减到 (0, 0)，避免放大噪声并在单格内产生相位奇点
+                const conf = smoothstep(0.05, 0.45, cm);
+                strikeCos2[i] = toI8((c2 / cm) * conf);
+                strikeSin2[i] = toI8((s2 / cm) * conf);
             }
 
             const slopeFactor = smoothstep(2.0, 22.0, slope[i]);

@@ -22,7 +22,7 @@
     /** 精细地形与水面（先地形后城市）：dem 地面、wd 离水距离（水中为负）、rd 离河距离 */
     fine: any = null;
     declare hasSnow: boolean;
-    declare freshD: any;
+    declare freshD: Float32Array;
     declare landscape: any;
     declare hearth: any;
     constructor(input: any) {
@@ -351,7 +351,7 @@
   function ensureTownPathKernel() {
     townPathReady ??= (async () => {
       try {
-        const wasmUrl = new URL('../app/terrain-analysis.wasm?build=1711r13', self.location.href);
+        const wasmUrl = new URL('../app/terrain-analysis.wasm?build=1711r14', self.location.href);
         const res = await fetch(wasmUrl);
         if (!res.ok) throw new Error('WASM HTTP ' + res.status);
         let loaded: WebAssembly.WebAssemblyInstantiatedSource | undefined;

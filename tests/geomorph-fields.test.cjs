@@ -437,3 +437,21 @@ test('Zero-allocation out object reuse and non-finite/pole input safety', () => 
     assert.strictEqual(retFan, fanOut, 'sampleFanDelta should reuse provided out object');
     assert.ok(Number.isFinite(fanOut.lift) && Number.isFinite(fanOut.channelCut) && Number.isFinite(fanOut.fanMask));
 });
+
+test('Flat terrain without tectonic boundary keeps strike confidence near zero', () => {
+    const W = 32;
+    const H = 16;
+    const N = W * H;
+    const elev = new Float32Array(N).fill(400);
+    // Tiny numerical jitter (0.1 m) should not be amplified into unit-length strike vectors
+    for (let i = 0; i < N; i++) {
+        elev[i] += ((i * 37) % 11) * 0.01;
+    }
+    const pack = GeomorphFields.build({
+        P: { W, H, elev },
+        cfg: { radius: 6371, seed: 7 }
+    });
+    const s = GeomorphFields.sampleFields(pack, 16.5, 8.5);
+    const mag = Math.hypot(s.strikeCos2, s.strikeSin2);
+    assert.ok(mag < 0.05, `Flat terrain should decay strike confidence near zero, got ${mag}`);
+});

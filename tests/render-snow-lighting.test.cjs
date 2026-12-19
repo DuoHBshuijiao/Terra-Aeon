@@ -263,3 +263,58 @@ test('high-altitude upland relief retains sharp alpine amplitude and stays align
         assert.ok(Math.abs(height[i] - point) < 0.01, `height mismatch: ${height[i]} vs ${point}`);
     }
 });
+
+test('rotating strike around an isolated mountain peak at large global coordinates stays free of aliasing stripes', () => {
+    const G = {};
+    const ctx = { console };
+    ctx.self = G;
+    ctx.globalThis = G;
+    vm.createContext(ctx);
+    for (const f of [
+        'noise-core.js',
+        'noise.js',
+        'climate.js',
+        'soil.js',
+        'hydro.js',
+        'geomorph-fields.js',
+        'meso-terrain.js',
+        'render.js'
+    ]) {
+        vm.runInContext(fs.readFileSync(path.join(CORE, f), 'utf8'), ctx);
+    }
+
+    const W = 64;
+    const H = 32;
+    const w = makeWorld(W, H, 6371);
+    // Conical peak near x = 44 (global x ~ 27,500 km) so strike rotates 360 deg around the summit
+    for (let y = 0; y < H; y++) {
+        for (let x = 0; x < W; x++) {
+            const dx = x - 44;
+            const dy = y - 16;
+            const h = 300 + 6200 * Math.exp(-(dx * dx + dy * dy) / 14);
+            w.P.elev[y * W + x] = h;
+            w.Hy.lakeRel[y * W + x] = h;
+        }
+    }
+    const R = G.Render.create(w);
+    // Zoomed-in tile across the summit (s = 1/32 => ~19.5 km/px? Actually cellKm = 625 km, s = 1/200 => ~3.1 km/px)
+    const s = 1 / 200;
+    const req = { x0: 43.2, y0: 15.2, s, w: 64, h: 64, pad: 1, topic: 'terrain', field: 'height' };
+    const { height } = R.render(req);
+
+    // Measure pixel-to-pixel height gradient; global-origin rotation bug produced > 800 m jumps over ~3 km
+    let maxStep = 0;
+    let sumStep = 0;
+    let count = 0;
+    for (let y = 0; y < req.h; y++) {
+        for (let x = 1; x < req.w; x++) {
+            const d = Math.abs(height[y * req.w + x] - height[y * req.w + x - 1]);
+            if (d > maxStep) maxStep = d;
+            sumStep += d;
+            count++;
+        }
+    }
+    const meanStep = sumStep / count;
+    assert.ok(maxStep < 260, `expected smooth relief without strike-rotation spikes, got maxStep=${maxStep.toFixed(1)} m`);
+    assert.ok(meanStep < 55, `expected realistic mean pixel step < 55 m, got ${meanStep.toFixed(1)} m`);
+});

@@ -14,7 +14,7 @@ interface CityMapCreateOptions {
     container: SVGElement;
     worldId?: string;
     gridDigest: string;
-    loadCity: (place: any, options: any) => Promise<any>;
+    loadCity: (place: any, options: unknown) => Promise<any>;
     names?: { applyLabels: (container: Element) => void };
 }
 (() => {
@@ -74,7 +74,7 @@ interface CityMapCreateOptions {
         if (!workerFailed && typeof Worker === 'function') {
             try {
                 if (!worker) {
-                    worker = new Worker(new URL('assets/city-worker.js?build=1711r13', document.baseURI));
+                    worker = new Worker(new URL('assets/city-worker.js?build=1711r14', document.baseURI));
                     worker.onmessage = event => {
                         if (!event.data || typeof event.data !== 'object') return;
                         workerCrashCount = 0;

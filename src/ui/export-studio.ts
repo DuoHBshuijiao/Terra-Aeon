@@ -52,7 +52,7 @@
         declare h: number;
         declare bpp: number;
         declare rowBytes: number;
-        declare prev: Uint8Array;
+        declare prev: Uint8Array | Uint8ClampedArray;
         declare head: Uint8Array[];
         declare writer: any;
         declare out: Uint8Array[];
@@ -89,7 +89,7 @@
         // rows 行原始像素（无滤波字节）；统一用 Up 滤波
         async write(raw: Uint8Array | Uint8ClampedArray, rows: number): Promise<void> {
             const rb = this.rowBytes, buf = new Uint8Array(rows * (rb + 1));
-            let prev: any = this.prev;
+            let prev: Uint8Array | Uint8ClampedArray = this.prev;
             for (let r = 0; r < rows; r++) {
                 const row = raw.subarray(r * rb, (r + 1) * rb), o = r * (rb + 1);
                 buf[o] = 2;
@@ -968,7 +968,7 @@
             rivers: o.rivers && d.rivers ? { pts: d.rivers.pts, offs: d.rivers.offs, tiers: d.rivers.tiers, widths: d.rivers.widths, measuredStrokes, qth: d.qth, maxTier: m > 1 ? 3 : 2 } : null,
             riverW: Math.max(0.5, ow / 2600)
         };
-        const worker = new Worker('app/export-worker.js?build=1711r13');
+        const worker = new Worker('app/export-worker.js?build=1711r14');
         const blob = await new Promise<Blob>((resolve, reject) => {
             j.cancel = function () { this.cancelled = true; reject(CANCEL); };
             worker.onmessage = ({ data }: MessageEvent) => {

@@ -57,7 +57,7 @@
         return bytes; const s = new Blob([bytes]).stream().pipeThrough(new CompressionStream('gzip')); return new Uint8Array(await new Response(s).arrayBuffer()); }
     function gzipDraft(doc: { [key: string]: unknown }): Promise<{ bytes: Uint8Array<ArrayBuffer>; land: number }> {
         return new Promise((resolve, reject) => {
-            const worker = new Worker('app/creation-save-worker.js?build=1711r13');
+            const worker = new Worker('app/creation-save-worker.js?build=1711r14');
             const done = <T>(fn: (v: T) => void, value: T) => { worker.terminate(); fn(value); };
             worker.onmessage = e => e.data?.error ? done(reject, new Error(e.data.error)) : done(resolve, { bytes: new Uint8Array(e.data.bytes), land: e.data.land });
             worker.onerror = e => done(reject, new Error(e.message || '草稿压缩失败'));
@@ -84,7 +84,7 @@
         return [];
     } };
     const storeList = (a: unknown) => localStorage.setItem(LIST_KEY, JSON.stringify(a));
-    async function saveDraft(doc: any, thumb: any) {
+    async function saveDraft(doc: any, thumb: string | null | undefined) {
         const id = doc.id, name = doc.name, W = doc.W;
         const countries = doc.countries.length, cities = doc.cities.length;
         const { bytes, land } = await gzipDraft(doc);

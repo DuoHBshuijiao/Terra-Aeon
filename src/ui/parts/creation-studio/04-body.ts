@@ -166,7 +166,7 @@
                     }
                     [g.c.x, g.c.y] = end;
                 }
-                const seats = () => d.provinces.filter((p: any) => ids.includes(p.id)).map((p: any) => ({ id: p.id, seat: p.seat, autoSeat: p.autoSeat }));
+                const seats = () => d.provinces.filter((p: { id: number; seat: unknown; autoSeat: unknown }) => ids.includes(p.id)).map((p: { id: number; seat: unknown; autoSeat: unknown }) => ({ id: p.id, seat: p.seat, autoSeat: p.autoSeat }));
                 if (to !== g.province)
                     g.before.seats = seats();
                 const stale = C.finishCityMoves(d, [g.c]);
@@ -1420,7 +1420,7 @@
     }
     function buildCoast(box?: number[] | null) {
         const st = S, d = doc(), rev = d.terrainRev, job = st.coastJob, B = terrainBase().T;
-        const worker = st.coastWorker = new Worker('app/creation-coast-worker.js?build=1711r13');
+        const worker = st.coastWorker = new Worker('app/creation-coast-worker.js?build=1711r14');
         worker.onmessage = (e: MessageEvent) => {
             worker.terminate();
             if (st.coastWorker === worker)

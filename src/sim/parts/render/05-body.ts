@@ -29,16 +29,16 @@
         }
         const n2Ren = G.Noise.simplex2(world.cfg.seed + 4242), j2 = G.Noise.simplex2(world.cfg.seed + 4343);
         const wrappedReliefNoise = G.Noise.reliefSampler(WRen,n2Ren,j2);
-        const KC = Uint8Array.from(G.Climate.KOPPEN.flatMap((k: any) => hexRen(k[2])));
-        const BC = Uint8Array.from(G.Climate.BIOMES.flatMap((b: any) => hexRen(b[1])));
-        const SC = Uint8Array.from(G.Soil.TYPES.flatMap((t: any) => hexRen(t[2])));
+        const KC = Uint8Array.from(G.Climate.KOPPEN.flatMap((k: [unknown, unknown, string]) => hexRen(k[2])));
+        const BC = Uint8Array.from(G.Climate.BIOMES.flatMap((b: [unknown, string]) => hexRen(b[1])));
+        const SC = Uint8Array.from(G.Soil.TYPES.flatMap((t: [unknown, unknown, string]) => hexRen(t[2])));
         const provCountry = Int16Array.from(Cv.provinces.map((p: { country: number }) => p.country));
         const pal: any = {
             ...humanPalette(Cv, provCountry),
             species: Uint8Array.from(Cv.speciesLibraries.flatMap((s: { color: number[] }) => s.color)),
             plate: catPalette(PRen.plates.length, 0.4, 0.78, 6),
             basin: catPalette(HyRen.basinCount + 1, 0.45, 0.76, 7),
-            dejure: Uint8Array.from((Cv.dejureTitles || []).flatMap((t: any) => t.rgb)) // 法理头衔：配色与历史时间线同一套
+            dejure: Uint8Array.from((Cv.dejureTitles || []).flatMap((t: { rgb: number[] }) => t.rgb)) // 法理头衔：配色与历史时间线同一套
         };
         pal.basin.set([236, 232, 222], 0);
         // 行政制度：每个国家按制度类着色（行政制 / 封建制 / 游牧制……），同一制度的相邻国家靠国界区分
@@ -132,27 +132,49 @@
             t = Math.max(0, Math.min(1, t));
             return t * t * (3 - 2 * t);
         }
-        function uplandNoise(x: number, y: number, km: number, elevation: number, cosS: number, sinS: number, tect: number): number {
+        const INV_SQRT2_REN = 0.7071067811865475;
+        function ridgeBasis(along: number, across: number, invWave: number): number {
+            const spine = j2((along + across * 0.32) * invWave * 0.54, (across - along * 0.22) * invWave * 1.6);
+            const r = 1.035 - Math.sqrt(spine * spine + 0.0064);
+            return r * r;
+        }
+        function uplandNoise(x: number, y: number, km: number, elevation: number, strikeC2: number, strikeS2: number, tect: number): number {
             const zone = n2Ren(x / 175 + 9, y / 175 - 12);
             const hills = reliefFade((zone + 0.35) * 1.55);
             const plateau = reliefFade((elevation - 650) / 1600);
             const rugged = Math.min(1, reliefFade((elevation - 950) / 2300 + zone * 0.55) * (0.72 + 0.56 * tect));
             // 低地保留连片平原。高原面与侵蚀带交替，扭曲场同时控制局部山势。
             const amp = 12 + 105 * hills + plateau * (75 + 85 * hills);
-            const u = x + 8 * j2(x / 65, y / 65) + 1.5 * n2Ren(x / 13, y / 13);
-            const v = y + 9 * j2(x / 70 + 17, y / 70) + 1.6 * j2(x / 14, y / 14);
-            const along = x * cosS + y * sinS, across = y * cosS - x * sinS;
-            const da = (u - x) * cosS + (v - y) * sinS, db = (v - y) * cosS - (u - x) * sinS;
+            const dx = 8 * j2(x / 65, y / 65) + 1.5 * n2Ren(x / 13, y / 13);
+            const dy = 9 * j2(x / 70 + 17, y / 70) + 1.6 * j2(x / 14, y / 14);
+            // 固定 4 方向基（0°/90°/45°/135°）按 (cos2θ, sin2θ) 做 C1 平滑混合：
+            // 彻底消除空间变角旋转全局坐标产生的原点杠杆条纹、粗网格折缝与山峰奇点。
+            const c2 = Math.max(-1, Math.min(1, strikeC2));
+            const s2 = Math.max(-1, Math.min(1, strikeS2));
+            const m2 = Math.min(1, c2 * c2 + s2 * s2);
+            const iso = (1 - m2) * 0.25;
+            const w0 = iso + (c2 > 0 ? c2 * c2 : 0);
+            const w90 = iso + (c2 < 0 ? c2 * c2 : 0);
+            const w45 = iso + (s2 > 0 ? s2 * s2 : 0);
+            const w135 = iso + (s2 < 0 ? s2 * s2 : 0);
+            const d45 = (x + y) * INV_SQRT2_REN, d135 = (y - x) * INV_SQRT2_REN;
+            const dd45 = (dx + dy) * INV_SQRT2_REN, dd135 = (dy - dx) * INV_SQRT2_REN;
             let sum = 0, weight = 1, gain = 1;
             // 长轴沿构造走向的主脊与交错支脉。逐级衰减，屏幕不足以分辨的频段不采样。
             for (let wave = 48; wave > 0.09 && wave > 4 * km; wave *= 0.40625) {
                 const bend = Math.min(1, 0.22 + wave / 10);
-                const a = along + da * bend, b = across + db * bend;
-                const n = n2Ren(a / wave, b / wave);
-                // 圆滑绝对值的尖点，避免近看时法线在山脊两侧突然翻转。
-                const spine = j2((a + b * 0.32) / wave * 0.54, (b - a * 0.22) / wave * 1.6);
-                const r = 1.035 - Math.sqrt(spine * spine + 0.0064);
-                const ridge = r * r * weight;
+                const invW = 1 / wave;
+                const wx = x + dx * bend, wy = y + dy * bend;
+                const n = n2Ren(wx * invW, wy * invW);
+                let ridgeBase = 0;
+                if (w0 > 0.001) ridgeBase += w0 * ridgeBasis(wx, wy, invW);
+                if (w90 > 0.001) ridgeBase += w90 * ridgeBasis(wy, -wx, invW);
+                if (w45 > 0.001 || w135 > 0.001) {
+                    const wd45 = d45 + dd45 * bend, wd135 = d135 + dd135 * bend;
+                    if (w45 > 0.001) ridgeBase += w45 * ridgeBasis(wd45, wd135, invW);
+                    if (w135 > 0.001) ridgeBase += w135 * ridgeBasis(wd135, -wd45, invW);
+                }
+                const ridge = ridgeBase * weight;
                 sum += gain * reliefFade(wave / (4 * km) - 1) *
                     (n * (1 - 0.68 * rugged) + rugged * 1.65 * (ridge - 0.33));
                 weight = 0.35 + 0.65 * reliefFade(1.8 * ridge);
@@ -191,14 +213,13 @@
             const x = (gx - Math.floor(gx / WRen) * WRen) * cellKmRen, y = gy * cellKmRen;
             const circumference = WRen * cellKmRen;
             const gp = ensureGeomorph();
-            let cosS = 0.8, sinS = 0.6, tect = 0.5, aggr = 0, sand = 0, aeolX = 0, aeolY = 0;
+            let strikeC2 = 0.28, strikeS2 = 0.96, tect = 0.5, aggr = 0, sand = 0, aeolX = 0, aeolY = 0;
             let fanDelta = 0;
             if (gp) {
                 const mod = G.GeomorphFields as GeomorphFieldsApi;
                 mod.sampleFields(gp, gx, gy, geoSampleRen);
-                const theta = 0.5 * Math.atan2(geoSampleRen.strikeSin2, geoSampleRen.strikeCos2);
-                cosS = Math.cos(theta);
-                sinS = Math.sin(theta);
+                strikeC2 = geoSampleRen.strikeCos2;
+                strikeS2 = geoSampleRen.strikeSin2;
                 tect = geoSampleRen.tectonicActivity;
                 aggr = geoSampleRen.aggradation;
                 sand = geoSampleRen.sandSupply;
@@ -209,10 +230,10 @@
                     fanDelta = (fanSampleRen.lift - fanSampleRen.channelCut) * reliefFade(1 - km / 12);
             }
             const bedrockMask = Math.max(0.06, 1 - 0.92 * aggr);
-            let d = uplandNoise(x, y, km, e, cosS, sinS, tect);
+            let d = uplandNoise(x, y, km, e, strikeC2, strikeS2, tect);
             const seam = Math.min(200, circumference * 0.25);
             if (x > circumference - seam)
-                d += (uplandNoise(x - circumference, y, km, e, cosS, sinS, tect) - d) * reliefFade((x - circumference + seam) / seam);
+                d += (uplandNoise(x - circumference, y, km, e, strikeC2, strikeS2, tect) - d) * reliefFade((x - circumference + seam) / seam);
             // 保留宏观峰顶轮廓，同时在高海拔维持脊线与河谷下切细节；仅对极高处上冲尖峰做平滑封顶。
             const high = reliefFade((e - 4000) / 2000);
             const scale = d >= 0 ? 1 - 0.30 * high : 1 - 0.20 * high;
@@ -233,24 +254,40 @@
                         const gMag = Math.hypot(mesoSampleRen.gradX, mesoSampleRen.gradY);
                         if (gMag > 12) {
                             const gnx = mesoSampleRen.gradX / gMag, gny = mesoSampleRen.gradY / gMag;
-                            const acrossSlope = x * (-gny) + y * gnx;
-                            const alongSlope = x * gnx + y * gny;
-                            const gully = Math.abs(j2(acrossSlope / 0.85, alongSlope / 3.4));
-                            const gullyCut = (0.35 - gully) * 28 * reliefFade(1 - km / 1.8) * reliefFade((gMag - 12) / 90) * (1 - aggr);
+                            // 固定方向基按坡向二倍角加权，避免 (x, y) 点乘局部梯度产生高频条纹
+                            const c2g = gnx * gnx - gny * gny, s2g = 2 * gnx * gny;
+                            const wa = c2g * c2g, wd = s2g * s2g;
+                            let gully = 0;
+                            if (wa > 0.001) {
+                                gully += wa * (c2g >= 0 ? Math.abs(j2(y / 0.85, x / 3.4)) : Math.abs(j2(x / 0.85, y / 3.4)));
+                            }
+                            if (wd > 0.001) {
+                                const gd1 = (x + y) * INV_SQRT2_REN, gd2 = (y - x) * INV_SQRT2_REN;
+                                gully += wd * (s2g >= 0 ? Math.abs(j2(gd2 / 0.85, gd1 / 3.4)) : Math.abs(j2(gd1 / 0.85, gd2 / 3.4)));
+                            }
+                            const gullyCut = (0.35 - gully) * 18 * reliefFade(1 - km / 1.8) * reliefFade((gMag - 12) / 90) * (1 - aggr);
                             mesoDelta += gullyCut;
                         }
                     }
                 }
             }
-            // L3 干旱盆地风成沙丘（由干风矢量与沙源供给共同驱动）
+            // L3 干旱盆地风成沙丘（固定主轴波基按风向分量加权，消除风向偏转造成的全局坐标条纹）
             let duneDelta = 0;
             if (km < 2.5 && sand > 0.15 && aggr > 0.3) {
                 const windMag = Math.hypot(aeolX, aeolY);
                 if (windMag > 0.12) {
                     const wx = aeolX / windMag, wy = aeolY / windMag;
-                    const phase = (x * wx + y * wy) / 1.6 + 0.65 * n2Ren(x / 6.5, y / 6.5);
-                    const sWave = Math.sin(phase * Math.PI * 2);
-                    const asym = sWave + 0.28 * Math.sin(phase * Math.PI * 4 - 0.6);
+                    const warp = 0.85 * n2Ren(x / 6.5, y / 6.5);
+                    const wx2 = wx * wx, wy2 = wy * wy;
+                    let asym = 0;
+                    if (wx2 > 0.001) {
+                        const px = (wx >= 0 ? x : -x) / 1.6 + warp;
+                        asym += wx2 * (Math.sin(px * Math.PI * 2) + 0.28 * Math.sin(px * Math.PI * 4 - 0.6));
+                    }
+                    if (wy2 > 0.001) {
+                        const py = (wy >= 0 ? y : -y) / 1.6 + warp;
+                        asym += wy2 * (Math.sin(py * Math.PI * 2) + 0.28 * Math.sin(py * Math.PI * 4 - 0.6));
+                    }
                     duneDelta = asym * 14 * sand * aggr * reliefFade(1 - km / 2.5) * Math.min(1, windMag);
                 }
             }
