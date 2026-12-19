@@ -318,8 +318,7 @@
       "arrayAny": 8
     },
     "src/sim/parts/worker/03-body.ts": {
-      "colonAny": 54,
-      "arrayAny": 1
+      "colonAny": 40
     },
     "src/sim/parts/worker/04-body.ts": {
       "colonAny": 55,
@@ -432,9 +431,7 @@
       "arrayAny": 2
     },
     "src/society/human-economy.ts": {
-      "colonAny": 8,
-      "genericAny": 1,
-      "arrayAny": 1
+      "colonAny": 1
     },
     "src/society/human-fortifications.ts": {
       "colonAny": 30,
@@ -454,9 +451,8 @@
       "colonAny": 47
     },
     "src/society/military.ts": {
-      "colonAny": 154,
-      "arrayAny": 4,
-      "asAny": 2
+      "colonAny": 108,
+      "arrayAny": 4
     },
     "src/society/navigation-overland.ts": {
       "colonAny": 26
@@ -490,8 +486,7 @@
       "arrayAny": 5
     },
     "src/society/parts/polity/08-body.ts": {
-      "colonAny": 56,
-      "arrayAny": 3
+      "colonAny": 3
     },
     "src/society/parts/polity/09-body.ts": {
       "colonAny": 46,

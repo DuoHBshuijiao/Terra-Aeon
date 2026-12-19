@@ -9,8 +9,41 @@
     const DEFAULTS = Object.freeze({ mobilizationRate: .04, campaignDays: 120, training: .45, equipment: .5 });
     const totalLosses = (d: { combat: number; disease: number; starvation: number }) => d.combat + d.disease + d.starvation;
     const MIN_WAR = 1000; // 两军合计不足千人不算战争
+    interface UnitSpec {
+        name: string;
+        arm: 'inf' | 'cav';
+        t: number;
+        e: number;
+        standing?: boolean;
+    }
+    interface SystemSpec {
+        name: string;
+        short: string;
+        color: readonly [number, number, number];
+        desc: string;
+        standing: readonly (readonly [string, number, string])[];
+        reserve: readonly (readonly [string, number])[];
+        watch: number;
+    }
+    interface Deaths {
+        combat: number;
+        disease: number;
+        starvation: number;
+        [key: string]: number;
+    }
+    interface RouteSpec {
+        regions: [number, number];
+        points: [number, number][];
+        km: number;
+        kind: string;
+    }
+    interface Anchor {
+        i: number;
+        point: [number, number];
+        cost: number;
+    }
     // 兵种：t 训练、e 装备（未计科技阶段上限）；arm 步 / 骑；standing 常备（领饷在营）或应召（平时务农）
-    const UNITS: any = Object.freeze({
+    const UNITS: Record<string, UnitSpec> = Object.freeze({
         warband: { name: '部族战士', arm: 'inf', t: .25, e: .15 }, levy: { name: '农兵', arm: 'inf', t: .12, e: .18 }, conscript: { name: '征召兵', arm: 'inf', t: .38, e: .4 },
         fubing: { name: '府兵', arm: 'inf', t: .52, e: .5 }, guard: { name: '禁军', arm: 'inf', t: .72, e: .72, standing: true }, retinue: { name: '亲兵', arm: 'cav', t: .66, e: .7, standing: true },
         knight: { name: '封臣骑士', arm: 'cav', t: .6, e: .78 }, frontier: { name: '边军', arm: 'inf', t: .62, e: .6, standing: true }, merc: { name: '募兵', arm: 'inf', t: .55, e: .55 },
@@ -19,7 +52,7 @@
         watch: { name: '城防兵', arm: 'inf', t: .3, e: .42 }, fort: { name: '关堡戍卒', arm: 'inf', t: .42, e: .46 }
     });
     // 军制：standing 常备部分 [兵种, 占全国人口比例, 驻地 cap 都城 / edge 边地 / split 都城与边地各半]；reserve 战时应召 [兵种, 动员倍率]；watch 城防兵占城市人口比例
-    const SYSTEMS: any = Object.freeze({
+    const SYSTEMS: Record<string, SystemSpec> = Object.freeze({
         warband: { name: '部族兵', short: '部族', color: [150, 140, 120], desc: '人人皆兵，战时随首领出征，事毕即散；没有常备部队', standing: [], reserve: [['warband', 1.3]], watch: .004 },
         levy: { name: '农兵制', short: '农兵', color: [176, 150, 96], desc: '只在战时集结农夫成军，人数众多而训练、装备都差；首领只有少量亲卫', standing: [['retinue', .0006, 'cap']], reserve: [['levy', 1.5]], watch: .006 },
         conscript: { name: '征兵制', short: '征兵', color: [196, 120, 72], desc: '编户齐民，按丁征发服役；宿卫禁军常驻都城，其余平时在籍、战时应征', standing: [['guard', .0025, 'cap']], reserve: [['conscript', 1]], watch: .008 },
@@ -30,6 +63,41 @@
         nation: { name: '国民征兵制', short: '国民', color: [30, 60, 96], desc: '常备军为骨干，国民服役后转入后备役，战时大规模动员', standing: [['army', .01, 'split']], reserve: [['reserve', 1.5]], watch: .012 },
         horde: { name: '部落骑兵', short: '骑兵', color: [118, 150, 80], desc: '游牧部众全民皆兵，随时上马成军；怯薛护卫可汗', standing: [['keshig', .002, 'cap']], reserve: [['horde', 2]], watch: .003 }
     });
+    const RESERVE_SUM: Record<string, number> = Object.freeze(
+        Object.fromEntries(Object.entries(SYSTEMS).map(([k, s]) => [k, s.reserve.reduce((acc, c) => acc + c[1], 0)]))
+    );
+    const SIDES = ['attacker', 'defender'] as const;
+    const POSTURE_LABEL: Record<string, string> = Object.freeze({ hold: '坚守不出', surrender: '开城投降', sally: '出城逆袭', open: '无兵可守' });
+    const POSTURE_TEXT: Record<string, string> = Object.freeze({
+        hold: '守军闭门坚守，等待主力来援。',
+        surrender: '守军见敌众我寡、援军无望，开城投降。',
+        sally: '守军趁攻方立足未稳，出城逆袭。',
+        open: '城中无兵可守，攻方不战而入。'
+    });
+    const NF_ZH = typeof Intl !== 'undefined' && Intl.NumberFormat ? new Intl.NumberFormat('zh-CN') : null;
+    function fmtZh(n: number): string {
+        if (n >= 0 && n < 1000 && (n | 0) === n)
+            return String(n);
+        if (n >= 1000 && n < 1e15 && Math.floor(n) === n) {
+            const s = String(n);
+            let out = '';
+            let i = s.length;
+            while (i > 3) {
+                out = ',' + s.slice(i - 3, i) + out;
+                i -= 3;
+            }
+            return s.slice(0, i) + out;
+        }
+        return NF_ZH ? NF_ZH.format(n) : n.toLocaleString('zh-CN');
+    }
+    const C_BIAS = 1048576; // 2^20
+    const C_SPAN = 2097152; // 2^21
+    function groupKey(g: { species: number; culture: number; religion: number }): number | string {
+        const s = g.species, c = g.culture + C_BIAS, f = g.religion + C_BIAS;
+        if (s >= 0 && s < 1024 && c >= 0 && c < C_SPAN && f >= 0 && f < C_SPAN && (s | 0) === s && (c | 0) === c && (f | 0) === f)
+            return (s * C_SPAN + c) * C_SPAN + f;
+        return `${g.species},${g.culture},${g.religion}`;
+    }
     const SYSTEM_ORDER = ['warband', 'levy', 'horde', 'conscript', 'feudal', 'fubing', 'merc', 'standing', 'nation'];
     // 一国在某时的军制：由都城接纳的军事思潮与政体决定。ideas(id) 判断是否已接纳。
     function systemFor({ ideas, stage, pastoral, style }: { ideas: (id: string) => boolean; stage: number; pastoral: any; style: string }) {
@@ -53,11 +121,7 @@
             return 'conscript';
         return 'levy';
     }
-    const cityGarrison = (pop: number, sys: string, capital: boolean) => Math.max(0, Math.round((pop || 0) * (SYSTEMS[sys] || SYSTEMS.levy).watch * (capital ? 1.6 : 1)));
-    function calendar(at: number, yearDays: number) {
-        const year = Math.floor(at + 1e-9), fraction = Math.max(0, at - year), month = Math.min(12, Math.floor(fraction * 12 + 1e-8) + 1);
-        return { year, month, day: Math.max(1, Math.floor((fraction - (month - 1) / 12) * yearDays + 1e-7) + 1) };
-    }
+    const cityGarrison = (pop: number, sys: string, capital: boolean) => Math.max(0, Math.round((pop || 0) * (SYSTEMS[sys] || SYSTEMS['levy']).watch * (capital ? 1.6 : 1)));
     // Querying a campaign only reads its already simulated record. In particular,
     // neither map playback nor a detail panel can run a second battle calculation.
     function atTime(c: any, time: number, { includeEnded = false }: { includeEnded?: boolean } = {}) {
@@ -96,7 +160,7 @@
             unit: string;
         }
         interface StandingJoin {
-            unit: { unit: string; n: number; groups: Record<string, unknown>[]; stations: StandingStation[] };
+            unit: { unit: string; n: number; groups: ForceGroup[]; stations: StandingStation[] };
             station: StandingStation;
             n: number;
             far: boolean;
@@ -175,7 +239,8 @@
             foodProduction: number[];
             militaryExtra: number[];
             militaryLaborLoss: number[];
-            usedKeys: string[];
+            usedRegions: number[];
+            usedKeys: (number | string)[];
             usedHad: boolean[];
             usedVals: number[];
             stations: StandingStation[];
@@ -183,7 +248,24 @@
             extraFood: number;
             lostProduction: number;
         }
-        const campaigns: any[] = [], effects: any[] = [], effectByCampaign = new Map(), used = new Map<string, number>(), garrisons = new Map(), routes = new Map();
+        const campaigns: any[] = [], effects: any[] = [], effectByCampaign = new Map(), garrisons = new Map(), routes = new Map<number, RouteSpec | null>();
+        const routeStride = R.nR + 1;
+        const usedByRegion: (Map<number | string, number> | null)[] = new Array(R.nR + 1).fill(null);
+        const usedTouched: number[] = [];
+        function clearUsed() {
+            for (let i = 0; i < usedTouched.length; i++)
+                usedByRegion[usedTouched[i]] = null;
+            usedTouched.length = 0;
+        }
+        function setUsedRaw(r: number, k: number | string, val: number) {
+            let um = usedByRegion[r];
+            if (!um) {
+                um = new Map();
+                usedByRegion[r] = um;
+                usedTouched.push(r);
+            }
+            um.set(k, val);
+        }
         const overland = fullTerrain ? G.NavigationOverland.create(fullTerrain) : null;
         const summary: MilitarySummary = { campaigns: 0, mobilized: 0, deaths: 0, combat: 0, disease: 0, starvation: 0, extraFood: 0, lostProduction: 0, garrisonFood: 0 };
         let tick: any = null;
@@ -191,7 +273,7 @@
         // 避免每次尝试都整图 slice() 4 条 Float64Array、复制整张 used Map 与遍历全图常备军。
         const journalPool: ResolveJournal = {
             spendIdx: [], foodAvailable: [], foodProduction: [], militaryExtra: [], militaryLaborLoss: [],
-            usedKeys: [], usedHad: [], usedVals: [],
+            usedRegions: [], usedKeys: [], usedHad: [], usedVals: [],
             stations: [], stationFree: [],
             extraFood: 0, lostProduction: 0
         };
@@ -202,6 +284,7 @@
             journalPool.foodProduction.length = 0;
             journalPool.militaryExtra.length = 0;
             journalPool.militaryLaborLoss.length = 0;
+            journalPool.usedRegions.length = 0;
             journalPool.usedKeys.length = 0;
             journalPool.usedHad.length = 0;
             journalPool.usedVals.length = 0;
@@ -231,10 +314,13 @@
             summary.extraFood = j.extraFood;
             summary.lostProduction = j.lostProduction;
             for (let i = j.usedKeys.length - 1; i >= 0; i--) {
-                if (j.usedHad[i])
-                    used.set(j.usedKeys[i], j.usedVals[i]);
-                else
-                    used.delete(j.usedKeys[i]);
+                const um = usedByRegion[j.usedRegions[i]];
+                if (um) {
+                    if (j.usedHad[i])
+                        um.set(j.usedKeys[i], j.usedVals[i]);
+                    else
+                        um.delete(j.usedKeys[i]);
+                }
             }
             for (let i = j.stations.length - 1; i >= 0; i--)
                 j.stations[i].free = j.stationFree[i];
@@ -245,6 +331,7 @@
             journalPool.foodProduction.length = 0;
             journalPool.militaryExtra.length = 0;
             journalPool.militaryLaborLoss.length = 0;
+            journalPool.usedRegions.length = 0;
             journalPool.usedKeys.length = 0;
             journalPool.usedHad.length = 0;
             journalPool.usedVals.length = 0;
@@ -252,14 +339,22 @@
             journalPool.stationFree.length = 0;
             journal = null;
         }
-        function setUsed(k: string, val: number) {
+        function setUsed(r: number, k: number | string, val: number) {
+            let um = usedByRegion[r];
+            if (!um) {
+                um = new Map();
+                usedByRegion[r] = um;
+                usedTouched.push(r);
+            }
             if (journal) {
-                const had = used.has(k);
+                const prev = um.get(k);
+                const had = prev !== undefined;
+                journal.usedRegions.push(r);
                 journal.usedKeys.push(k);
                 journal.usedHad.push(had);
-                journal.usedVals.push(had ? (used.get(k) as number) : 0);
+                journal.usedVals.push(had ? prev : 0);
             }
-            used.set(k, val);
+            um.set(k, val);
         }
         function adjustStationFree(st: StandingStation, delta: number) {
             if (journal) {
@@ -268,22 +363,67 @@
             }
             st.free += delta;
         }
+        // Reusable flat buffers for coarse (routeFor) and fine (refineRoute) Dijkstra searches,
+        // avoiding per-call Map / string allocations via monotonic stamp arrays.
+        let coarseStamp = 0;
+        let coarseSeen: Int32Array | null = null;
+        let coarseDist: Float64Array | null = null;
+        let coarsePrev: Int32Array | null = null;
+        let fineStamp = 0;
+        let fineSeen: Int32Array | null = null;
+        let fineDist: Float64Array | null = null;
+        let finePrev: Int32Array | null = null;
+        let fineOrigin: Int8Array | null = null;
+        const ptA = { x: 0, y: 0 };
+        const ptB = { x: 0, y: 0 };
+        const nearSeen = new Int32Array(R.nR + 1);
+        let nearStamp = 0;
         // Regional cells choose the corridor; the unchanged physical grid decides
         // whether its coast and lake crossings are actually walkable. Only rejected
         // corridors need a finer search, limited to the same two adjacent regions.
-        function refineRoute(route: any) {
+        function refineRoute(route: RouteSpec): RouteSpec | null {
             if (!overland)
                 return route;
-            const point = (p: any) => ({ x: p[0], y: p[1] }), clear = (a: any, b: any) => overland.dryLine(point(a), point(b)) && (a === b || overland.dryLine(point(b), point(a)));
-            if (route.points.every((p: any, k: any) => clear(p, k ? route.points[k - 1] : p)))
+            const clear = (a: [number, number], b: [number, number]): boolean => {
+                ptA.x = a[0]; ptA.y = a[1];
+                ptB.x = b[0]; ptB.y = b[1];
+                if (!overland.dryLine(ptA, ptB))
+                    return false;
+                if (a === b)
+                    return true;
+                ptA.x = b[0]; ptA.y = b[1];
+                ptB.x = a[0]; ptB.y = a[1];
+                return !!overland.dryLine(ptA, ptB);
+            };
+            const rpts = route.points;
+            let allClear = true;
+            for (let k = 0; k < rpts.length; k++) {
+                if (!clear(rpts[k], k ? rpts[k - 1] : rpts[k])) {
+                    allClear = false;
+                    break;
+                }
+            }
+            if (allClear)
                 return route;
-            const { W, H } = fullTerrain.P, halfW = terrain.W, [a, b] = route.regions;
-            const wrap = (x: number) => (x + W) % W, cell = (x: number, y: number) => y * W + wrap(x), center = (i: number) => [i % W + .5, Math.floor(i / W) + .5];
-            const half = (i: number) => Math.floor(i / W / 2) * halfW + Math.floor(i % W / 2);
-            const inside = (i: number) => i >= 0 && i < W * H && (R.regionOf[half(i)] === a || R.regionOf[half(i)] === b);
-            const distance = (p: number[], q: number[]) => { const dx = Math.abs(p[0] - q[0]); return Math.hypot(Math.min(dx, W - dx), p[1] - q[1]); };
-            function anchors(p: any) {
-                const dry = clear(p, p), x = Math.floor(p[0] / 2) * 2, y = Math.floor(p[1] / 2) * 2, result = [];
+            const W: number = fullTerrain.P.W, H: number = fullTerrain.P.H, WH = W * H, halfW: number = terrain.W;
+            const a = route.regions[0], b = route.regions[1];
+            const regOf = R.regionOf, eN = terrain.eN, slopeN = terrain.slopeN;
+            const wrap = (x: number) => (x + W) % W;
+            const cell = (x: number, y: number) => y * W + wrap(x);
+            const center = (i: number): [number, number] => [i % W + .5, Math.floor(i / W) + .5];
+            const inside = (i: number): boolean => {
+                if (i < 0 || i >= WH)
+                    return false;
+                const hi = (Math.floor(i / W) >> 1) * halfW + ((i % W) >> 1);
+                const reg = regOf[hi];
+                return reg === a || reg === b;
+            };
+            const distance = (p: [number, number], q: [number, number]): number => {
+                const dx = Math.abs(p[0] - q[0]);
+                return Math.hypot(Math.min(dx, W - dx), p[1] - q[1]);
+            };
+            function anchors(p: [number, number]): Anchor[] {
+                const dry = clear(p, p), x = Math.floor(p[0] / 2) * 2, y = Math.floor(p[1] / 2) * 2, result: Anchor[] = [];
                 for (let dy = 0; dy < 2; dy++)
                     for (let dx = 0; dx < 2; dx++) {
                         const i = cell(x + dx, y + dy), q = center(i);
@@ -292,93 +432,177 @@
                     }
                 return result;
             }
-            const starts = anchors(route.points[0]), ends = anchors(route.points.at(-1));
+            const starts = anchors(rpts[0]), ends = anchors(rpts[rpts.length - 1]);
             if (!starts.length || !ends.length)
                 return null;
-            const targets = new Map(ends.map((e: any) => [e.i, e])), dist = new Map(), prev = new Map(), origins = new Map(), heap = new R.Heap(128);
-            for (const s of starts) {
-                dist.set(s.i, s.cost);
-                origins.set(s.i, s.point);
+            if (!fineSeen || fineSeen.length < WH) {
+                fineSeen = new Int32Array(WH);
+                fineDist = new Float64Array(WH);
+                finePrev = new Int32Array(WH);
+                fineOrigin = new Int8Array(WH);
+                fineStamp = 0;
+            }
+            if (++fineStamp >= 0x7fffffff) {
+                fineSeen.fill(0);
+                fineStamp = 1;
+            }
+            const stamp = fineStamp;
+            const seen = fineSeen;
+            const dist = fineDist!;
+            const prev = finePrev!;
+            const orig = fineOrigin!;
+            const heap = new R.Heap(128);
+            for (let si = 0; si < starts.length; si++) {
+                const s = starts[si];
+                seen[s.i] = stamp;
+                dist[s.i] = s.cost;
+                prev[s.i] = -1;
+                orig[s.i] = si;
                 heap.push(s.i, s.cost);
             }
             let target = -1;
+            let targetEnd: Anchor | null = null;
+            const endLen = ends.length;
             while (heap.n) {
-                const i = heap.pop(), cost = heap.top;
-                if (cost !== dist.get(i))
+                const i: number = heap.pop(), cost: number = heap.top;
+                if (cost !== dist[i])
                     continue;
-                if (targets.has(i)) {
-                    target = i;
-                    break;
+                for (let t = endLen - 1; t >= 0; t--) {
+                    if (ends[t].i === i) {
+                        target = i;
+                        targetEnd = ends[t];
+                        break;
+                    }
                 }
-                const x = i % W, y = Math.floor(i / W), hi = half(i);
-                for (let dy = -1; dy <= 1; dy++)
+                if (target >= 0)
+                    break;
+                const x = i % W, y = (i - x) / W, hy = y >> 1, hx = x >> 1, hi = hy * halfW + hx;
+                const eHi = eN[hi], sHi = slopeN[hi];
+                for (let dy = -1; dy <= 1; dy++) {
+                    const ny = y + dy;
+                    if (ny < 0 || ny >= H)
+                        continue;
+                    const hny = ny >> 1;
+                    const rowBase = ny * W;
                     for (let dx = -1; dx <= 1; dx++) {
-                        if (!dx && !dy || y + dy < 0 || y + dy >= H)
+                        if (!dx && !dy)
                             continue;
-                        const j = cell(x + dx, y + dy);
-                        if (!inside(j) || dx && dy && (!inside(cell(x + dx, y)) || !inside(cell(x, y + dy))))
+                        let nx = x + dx;
+                        if (nx < 0)
+                            nx += W;
+                        else if (nx >= W)
+                            nx -= W;
+                        const hnx = nx >> 1;
+                        const hj = hny * halfW + hnx;
+                        const rj = regOf[hj];
+                        if (rj !== a && rj !== b)
                             continue;
-                        const hj = half(j), friction = 1 + 2 * (terrain.eN[hi] + terrain.eN[hj]) + 8 * (terrain.slopeN[hi] + terrain.slopeN[hj]);
+                        if (dx && dy) {
+                            const r1 = regOf[hy * halfW + hnx];
+                            if (r1 !== a && r1 !== b)
+                                continue;
+                            const r2 = regOf[hny * halfW + hx];
+                            if (r2 !== a && r2 !== b)
+                                continue;
+                        }
+                        const j = rowBase + nx;
+                        const friction = 1 + 2 * (eHi + eN[hj]) + 8 * (sHi + slopeN[hj]);
                         const candidate = cost + (dx && dy ? Math.SQRT2 : 1) * friction;
-                        if (candidate >= (dist.get(j) ?? Infinity) || !overland.clearStep(i, dx, dy, j))
+                        const oldDist = seen[j] === stamp ? dist[j] : Infinity;
+                        if (candidate >= oldDist || !overland.clearStep(i, dx, dy, j))
                             continue;
-                        dist.set(j, candidate);
-                        prev.set(j, i);
-                        origins.set(j, origins.get(i));
+                        seen[j] = stamp;
+                        dist[j] = candidate;
+                        prev[j] = i;
+                        orig[j] = orig[i];
                         heap.push(j, candidate);
                     }
+                }
             }
-            if (target < 0)
+            if (target < 0 || !targetEnd)
                 return null;
-            const cells = [];
-            for (let i = target; i !== undefined; i = prev.get(i))
+            const cells: number[] = [];
+            for (let i = target; i >= 0; i = prev[i])
                 cells.push(i);
             cells.reverse();
-            const points = [origins.get(target)];
-            for (const i of cells) {
-                const p = center(i);
-                if (distance(points.at(-1), p) > 1e-9)
+            const points: [number, number][] = [starts[orig[target]].point];
+            for (let k = 0; k < cells.length; k++) {
+                const p = center(cells[k]);
+                if (distance(points[points.length - 1], p) > 1e-9)
                     points.push(p);
             }
-            const end = targets.get(target).point;
-            if (distance(points.at(-1), end) > 1e-9)
+            const end = targetEnd.point;
+            if (distance(points[points.length - 1], end) > 1e-9)
                 points.push(end);
             let km = 0;
+            const halfCellKm = terrain.cellKm;
             for (let k = 1; k < points.length; k++)
-                km += distance(points[k - 1], points[k]) * terrain.cellKm / 2;
+                km += distance(points[k - 1], points[k]) * halfCellKm / 2;
             return { ...route, points, km: Math.max(.001, km) };
         }
-        function routeFor(edge: any, source: any) {
-            const key = Math.min(edge.a, edge.b) + ',' + Math.max(edge.a, edge.b);
-            let route = routes.get(key);
-            if (!routes.has(key)) {
-                const a = Math.min(edge.a, edge.b), b = Math.max(edge.a, edge.b), points = [];
+        function routeFor(edge: EdgeLike, source: number): RouteSpec | null {
+            const a = edge.a < edge.b ? edge.a : edge.b;
+            const b = edge.a < edge.b ? edge.b : edge.a;
+            const rKey = a * routeStride + b;
+            let route = routes.get(rKey);
+            if (route === undefined) {
+                const points: [number, number][] = [];
                 let km = edge.km;
                 if (terrain) {
-                    const start = R.center[a], target = R.center[b], dist = new Map([[start, 0]]), prev = new Map(), heap = new R.Heap(128), W = terrain.W;
-                    const inside = (i: any) => i >= 0 && (R.regionOf[i] === a || R.regionOf[i] === b);
+                    const start: number = R.center[a], target: number = R.center[b], W: number = terrain.W;
+                    const halfN: number = terrain.eN.length;
+                    if (!coarseSeen || coarseSeen.length < halfN) {
+                        coarseSeen = new Int32Array(halfN);
+                        coarseDist = new Float64Array(halfN);
+                        coarsePrev = new Int32Array(halfN);
+                        coarseStamp = 0;
+                    }
+                    if (++coarseStamp >= 0x7fffffff) {
+                        coarseSeen.fill(0);
+                        coarseStamp = 1;
+                    }
+                    const stamp = coarseStamp;
+                    const seen = coarseSeen;
+                    const dist = coarseDist!;
+                    const prev = coarsePrev!;
+                    const regOf = R.regionOf, NB = terrain.NB, eN = terrain.eN, slopeN = terrain.slopeN;
+                    const heap = new R.Heap(128);
+                    seen[start] = stamp;
+                    dist[start] = 0;
+                    prev[start] = -1;
                     heap.push(start, 0);
                     while (heap.n) {
-                        const i = heap.pop(), cost = heap.top;
-                        if (cost !== dist.get(i))
+                        const i: number = heap.pop(), cost: number = heap.top;
+                        if (cost !== dist[i])
                             continue;
                         if (i === target)
                             break;
+                        const nbBase = i * 8;
+                        const eI = eN[i], sI = slopeN[i];
                         for (let d = 0; d < 8; d++) {
-                            const j = terrain.NB[i * 8 + d];
-                            if (!inside(j))
+                            const j: number = NB[nbBase + d];
+                            if (j < 0)
                                 continue;
-                            if (d === 0 || d === 2 || d === 5 || d === 7) {
+                            const rj = regOf[j];
+                            if (rj !== a && rj !== b)
+                                continue;
+                            const diagonal = d === 0 || d === 2 || d === 5 || d === 7;
+                            if (diagonal) {
                                 const vertical = d < 3 ? 1 : 6, horizontal = d === 0 || d === 5 ? 3 : 4;
-                                if (!inside(terrain.NB[i * 8 + vertical]) || !inside(terrain.NB[i * 8 + horizontal]))
+                                const jv: number = NB[nbBase + vertical], jh: number = NB[nbBase + horizontal];
+                                if (jv < 0 || jh < 0)
+                                    continue;
+                                const rv = regOf[jv], rh = regOf[jh];
+                                if ((rv !== a && rv !== b) || (rh !== a && rh !== b))
                                     continue;
                             }
-                            const diagonal = d === 0 || d === 2 || d === 5 || d === 7;
-                            const friction = 1 + 2 * (terrain.eN[i] + terrain.eN[j]) + 8 * (terrain.slopeN[i] + terrain.slopeN[j]);
+                            const friction = 1 + 2 * (eI + eN[j]) + 8 * (sI + slopeN[j]);
                             const candidate = cost + (diagonal ? Math.SQRT2 : 1) * friction;
-                            if (candidate < (dist.get(j) ?? Infinity)) {
-                                dist.set(j, candidate);
-                                prev.set(j, i);
+                            const oldDist = seen[j] === stamp ? dist[j] : Infinity;
+                            if (candidate < oldDist) {
+                                seen[j] = stamp;
+                                dist[j] = candidate;
+                                prev[j] = i;
                                 heap.push(j, candidate);
                             }
                         }
@@ -386,12 +610,12 @@
                     // A regional edge can touch a detached fragment or only a corner.
                     // Without a walkable centre-to-centre corridor this campaign cannot
                     // deploy; cache the same unreachable result as physical refinement.
-                    if (!dist.has(target)) {
-                        routes.set(key, null);
+                    if (seen[target] !== stamp) {
+                        routes.set(rKey, null);
                         return null;
                     }
-                    const cells = [];
-                    for (let i = target;; i = prev.get(i)) {
+                    const cells: number[] = [];
+                    for (let i = target; i >= 0; i = prev[i]) {
                         cells.push(i);
                         if (i === start)
                             break;
@@ -408,22 +632,21 @@
                 else if (R.cx && R.cy)
                     points.push([R.cx[a], R.cy[a]], [R.cx[b], R.cy[b]]);
                 route = refineRoute({ regions: [a, b], points, km: Math.max(.001, km), kind: 'land-corridor' });
-                routes.set(key, route);
+                routes.set(rKey, route);
             }
             if (!route)
                 return null;
-            return source === route.regions[0] ? route : { ...route, regions: [...route.regions].reverse(), points: [...route.points].reverse() };
+            return source === route.regions[0] ? route : { ...route, regions: [route.regions[1], route.regions[0]], points: route.points.slice().reverse() };
         }
         // 渡海航线：从出发地经海峡到对岸登陆地（海上部分按区块间的海路距离计）
-        function seaRouteFor(edge: any, source: any) {
+        function seaRouteFor(edge: EdgeLike, source: number): RouteSpec {
             const a = source, b = edge.a === source ? edge.b : edge.a, FW = terrain ? terrain.W * 2 : 0;
-            const pt = (r: any) => R.cx && R.cy ? [R.cx[r], R.cy[r]] : (() => { const i = R.center[r], W = terrain.W, y = Math.floor(i / W); return [(i - y * W + .5) * 2, (y + .5) * 2]; })();
+            const pt = (r: number): [number, number] => R.cx && R.cy ? [R.cx[r], R.cy[r]] : (() => { const i = R.center[r], W = terrain.W, y = Math.floor(i / W); return [(i - y * W + .5) * 2, (y + .5) * 2]; })();
             const p0 = pt(a), p1 = pt(b);
             if (FW && Math.abs(p1[0] - p0[0]) > FW / 2)
                 p1[0] += p1[0] < p0[0] ? FW : -FW;
             return { regions: [a, b], points: [p0, [(p0[0] * .5 + p1[0] * .5), (p0[1] * .5 + p1[1] * .5)], p1], km: Math.max(.001, edge.km), kind: 'sea-crossing' };
         }
-        const key = (r: number, g: { species: number; culture: number; religion: number }) => `${r},${g.species},${g.culture},${g.religion}`;
         const remaining = (r: number) => Math.max(0, tick.food.foodAvailable[r] - tick.food.foodDemand[r]);
         const kmBetween = (a: number, b: number) => terrain && R.center ? terrain.gdist(R.center[a], R.center[b]) * terrain.cellKm : 0;
         const pressure = new Float64Array(R.nR + 1), armies = new Map();
@@ -449,7 +672,7 @@
         // 兵种素质：受科技阶段上限约束；世界设定的训练 / 装备投入整体放大或压低
         const tf = rules.training / DEFAULTS.training, ef = rules.equipment / DEFAULTS.equipment;
         function quality(unit: string, stage: number) {
-            const u = UNITS[unit] || UNITS.levy, s = stage || 1;
+            const u = UNITS[unit] || UNITS['levy'], s = stage || 1;
             return { t: Math.min(clamp(s / 8 + .25, .2, 1), u.t * (.55 + .45 * tf)), e: Math.min(clamp(s / 8 + .12, .1, 1), u.e * (.55 + .45 * ef)) };
         }
         function group(r: number, g: any, n: number, role: string, unit: string = 'levy', stage: number = 4) {
@@ -462,7 +685,7 @@
         }
         const sysOf = (p: number) => tick?.sys?.get(p) || null;
         function beginTick({ year, food, owner, forts = [], account = true }: any) {
-            used.clear();
+            clearUsed();
             garrisons.clear();
             tick = { year, food, owner, account, sys: new Map(), cities: new Map() };
             food.militaryExtra = new Float64Array(R.nR + 1);
@@ -484,7 +707,7 @@
                         continue;
                     unit.mobilized = unit.remaining = n;
                     groups.push(unit);
-                    used.set(key(r, g), n);
+                    setUsedRaw(r, groupKey(g), n);
                     const foodCost = n * .25 * unit.foodNeed, workCost = n * productionPerPerson;
                     spend(r, foodCost, workCost);
                     guards += n;
@@ -517,7 +740,7 @@
                 L.push(r);
             }
             for (const x of list) {
-                const sys = SYSTEMS[x.sys] || SYSTEMS.levy;
+                const sys = SYSTEMS[x.sys] || SYSTEMS['levy'];
                 tick.sys.set(x.p, { key: x.sys, stage: x.stage, horse: !!x.horse, siege: !!x.siege, cap: x.cap });
                 const own = regions.get(x.p) || [];
                 let army = armies.get(x.p);
@@ -564,7 +787,9 @@
                             continue;
                         const productionPerPerson = tick.food.foodProduction[src] / Math.max(1, pp);
                         for (const g of human.view(src)) {
-                            const occupied = used.get(key(src, g)) || 0, wanted = Math.min(Math.floor(target * pp / srcPop * g.population / pp), Math.floor(g.population * .08) - occupied);
+                            const srcUsed = usedByRegion[src];
+                            const gk = groupKey(g);
+                            const occupied = srcUsed ? (srcUsed.get(gk) || 0) : 0, wanted = Math.min(Math.floor(target * pp / srcPop * g.population / pp), Math.floor(g.population * .08) - occupied);
                             if (wanted < 1)
                                 continue;
                             const u = group(src, g, 0, 'standing', unitKey, x.stage), each = .25 * u.foodNeed + productionPerPerson;
@@ -574,7 +799,7 @@
                             u.mobilized = u.remaining = n;
                             unit.groups.push(u);
                             unit.n += n;
-                            used.set(key(src, g), occupied + n);
+                            setUsedRaw(src, gk, occupied + n);
                             spend(src, n * .25 * u.foodNeed, n * productionPerPerson);
                         }
                     }
@@ -628,46 +853,75 @@
             }
         }
         // 只估计各地可以就近集结的兵员，不预扣兵粮。实际征调、路程和伤亡仍由 recruit 结算。
-        function frontierStrength(r: number) {
-            const p = tick.owner[r], sys = SYSTEMS[sysOf(p)?.key] || SYSTEMS.warband;
-            const rate = rules.mobilizationRate * sys.reserve.reduce((s: any, c: any) => s + c[1], 0);
-            const local = (a: number) => {
-                let levies = 0;
-                for (const g of human.view(a))
-                    levies += Math.max(0, Math.floor(g.population * rate) - (used.get(key(a, g)) || 0));
-                let n = Math.min(levies, remaining(a) * yearDays / rules.campaignDays);
-                for (const unit of armies.get(p)?.units || [])
-                    for (const station of unit.stations)
-                        if (station.r === a)
-                            n += station.free;
-                return n;
-            };
-            let n = local(r);
-            if (p >= 0)
-                for (let k = R.off[r]; k < R.off[r + 1]; k++) {
-                    const b = R.nbr[k], e = R.edges[R.eid[k]];
-                    if (!e.sea && tick.owner[b] === p)
-                        n += local(b) / (1 + e.km / 720);
+        function localFrontier(a: number, rate: number, armyUnits: { stations: StandingStation[] }[] | undefined, fa: Float64Array, fd: Float64Array): number {
+            const um = usedByRegion[a];
+            let levies = 0;
+            for (const g of human.view(a)) {
+                const occ = um ? (um.get(groupKey(g)) || 0) : 0;
+                const avail = Math.floor(g.population * rate) - occ;
+                if (avail > 0)
+                    levies += avail;
+            }
+            const rem = fa[a] - fd[a];
+            let n = Math.min(levies, (rem > 0 ? rem : 0) * yearDays / rules.campaignDays);
+            if (armyUnits) {
+                for (let ui = 0; ui < armyUnits.length; ui++) {
+                    const sts = armyUnits[ui].stations;
+                    for (let si = 0; si < sts.length; si++) {
+                        if (sts[si].r === a)
+                            n += sts[si].free;
+                    }
                 }
+            }
+            return n;
+        }
+        function frontierStrength(r: number): number {
+            const owner = tick.owner;
+            const p: number = owner[r];
+            const info = p >= 0 ? tick.sys.get(p) : null;
+            const sysKey: string = info ? info.key : 'warband';
+            const rate = rules.mobilizationRate * (RESERVE_SUM[sysKey] ?? RESERVE_SUM['warband']);
+            const army = p >= 0 ? armies.get(p) : null;
+            const armyUnits = army && army.units.length ? army.units : undefined;
+            const fa = tick.food.foodAvailable;
+            const fd = tick.food.foodDemand;
+            let n = localFrontier(r, rate, armyUnits, fa, fd);
+            if (p >= 0) {
+                const off = R.off, nbr = R.nbr, eid = R.eid, edges = R.edges;
+                for (let k = off[r], end = off[r + 1]; k < end; k++) {
+                    const b: number = nbr[k], e: EdgeLike = edges[eid[k]];
+                    if (!e.sea && owner[b] === p)
+                        n += localFrontier(b, rate, armyUnits, fa, fd) / (1 + e.km / 720);
+                }
+            }
             return n;
         }
         // 某国驻在 r 及其邻区的常备兵（可抽调出征 / 守御）
         function standingNear(p: number, r: number, share: number, { adjacent = true, capitalReach = 0 }: { adjacent?: boolean; capitalReach?: number } = {}): StandingJoin[] {
             const army = armies.get(p);
-            if (!army || !tick.sys.has(p))
+            if (!army || !army.units.length || !tick.sys.has(p))
                 return [];
-            const near = new Set([r]);
-            if (adjacent)
-                for (let k = R.off[r]; k < R.off[r + 1]; k++)
-                    if (!R.edges[R.eid[k]].sea)
-                        near.add(R.nbr[k]);
+            if (++nearStamp >= 0x7fffffff) {
+                nearSeen.fill(0);
+                nearStamp = 1;
+            }
+            const stamp = nearStamp;
+            nearSeen[r] = stamp;
+            if (adjacent) {
+                const off = R.off, nbr = R.nbr, eid = R.eid, edges = R.edges;
+                for (let k = off[r], end = off[r + 1]; k < end; k++)
+                    if (!edges[eid[k]].sea)
+                        nearSeen[nbr[k]] = stamp;
+            }
             const out: StandingJoin[] = [];
+            const cap: number = tick.sys.get(p).cap;
+            const owner = tick.owner;
             for (const unit of army.units)
                 for (const st of unit.stations) {
-                    if (tick.owner[st.r] !== p)
+                    if (owner[st.r] !== p)
                         continue;
-                    const far = !near.has(st.r);
-                    if (far && !(capitalReach > 0 && st.r === tick.sys.get(p).cap && kmBetween(st.r, r) / 22 < capitalReach))
+                    const far = nearSeen[st.r] !== stamp;
+                    if (far && !(capitalReach > 0 && st.r === cap && kmBetween(st.r, r) / 22 < capitalReach))
                         continue;
                     const n = Math.floor(st.free * (far ? share * .6 : share));
                     if (n < 1)
@@ -677,14 +931,14 @@
                 }
             return out;
         }
-        function joinStanding(force: any, joined: any, role: string = 'standing') {
+        function joinStanding(force: ForceState, joined: StandingJoin[], role: string = 'standing') {
             for (const j of joined) {
                 const ratio = j.n / Math.max(1, j.unit.n);
                 for (const g of j.unit.groups) {
                     const n = Math.floor(g.mobilized * ratio);
                     if (n < 1)
                         continue;
-                    const u = { ...g, mobilized: n, remaining: n, role, station: j.station.r, far: j.far, deaths: { combat: 0, disease: 0, starvation: 0 } };
+                    const u: ForceGroup = { ...g, mobilized: n, remaining: n, role, station: j.station.r, far: j.far, deaths: { combat: 0, disease: 0, starvation: 0 } };
                     force.groups.push(u);
                     force.mobilized += n;
                     force.requested += n;
@@ -692,41 +946,63 @@
                 }
             }
         }
-        function recruit(r: number, side: string, x: any, edge: any, ring?: any) {
-            const attacking = side === 'attacker', stage = attacking ? x.stage : x.defenderStage, cohesion = attacking ? x.cohesion : x.defenderCohesion, p = x[side];
-            const info = p >= 0 ? sysOf(p) : null, sysKey = info?.key || (stage >= 3 ? 'levy' : 'warband'), sys = SYSTEMS[sysKey];
-            const days = Math.min(rules.campaignDays, yearDays), fraction = days / yearDays, reserveSum = sys.reserve.reduce((s: any, c: any) => s + c[1], 0);
-            const force: any = { groups: [], mobilized: 0, eligible: 0, requested: 0, standing: 0, sys: sysKey, horse: !!info?.horse, mission: attacking ? x.objective : 'defend-home', training: 0, equipment: 0, morale: clamp(.45 + .35 * (cohesion || 0), .2, 1),
+        function recruit(r: number, side: string, x: any, edge: EdgeLike, ring?: [number, EdgeLike[]][]): ForceState {
+            const attacking = side === 'attacker', stage: number = attacking ? x.stage : x.defenderStage, cohesion: number = attacking ? x.cohesion : x.defenderCohesion, p: number = x[side];
+            const info = p >= 0 ? sysOf(p) : null, sysKey: string = info?.key || (stage >= 3 ? 'levy' : 'warband'), sys = SYSTEMS[sysKey];
+            const days = Math.min(rules.campaignDays, yearDays), fraction = days / yearDays, reserveSum = RESERVE_SUM[sysKey];
+            const sideMult = attacking ? 1 : 1.25;
+            const force: ForceState = { groups: [], mobilized: 0, eligible: 0, requested: 0, standing: 0, sys: sysKey, horse: !!info?.horse, mission: attacking ? x.objective : 'defend-home', training: 0, equipment: 0, morale: clamp(.45 + .35 * (cohesion || 0), .2, 1),
                 supply: { extraFood: 0, lostProduction: 0, garrisonExtraFood: 0, garrisonLaborLoss: 0, requested: 0, ratio: 0 }, traits: { attack: 1, defense: 1 }, travelDays: 0, deaths: { combat: 0, disease: 0, starvation: 0 } };
             // Local mobilization and immediately connected friendly districts; no teleportation from the capital.
             // ring：本地兵力不足以成战时，从境内二、三程以内的州县续征（只征应召兵，不重复调常备军与城防）
-            const origins = ring || [[r, null]];
-            if (!ring && p >= 0)
-                for (let k = R.off[r]; k < R.off[r + 1]; k++) {
-                    const s = R.nbr[k], link = R.edges[R.eid[k]];
-                    if (!link.sea && tick.owner[s] === p)
+            const origins: [number, EdgeLike | EdgeLike[] | null][] = ring || [[r, null]];
+            if (!ring && p >= 0) {
+                const off = R.off, nbr = R.nbr, eid = R.eid, edges = R.edges, owner = tick.owner;
+                for (let k = off[r], end = off[r + 1]; k < end; k++) {
+                    const s: number = nbr[k], link: EdgeLike = edges[eid[k]];
+                    if (!link.sea && owner[s] === p)
                         origins.push([s, link]);
                 }
-            for (const [origin, march] of origins) {
+            }
+            const reserve = sys.reserve;
+            const travelDaysFn = G.HumanAnchors.travelDays;
+            for (let oi = 0; oi < origins.length; oi++) {
+                const origin = origins[oi][0], march = origins[oi][1];
                 const productionPerPerson = tick.food.foodProduction[origin] / Math.max(1, human.total(origin));
+                const marchIsArr = Array.isArray(march);
                 for (const g of human.view(origin)) {
                     if (attacking && x.objective === 'holy-war' && g.religion !== x.religion)
                         continue;
-                    const occupied = used.get(key(origin, g)) || 0;
-                    const wanted = Math.max(0, Math.floor(g.population * rules.mobilizationRate * reserveSum * (attacking ? 1 : 1.25)) - occupied);
+                    const um = usedByRegion[origin];
+                    let gk: number | string | null = um ? groupKey(g) : null;
+                    let occupied = um && gk !== null ? (um.get(gk) || 0) : 0;
+                    const wanted = Math.max(0, Math.floor(g.population * rules.mobilizationRate * reserveSum * sideMult) - occupied);
                     force.eligible += wanted;
-                    const legs = Array.isArray(march) ? march : march ? [march] : [];
-                    let travel = attacking ? G.HumanAnchors.travelDays(edge, species[g.species], cultureAt(origin, g.culture)) : 0;
-                    for (const leg of legs)
-                        travel += G.HumanAnchors.travelDays(leg, species[g.species], cultureAt(origin, g.culture));
+                    if (wanted < 1)
+                        continue;
+                    let travel = 0;
+                    if (attacking || march) {
+                        const sp = species[g.species], cult = cultureAt(origin, g.culture);
+                        if (attacking)
+                            travel = travelDaysFn(edge, sp, cult);
+                        if (marchIsArr) {
+                            const legs = march as EdgeLike[];
+                            for (let li = 0; li < legs.length; li++)
+                                travel += travelDaysFn(legs[li], sp, cult);
+                        } else if (march) {
+                            travel += travelDaysFn(march, sp, cult);
+                        }
+                    }
                     if (!Number.isFinite(travel) || travel * 2 >= days)
                         continue;
                     // 一个人口组按军制的应召兵种比例拆成几支（农兵 / 骑士 / 府兵……）
-                    for (const [unitKey, mult] of sys.reserve) {
+                    const role = origin === r && !attacking ? 'local' : 'field';
+                    for (let ri = 0; ri < reserve.length; ri++) {
+                        const unitKey = reserve[ri][0], mult = reserve[ri][1];
                         const share = Math.floor(wanted * mult / reserveSum);
                         if (share < 1)
                             continue;
-                        const unit = group(origin, g, 0, origin === r || !attacking ? (origin === r && !attacking ? 'local' : 'field') : 'field', unitKey, stage);
+                        const unit = group(origin, g, 0, role, unitKey, stage);
                         unit.march = travel;
                         const extraEach = unit.foodNeed * fraction * (.25 + travel / 120), laborEach = productionPerPerson * fraction * (1 + unit.t * .35 + unit.e * .4);
                         force.requested += share;
@@ -736,7 +1012,10 @@
                             continue;
                         unit.mobilized = unit.remaining = n;
                         force.groups.push(unit);
-                        setUsed(key(origin, g), (used.get(key(origin, g)) || 0) + n);
+                        occupied += n;
+                        if (gk === null)
+                            gk = groupKey(g);
+                        setUsed(origin, gk, occupied);
                         const extra = n * extraEach, labor = n * laborEach;
                         spend(origin, extra, labor);
                         force.supply.extraFood += extra;
@@ -751,7 +1030,7 @@
                 const rawJoined = attacking ? standingNear(p, r, .7) : standingNear(p, r, .85, { capitalReach: days * .55 });
                 const joined: StandingJoin[] = [];
                 for (const j of rawJoined) {
-                    const travel = j.far ? j.km / 22 : attacking ? G.HumanAnchors.travelDays(edge, null, null) : 0;
+                    const travel = j.far ? j.km / 22 : attacking ? travelDaysFn(edge, null, null) : 0;
                     if (!Number.isFinite(travel) || travel * 2 >= days) {
                         adjustStationFree(j.station, j.n);
                         continue;
@@ -788,7 +1067,9 @@
             if (!ring && !attacking && x.city && x.city.walls) {
                 const want = cityGarrison(x.city.pop, sysKey, x.city.capital), pop = human.total(r), productionPerPerson = tick.food.foodProduction[r] / Math.max(1, pop);
                 for (const g of human.view(r)) {
-                    const occupied = used.get(key(r, g)) || 0, share = Math.min(Math.floor(want * g.population / Math.max(1, pop)), Math.floor(g.population * .06) - occupied);
+                    const rUsed = usedByRegion[r];
+                    const gk = groupKey(g);
+                    const occupied = rUsed ? (rUsed.get(gk) || 0) : 0, share = Math.min(Math.floor(want * g.population / Math.max(1, pop)), Math.floor(g.population * .06) - occupied);
                     if (share < 1)
                         continue;
                     const unit = group(r, g, 0, 'garrison', 'watch', stage), each = .25 * unit.foodNeed + productionPerPerson * .5, n = Math.min(share, Math.floor(remaining(r) / Math.max(1e-4, each)));
@@ -799,7 +1080,7 @@
                     force.groups.push(unit);
                     force.mobilized += n;
                     force.requested += n;
-                    setUsed(key(r, g), occupied + n);
+                    setUsed(r, gk, occupied + n);
                     const watchExtra = n * .25 * unit.foodNeed, watchLabor = n * productionPerPerson * .5;
                     spend(r, watchExtra, watchLabor);
                     force.supply.extraFood += watchExtra;
@@ -808,10 +1089,19 @@
             }
             if (force.mobilized) {
                 force.travelDays /= force.mobilized;
-                for (const stat of ['attack', 'defense'])
-                    force.traits[stat] = force.groups.reduce((sum: any, g: any) => sum + g.mobilized * g[stat], 0) / force.mobilized;
-                force.training = force.groups.reduce((s: any, g: any) => s + g.mobilized * g.t, 0) / force.mobilized;
-                force.equipment = force.groups.reduce((s: any, g: any) => s + g.mobilized * g.e, 0) / force.mobilized;
+                let sumAttack = 0, sumDefense = 0, sumT = 0, sumE = 0;
+                const groups = force.groups;
+                for (let i = 0; i < groups.length; i++) {
+                    const g = groups[i], m = g.mobilized;
+                    sumAttack += m * (g.attack || 0);
+                    sumDefense += m * (g.defense || 0);
+                    sumT += m * (g.t || 0);
+                    sumE += m * (g.e || 0);
+                }
+                force.traits.attack = sumAttack / force.mobilized;
+                force.traits.defense = sumDefense / force.mobilized;
+                force.training = sumT / force.mobilized;
+                force.equipment = sumE / force.mobilized;
             }
             else {
                 const q = quality(sys.reserve[0]?.[0] || 'levy', stage);
@@ -820,12 +1110,30 @@
             }
             force.supply.ratio = force.requested ? Math.min(1, force.mobilized / force.requested) : 0;
             force.morale *= .7 + .3 * force.supply.ratio;
-            return Object.assign(force, { comp: compOf(force.groups) });
+            force.comp = compOf(force.groups);
+            return force;
         }
-        function compOf(groups: ForceGroup[]): [string, number, string][] { const m = new Map<string, number>(); for (const g of groups) {
-            const k = g.unit + '|' + (g.role === 'standing' ? 's' : g.role === 'garrison' || g.role === 'local' ? 'g' : 'f');
-            m.set(k, (m.get(k) || 0) + g.mobilized);
-        } return [...m].map(([k, n]): [string, number, string] => { const [u, r] = k.split('|'); return [u, n, r]; }).sort((a, b) => b[1] - a[1]); }
+        function compOf(groups: ForceGroup[]): [string, number, string][] {
+            const out: [string, number, string][] = [];
+            for (let i = 0; i < groups.length; i++) {
+                const g = groups[i];
+                const r = g.role === 'standing' ? 's' : (g.role === 'garrison' || g.role === 'local' ? 'g' : 'f');
+                const u = g.unit;
+                let found = false;
+                for (let j = 0; j < out.length; j++) {
+                    if (out[j][0] === u && out[j][2] === r) {
+                        out[j][1] += g.mobilized;
+                        found = true;
+                        break;
+                    }
+                }
+                if (!found)
+                    out.push([u, g.mobilized, r]);
+            }
+            if (out.length > 1)
+                out.sort((a, b) => b[1] - a[1]);
+            return out;
+        }
         function casualties(force: any, combatRate: number, shortage: number, pick: any = null, combatOther: number = 0) {
             for (const g of force.groups) {
                 const chosen = !pick || pick(g);
@@ -879,26 +1187,35 @@
             }
             return { tactics, modifiers };
         }
+        function stampCalendar(obj: { at?: number; year?: number; month?: number; day?: number }, at: number) {
+            const year = Math.floor(at + 1e-9);
+            const fraction = at > year ? at - year : 0;
+            const month = Math.min(12, Math.floor(fraction * 12 + 1e-8) + 1);
+            obj.at = at;
+            obj.year = year;
+            obj.month = month;
+            obj.day = Math.max(1, Math.floor((fraction - (month - 1) / 12) * yearDays + 1e-7) + 1);
+        }
         function dateRecord(record: any, resultTime: number) {
             record.resultTime = resultTime;
-            record.startTime = resultTime - record.preResultDays / yearDays;
-            record.endTime = record.startTime + record.durationDays / yearDays;
-            record.year = Math.floor(resultTime + 1e-9);
-            record.month = calendar(resultTime, yearDays).month;
-            record.startYear = Math.floor(record.startTime + 1e-9);
+            const startTime = resultTime - record.preResultDays / yearDays;
+            record.startTime = startTime;
+            record.endTime = startTime + record.durationDays / yearDays;
+            const resYear = Math.floor(resultTime + 1e-9);
+            const resFrac = resultTime > resYear ? resultTime - resYear : 0;
+            record.year = resYear;
+            record.month = Math.min(12, Math.floor(resFrac * 12 + 1e-8) + 1);
+            record.startYear = Math.floor(startTime + 1e-9);
             record.endYear = Math.floor(record.endTime + 1e-9);
-            for (const node of record.timeline) {
-                node.at = record.startTime + node.dayOffset / yearDays;
-                Object.assign(node, calendar(node.at, yearDays));
-            }
-            for (const event of record.events) {
-                event.at = record.startTime + event.dayOffset / yearDays;
-                Object.assign(event, calendar(event.at, yearDays));
-            }
+            const tl = record.timeline;
+            for (let i = 0; i < tl.length; i++)
+                stampCalendar(tl[i], startTime + tl[i].dayOffset / yearDays);
+            const evs = record.events;
+            for (let i = 0; i < evs.length; i++)
+                stampCalendar(evs[i], startTime + evs[i].dayOffset / yearDays);
         }
-        const POSTURE: any = { hold: '坚守不出', surrender: '开城投降', sally: '出城逆袭', open: '无兵可守' };
         function chronicle(record: any, engaged: boolean) {
-            const A = record.forces?.attacker, D = record.forces?.defender;
+            const A: ForceState | undefined = record.forces?.attacker, D: ForceState | undefined = record.forces?.defender;
             record.timeline = [];
             record.events = [];
             record.attacks = [];
@@ -917,20 +1234,42 @@
                 record.preResultDays = plan.result;
                 record.durationDays = Math.min(Math.min(rules.campaignDays, yearDays), plan.result + plan.back);
             }
-            const duration = record.durationDays;
-            const event = (dayOffset: number, type: string, label: string, detail: string, side: string = 'both', extra: any = {}) => { const e = { dayOffset, type, label, detail, side, ...extra }; record.events.push(e); if (type === 'attack')
-                record.attacks.push(e); };
-            const casualty = (force: any, fraction: number, combatFraction: number) => ({ combat: Math.floor(force.deaths.combat * combatFraction), disease: Math.floor(force.deaths.disease * fraction), starvation: Math.floor(force.deaths.starvation * fraction) });
-            const state = (force: any, progress: number, dayOffset: number, combatFraction: number, active: boolean = true) => { const fraction = duration > 0 ? clamp(dayOffset / duration, 0, 1) : 1, dead = casualty(force, fraction, combatFraction); return { mobilized: force.mobilized, remaining: force.mobilized - totalLosses(dead), progress, active: active && force.mobilized > totalLosses(dead), morale: force.morale * (1 - .3 * combatFraction), deaths: dead, supply: { ratio: force.supply.ratio, extraFood: force.supply.extraFood * fraction, lostProduction: force.supply.lostProduction * fraction } }; };
+            const duration: number = record.durationDays;
+            const event = (dayOffset: number, type: string, label: string, detail: string, side: string = 'both', extra?: Record<string, unknown>) => {
+                const e = extra ? { dayOffset, type, label, detail, side, ...extra } : { dayOffset, type, label, detail, side };
+                record.events.push(e);
+                if (type === 'attack')
+                    record.attacks.push(e);
+            };
+            const casualty = (force: ForceState, fraction: number, combatFraction: number): Deaths => ({
+                combat: Math.floor(force.deaths.combat * combatFraction),
+                disease: Math.floor(force.deaths.disease * fraction),
+                starvation: Math.floor(force.deaths.starvation * fraction)
+            });
+            const state = (force: ForceState, progress: number, dayOffset: number, combatFraction: number, active: boolean = true) => {
+                const fraction = duration > 0 ? clamp(dayOffset / duration, 0, 1) : 1;
+                const dead = casualty(force, fraction, combatFraction);
+                const deadTotal = dead.combat + dead.disease + dead.starvation;
+                return {
+                    mobilized: force.mobilized,
+                    remaining: force.mobilized - deadTotal,
+                    progress,
+                    active: active && force.mobilized > deadTotal,
+                    morale: force.morale * (1 - .3 * combatFraction),
+                    deaths: dead,
+                    supply: { ratio: force.supply.ratio, extraFood: force.supply.extraFood * fraction, lostProduction: force.supply.lostProduction * fraction }
+                };
+            };
             let cumulative = 0;
-            const node = (dayOffset: number, phase: string, a: any, d: any, combatFraction: number = 0, activeD: boolean = true) => {
+            const node = (dayOffset: number, phase: string, a: number, d: number, combatFraction: number = 0, activeD: boolean = true) => {
                 cumulative = Math.max(cumulative, combatFraction); // 登陆后仍保留海战损失。
                 record.timeline.push({ dayOffset, phase, attacker: state(A, a, dayOffset, cumulative), defender: state(D, d, dayOffset, cumulative, activeD) });
             };
             if (!engaged) {
                 node(0, 'aborted', 0, 1, 1);
-                for (const side of ['attacker', 'defender']) {
-                    const force = record.forces[side], last = record.timeline[0][side];
+                for (let si = 0; si < 2; si++) {
+                    const side = SIDES[si];
+                    const force: ForceState = record.forces[side], last = record.timeline[0][side];
                     last.active = false;
                     last.deaths = { ...force.deaths };
                     last.remaining = force.mobilized - totalLosses(force.deaths);
@@ -942,27 +1281,36 @@
                 return;
             }
             const won = record.status === 'won', S = record.siege;
-            const sideOf = (k: string) => { const f = record.forces[k]; return f.standing ? `其中常备 ${f.standing.toLocaleString('zh-CN')} 人` : '全部为战时应召'; };
+            const sideA = A.standing ? `其中常备 ${fmtZh(A.standing)} 人` : '全部为战时应召';
+            const sideD = D.standing ? `其中常备 ${fmtZh(D.standing)} 人` : '全部为战时应召';
             node(0, 'muster', 0, 1);
-            event(0, 'mobilization', '集结出征', `进攻方动员 ${A.mobilized.toLocaleString('zh-CN')} 人（${sideOf('attacker')}），防守方动员 ${D.mobilized.toLocaleString('zh-CN')} 人（${sideOf('defender')}）。`);
-            const AL = record.allies || {}, sumN = (L: any) => (L || []).reduce((a: any, b: any) => a + b.mobilized, 0);
-            if (AL.attacker?.length)
-                event(plan.muster, 'allies', '盟军会师', `${AL.attacker.length} 国盟军共 ${sumN(AL.attacker).toLocaleString('zh-CN')} 人自各自边境出兵，与主力联合进军。`, 'attacker');
-            if (AL.defender?.length)
-                event(plan.muster + .5, 'allies', '盟军来援', `${AL.defender.length} 国盟军共 ${sumN(AL.defender).toLocaleString('zh-CN')} 人赶来助守。`, 'defender');
-            const NV = record.naval, fmt = (n: any) => n.toLocaleString('zh-CN');
+            event(0, 'mobilization', '集结出征', `进攻方动员 ${fmtZh(A.mobilized)} 人（${sideA}），防守方动员 ${fmtZh(D.mobilized)} 人（${sideD}）。`);
+            const AL = record.allies;
+            if (AL) {
+                if (AL.attacker?.length) {
+                    let sumA = 0;
+                    for (let i = 0; i < AL.attacker.length; i++) sumA += AL.attacker[i].mobilized;
+                    event(plan.muster, 'allies', '盟军会师', `${AL.attacker.length} 国盟军共 ${fmtZh(sumA)} 人自各自边境出兵，与主力联合进军。`, 'attacker');
+                }
+                if (AL.defender?.length) {
+                    let sumD = 0;
+                    for (let i = 0; i < AL.defender.length; i++) sumD += AL.defender[i].mobilized;
+                    event(plan.muster + .5, 'allies', '盟军来援', `${AL.defender.length} 国盟军共 ${fmtZh(sumD)} 人赶来助守。`, 'defender');
+                }
+            }
+            const NV = record.naval;
             if (NV) {
                 node(plan.muster, 'march', 0, 1);
-                event(plan.muster, 'march', '舰队出港', `${fmt(NV.ships.attacker)} 艘船${NV.transports > NV.ships.attacker * .6 ? '（多为运兵船）' : ''}载兵 ${fmt(A.mobilized)} 人渡海，海上航程约 ${Math.round(NV.km)} 公里（约 ${Math.max(1, Math.round(NV.sailDays))} 日）。`, 'attacker');
+                event(plan.muster, 'march', '舰队出港', `${fmtZh(NV.ships.attacker)} 艘船${NV.transports > NV.ships.attacker * .6 ? '（多为运兵船）' : ''}载兵 ${fmtZh(A.mobilized)} 人渡海，海上航程约 ${Math.round(NV.km)} 公里（约 ${Math.max(1, Math.round(NV.sailDays))} 日）。`, 'attacker');
                 const nd = plan.naval;
                 if (NV.fought) {
                     node(nd, 'naval', .5, 1, record.reason === 'naval' ? 1 : .15);
-                    event(nd, 'naval', '海战', `守方 ${fmt(NV.ships.defender)} 艘战船出港拦截。${NV.won ? `攻方舰队击溃守军水师，击沉、俘获 ${fmt(NV.sunk.defender)} 艘，自损 ${fmt(NV.sunk.attacker)} 艘。` : `攻方舰队不敌，损失 ${fmt(NV.sunk.attacker)} 艘，守方损失 ${fmt(NV.sunk.defender)} 艘。`}`, 'both', { naval: true });
+                    event(nd, 'naval', '海战', `守方 ${fmtZh(NV.ships.defender)} 艘战船出港拦截。${NV.won ? `攻方舰队击溃守军水师，击沉、俘获 ${fmtZh(NV.sunk.defender)} 艘，自损 ${fmtZh(NV.sunk.attacker)} 艘。` : `攻方舰队不敌，损失 ${fmtZh(NV.sunk.attacker)} 艘，守方损失 ${fmtZh(NV.sunk.defender)} 艘。`}`, 'both', { naval: true });
                 }
                 else
-                    event(nd, 'naval', '渡海', NV.ships.defender ? `守方只有 ${fmt(NV.ships.defender)} 艘小船，无力出海拦截，船队顺利渡海。` : '守方没有可以出海拦截的舰队，船队顺利渡海。', 'attacker', { naval: true });
+                    event(nd, 'naval', '渡海', NV.ships.defender ? `守方只有 ${fmtZh(NV.ships.defender)} 艘小船，无力出海拦截，船队顺利渡海。` : '守方没有可以出海拦截的舰队，船队顺利渡海。', 'attacker', { naval: true });
                 if (record.reason !== 'naval')
-                    event(nd + .4, 'landing', '登陆', `攻方部队在对岸登陆，抢占滩头。`, 'attacker');
+                    event(nd + .4, 'landing', '登陆', '攻方部队在对岸登陆，抢占滩头。', 'attacker');
             }
             else {
                 node(plan.muster, 'march', 0, 1);
@@ -970,62 +1318,106 @@
             }
             if (record.reason === 'naval') {
                 node(plan.result, 'retreat', .5, 1, 1, true);
-                event(plan.result, 'result', '海战失利', `舰队败退，登陆未能实现。进攻方战死、溺亡 ${fmt(A.deaths.combat)} 人，守方伤亡 ${fmt(D.deaths.combat)} 人。`, 'both', { losses: { attacker: { ...record.timeline.at(-1).attacker.deaths }, defender: { ...record.timeline.at(-1).defender.deaths } } });
+                const tlLast = record.timeline[record.timeline.length - 1];
+                event(plan.result, 'result', '海战失利', `舰队败退，登陆未能实现。进攻方战死、溺亡 ${fmtZh(A.deaths.combat)} 人，守方伤亡 ${fmtZh(D.deaths.combat)} 人。`, 'both', { losses: { attacker: { ...tlLast.attacker.deaths }, defender: { ...tlLast.defender.deaths } } });
                 event(plan.result, 'retreat', '残部撤回', '残余船只载着幸存的部队驶回出发港。', 'attacker');
             }
             else if (S) {
                 node(plan.contact, 'siege', 1, 1);
                 const g = S.garrison;
-                event(plan.contact, 'siege', '兵临城下', `${S.fort && !S.walls ? '进攻军抵达关堡' : '进攻军包围城池'}。城中守军 ${g.total.toLocaleString('zh-CN')} 人${[g.watch ? `城防兵 ${g.watch.toLocaleString('zh-CN')}` : '', g.standing ? `驻防常备军 ${g.standing.toLocaleString('zh-CN')}` : '', g.fort ? `关堡戍卒 ${g.fort.toLocaleString('zh-CN')}` : '', g.local ? `入城乡勇 ${g.local.toLocaleString('zh-CN')}` : ''].filter(Boolean).join('、').replace(/^(.)/, '（$1')}${g.watch || g.standing || g.fort || g.local ? '）' : ''}。`);
-                const postureText: any = ({ hold: '守军闭门坚守，等待主力来援。', surrender: '守军见敌众我寡、援军无望，开城投降。', sally: '守军趁攻方立足未稳，出城逆袭。', open: '城中无兵可守，攻方不战而入。' } as any)[S.posture];
-                event(plan.contact + .5, 'garrison', POSTURE[S.posture], postureText, 'defender', { posture: S.posture });
+                const gParts: string[] = [];
+                if (g.watch) gParts.push(`城防兵 ${fmtZh(g.watch)}`);
+                if (g.standing) gParts.push(`驻防常备军 ${fmtZh(g.standing)}`);
+                if (g.fort) gParts.push(`关堡戍卒 ${fmtZh(g.fort)}`);
+                if (g.local) gParts.push(`入城乡勇 ${fmtZh(g.local)}`);
+                const gDetail = gParts.length ? `（${gParts.join('、')}）` : '';
+                event(plan.contact, 'siege', '兵临城下', `${S.fort && !S.walls ? '进攻军抵达关堡' : '进攻军包围城池'}。城中守军 ${fmtZh(g.total)} 人${gDetail}。`);
+                event(plan.contact + .5, 'garrison', POSTURE_LABEL[S.posture], POSTURE_TEXT[S.posture], 'defender', { posture: S.posture });
                 if (S.posture === 'hold' || S.posture === 'sally') {
                     event(plan.contact + 1, 'tactic', S.method === 'storm' ? '架梯强攻' : '围城断粮', S.method === 'storm' ? (record.siege.engines ? '攻方以云梯、冲车与抛石机强攻城防。' : '攻方兵力占优，架梯蚁附强攻。') : '攻方挖壕立营，断绝城中粮道，困守待降。', 'attacker', { tactic: { id: S.method, label: S.method === 'storm' ? '架梯强攻' : '围城断粮' } });
                     if (S.relief.n)
-                        event(plan.muster + 1, 'relief', '援军出发', `守方${S.relief.main ? `调都城主力 ${S.relief.main.toLocaleString('zh-CN')} 人，` : ''}共 ${S.relief.n.toLocaleString('zh-CN')} 人赶来解围，预计 ${Math.round(S.relief.days)} 日后抵达。`, 'defender');
+                        event(plan.muster + 1, 'relief', '援军出发', `守方${S.relief.main ? `调都城主力 ${fmtZh(S.relief.main)} 人，` : ''}共 ${fmtZh(S.relief.n)} 人赶来解围，预计 ${Math.round(S.relief.days)} 日后抵达。`, 'defender');
                 }
                 if (S.outcome === 'relieved' || S.outcome === 'relief-routed') {
                     node(plan.battle, 'battle', 1, 1, .4);
-                    event(plan.battle, 'attack', '援军抵达 · 城下会战', `守方援军赶到城下，守军开门策应，与攻方会战。`, 'both');
+                    event(plan.battle, 'attack', '援军抵达 · 城下会战', '守方援军赶到城下，守军开门策应，与攻方会战。', 'both');
                 }
                 else if (S.outcome === 'stormed' || S.outcome === 'repulsed') {
                     node(plan.battle, 'battle', 1, 1, .5);
-                    event(plan.battle, 'attack', S.outcome === 'stormed' ? '总攻城防' : '强攻受挫', S.outcome === 'stormed' ? `围城 ${Math.round(plan.battle - plan.contact)} 日后发起总攻。` : `攻方连番强攻，在城下伤亡惨重。`, 'both');
+                    event(plan.battle, 'attack', S.outcome === 'stormed' ? '总攻城防' : '强攻受挫', S.outcome === 'stormed' ? `围城 ${Math.round(plan.battle - plan.contact)} 日后发起总攻。` : '攻方连番强攻，在城下伤亡惨重。', 'both');
                 }
-                const RES: any = ({ surrender: ['守军投降', '城门洞开，守军缴械，伤亡轻微。'], open: ['不战而下', '攻方入城接管。'], stormed: ['城破', '攻方攻入城中，守军溃散。'], starved: ['粮尽城降', `被围 ${Math.round(plan.result - plan.contact)} 日，城中粮尽，守军出降。`], relieved: ['援军解围', '攻方在城下会战中失利，撤围而去。'], 'relief-routed': ['援军败北，城破', '援军被击溃，孤城随即陷落。'], repulsed: ['久攻不克', '攻方伤亡过重，被迫撤围。'], lifted: ['撤围', '攻方粮秣与时限将尽，城池未下，解围而去。'] } as any)[S.outcome];
+                let resLabel = '';
+                let resDesc = '';
+                switch (S.outcome) {
+                    case 'surrender': resLabel = '守军投降'; resDesc = '城门洞开，守军缴械，伤亡轻微。'; break;
+                    case 'open': resLabel = '不战而下'; resDesc = '攻方入城接管。'; break;
+                    case 'stormed': resLabel = '城破'; resDesc = '攻方攻入城中，守军溃散。'; break;
+                    case 'starved': resLabel = '粮尽城降'; resDesc = `被围 ${Math.round(plan.result - plan.contact)} 日，城中粮尽，守军出降。`; break;
+                    case 'relieved': resLabel = '援军解围'; resDesc = '攻方在城下会战中失利，撤围而去。'; break;
+                    case 'relief-routed': resLabel = '援军败北，城破'; resDesc = '援军被击溃，孤城随即陷落。'; break;
+                    case 'repulsed': resLabel = '久攻不克'; resDesc = '攻方伤亡过重，被迫撤围。'; break;
+                    case 'lifted': resLabel = '撤围'; resDesc = '攻方粮秣与时限将尽，城池未下，解围而去。'; break;
+                }
                 node(plan.result, won ? 'occupation' : 'retreat', 1, 1, 1, !won);
-                event(plan.result, 'result', RES[0], `${RES[1]}进攻方战死 ${A.deaths.combat.toLocaleString('zh-CN')} 人，守方战死 ${D.deaths.combat.toLocaleString('zh-CN')} 人。`, 'both', { losses: { attacker: { ...record.timeline.at(-1).attacker.deaths }, defender: { ...record.timeline.at(-1).defender.deaths } } });
+                const tlLast = record.timeline[record.timeline.length - 1];
+                event(plan.result, 'result', resLabel, `${resDesc}进攻方战死 ${fmtZh(A.deaths.combat)} 人，守方战死 ${fmtZh(D.deaths.combat)} 人。`, 'both', { losses: { attacker: { ...tlLast.attacker.deaths }, defender: { ...tlLast.defender.deaths } } });
                 event(plan.result, won ? 'occupation' : 'retreat', won ? '占领城池' : '残部撤回', won ? '胜方入城，接管目标地区。' : '进攻军沿来路撤回。');
             }
             else {
-                const ambush = record.tactics.some((t: any) => t.side === 'defender');
+                let ambush = false;
+                const tacs = record.tactics;
+                for (let i = 0; i < tacs.length; i++) {
+                    if (tacs[i].side === 'defender') {
+                        ambush = true;
+                        break;
+                    }
+                }
                 node(plan.contact, 'encounter', .72, .88, ambush ? .18 : 0);
                 event(plan.contact, 'encounter', '两军接敌', '两军沿进军通道接触，侦察与试探交锋开始。');
-                for (const tactic of record.tactics)
+                for (let i = 0; i < tacs.length; i++) {
+                    const tactic = tacs[i];
                     event(plan.contact, 'tactic', tactic.label, tactic.detail, tactic.side, { tactic: { id: tactic.id, label: tactic.label, detail: tactic.detail } });
+                }
                 if (ambush)
                     event(plan.contact, 'attack', '守军袭击进攻部队', '守军采取战术袭击；伤亡已计入本场战役总损失。', 'defender', { losses: { attacker: casualty(A, plan.contact / duration, .18), defender: casualty(D, plan.contact / duration, .18) } });
                 node(plan.battle, 'battle', .88, .88, ambush ? .18 : 0);
                 event(plan.battle, 'attack', '主力交战', '双方按阵列、训练、装备、地形与军需展开会战。', 'both');
                 node(plan.result, won ? 'occupation' : 'retreat', .88, .88, 1, !won);
-                event(plan.result, 'result', won ? '进攻方获胜' : '进攻被击退', `进攻方战死 ${A.deaths.combat.toLocaleString('zh-CN')} 人，防守方战死 ${D.deaths.combat.toLocaleString('zh-CN')} 人；地区归属在此刻结算。`, 'both', { losses: { attacker: { ...record.timeline.at(-1).attacker.deaths }, defender: { ...record.timeline.at(-1).defender.deaths } } });
+                const tlLast = record.timeline[record.timeline.length - 1];
+                event(plan.result, 'result', won ? '进攻方获胜' : '进攻被击退', `进攻方战死 ${fmtZh(A.deaths.combat)} 人，防守方战死 ${fmtZh(D.deaths.combat)} 人；地区归属在此刻结算。`, 'both', { losses: { attacker: { ...tlLast.attacker.deaths }, defender: { ...tlLast.defender.deaths } } });
                 event(plan.result, won ? 'occupation' : 'retreat', won ? '占领目标地区' : '残部沿原路撤退', won ? '胜方接管目标，败方退出战场。' : '进攻军沿实际来路撤回，守军恢复防线。');
             }
             node(duration, 'ended', won ? 1 : 0, 1, 1, !won);
             event(duration, 'demobilization', '战役结束', won ? '占领部署完成，应召兵员遣返归田，常备兵回营。' : '退兵与遣返结束，存活兵员返回原籍或营地。');
-            for (const snapshot of record.timeline)
+            const tl = record.timeline;
+            const modA = record.battle.modifiers.attackerShortage || 0;
+            const modD = record.battle.modifiers.defenderShortage || 0;
+            for (let i = 0; i < tl.length; i++) {
+                const snapshot = tl[i];
                 if (snapshot.dayOffset >= plan.contact) {
-                    for (const side of ['attacker', 'defender'])
-                        snapshot[side].supply.ratio = clamp(snapshot[side].supply.ratio - (record.battle.modifiers[side + 'Shortage'] || 0), 0, 1);
+                    snapshot.attacker.supply.ratio = clamp(snapshot.attacker.supply.ratio - modA, 0, 1);
+                    snapshot.defender.supply.ratio = clamp(snapshot.defender.supply.ratio - modD, 0, 1);
                 }
-            for (const side of ['attacker', 'defender']) {
-                const force = record.forces[side], last = record.timeline.at(-1)[side];
+            }
+            const lastNode = tl[tl.length - 1];
+            for (let si = 0; si < 2; si++) {
+                const side = SIDES[si];
+                const force: ForceState = record.forces[side], last = lastNode[side];
                 last.deaths = { ...force.deaths };
                 last.remaining = force.mobilized - totalLosses(force.deaths);
                 last.supply.extraFood = force.supply.extraFood;
                 last.supply.lostProduction = force.supply.lostProduction;
             }
-            record.events.sort((a: any, b: any) => a.dayOffset - b.dayOffset);
+            const evs = record.events;
+            let sorted = true;
+            for (let i = 1; i < evs.length; i++) {
+                if (evs[i].dayOffset < evs[i - 1].dayOffset) {
+                    sorted = false;
+                    break;
+                }
+            }
+            if (!sorted)
+                evs.sort((a: { dayOffset: number }, b: { dayOffset: number }) => a.dayOffset - b.dayOffset);
             dateRecord(record, record.year);
         }
         function mergeForce(force: ForceState, add: ForceState, ally?: number) {
@@ -1405,7 +1797,7 @@
             if (effect)
                 effect.consequences.controlChanged = owner !== record.control.from;
         }
-        function endTick() { used.clear(); garrisons.clear(); tick = null; }
+        function endTick() { clearUsed(); garrisons.clear(); tick = null; }
         function refineYears(refine: any, { earliest }: any = {}) {
             for (const c of campaigns) {
                 const time = refine(c.attacker, c.calculatedThroughYear, c);

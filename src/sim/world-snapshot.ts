@@ -21,6 +21,7 @@ interface SnapshotRoot {
     Hc?: { Pol?: { military?: SnapshotMilitary }; [key: string]: unknown };
     generationMs?: unknown;
     M?: unknown;
+    projectedDisplay?: unknown;
     [key: string]: unknown;
 }
 
@@ -51,7 +52,7 @@ interface EncodedGraphPayload {
 
 interface WorldSnapshotApi {
     readGenerated(signature: string, width: number, height: number, soloRolls?: Record<string, number>): Promise<SnapshotRoot | null>;
-    saveTerrain(signature: string, terrain: object): Promise<void>;
+    saveTerrain(signature: string, terrain: object, projectedDisplay?: unknown): Promise<void>;
     save(signature: string, world: SnapshotRoot): Promise<void>;
     read(signature: string): Promise<SnapshotRoot | null>;
     remove(signature: string): Promise<void>;
@@ -572,6 +573,7 @@ type SnapshotArrayCtor = new (buffer: ArrayBuffer) => ArrayBufferView;
         const root: Record<string, unknown> = { K: world.K, Cl: world.Cl, Hy: world.Hy, Cv: world.Cv, historyCv: world.historyCv, Hc: world.Hc, generationMs: world.generationMs };
         if (world.M !== undefined) root['M'] = world.M;
         if (world.terrain !== undefined) root['terrain'] = world.terrain;
+        if (world.projectedDisplay !== undefined) root['projectedDisplay'] = world.projectedDisplay;
         const arrays: ArrayBufferView[] = [], archives: Record<string, Blob[]> = {};
         const exclude = new Set<object>();
         if (mil) for (const name of LOGS) { const v = mil[name]; if (v && typeof v === 'object') exclude.add(v); }
@@ -642,8 +644,9 @@ type SnapshotArrayCtor = new (buffer: ArrayBuffer) => ArrayBufferView;
 
     // 独立存储，给老快照补地形时不重写仍未展开的军事日志。沿用世界前缀，随世界一起回收。
     const terrainSuffix = '|terrain-v1';
-    function saveTerrain(signature: string, terrain: object): Promise<void> {
-        return save(signature + terrainSuffix, { terrain });
+    function saveTerrain(signature: string, terrain: object, projectedDisplay?: unknown): Promise<void> {
+        const payload: SnapshotRoot = projectedDisplay !== undefined ? { terrain, projectedDisplay } : { terrain };
+        return save(signature + terrainSuffix, payload);
     }
 
     async function readGenerated(signature: string, width: number, height: number, soloRolls?: Record<string, number>): Promise<SnapshotRoot | null> {
@@ -658,6 +661,9 @@ type SnapshotArrayCtor = new (buffer: ArrayBuffer) => ArrayBufferView;
             'F' in p && p.F && 'C' in p && p.C && 'bSegs' in p && Array.isArray(p.bSegs) &&
             'plate' in p && p.plate instanceof Uint8Array && 'crust' in p && p.crust instanceof Float32Array) {
             base.P = p;
+            if (extra?.projectedDisplay && typeof extra.projectedDisplay === 'object') {
+                base.projectedDisplay = extra.projectedDisplay;
+            }
         }
         return base;
     }

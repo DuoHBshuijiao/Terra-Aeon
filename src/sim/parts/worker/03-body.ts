@@ -106,25 +106,34 @@
                 if (field) GWor.Noise.bindTerrain(field, P.terrainImport);
             if (cached.Hy.lakeRel) GWor.Hydro.bindLakeGeometry(cached.Hy.lakeRel);
             const merged = { ...cached, P, cfg: { ...cfg, soloRolls: {} }, fromEarthCache: !checkpoint.snapshot, fromSnapshot: !!checkpoint.snapshot };
+            let poiRebuilt = false;
             // 地球缓存命中后补算自然胜景、重大工程或按当前奇观参数重算奇观
             if (GWor.HistoryApply && merged.Hc && (!merged.Cv.wonders || !merged.Cv.naturals || !merged.Cv.works)) {
                 GWor.HistoryApply.buildPoiLayers(merged, merged.Hc, 0);
+                poiRebuilt = true;
             } else if (GWor.HistoryApply && merged.Hc) {
                 GWor.HistoryApply.rebuildWondersOnly(merged, merged.Hc, 0);
             }
+            if (poiRebuilt) merged.projectedDisplay = undefined;
             merged.cfg = cfg;
             if (checkpoint.snapshot && !terrain) {
                 if (hasSoloRolls(cfg)) {
                     progress('世界 · 补存基础地形', 0.985);
                     return publishAfterSave(merged, GWor.WorldSnapshot.saveTerrain(checkpoint.key, P));
                 }
-                finish(merged);
+                const display = finish(merged);
                 published = true;
-                saveInBackground('基础地形', GWor.WorldSnapshot.saveTerrain(checkpoint.key, P));
+                const projected = extractProjectedDisplay(merged, display);
+                saveInBackground('基础地形', GWor.WorldSnapshot.saveTerrain(checkpoint.key, P, projected ?? undefined));
                 return;
             }
-            finish(merged);
+            const hadProjected = !!merged.projectedDisplay;
+            const display = finish(merged);
             published = true;
+            if (checkpoint.snapshot && !hadProjected && !hasSoloRolls(cfg) && !current) {
+                const projected = extractProjectedDisplay(merged, display);
+                if (projected) saveInBackground('显示投影', GWor.WorldSnapshot.saveTerrain(checkpoint.key, P, projected));
+            }
             return;
         }
         let terrainBase: any = null;
@@ -230,13 +239,14 @@
                         GWor.WorldSnapshot.save(checkpoint.key, nextWorld).then(() => GWor.WorldSnapshot.saveTerrain(checkpoint.key, P))
                     );
                 }
-                finish(nextWorld);
+                const display = finish(nextWorld);
                 published = true;
+                const projected = extractProjectedDisplay(nextWorld, display);
                 saveInBackground(
                     '世界快照',
                     Promise.all([
                         GWor.WorldSnapshot.save(checkpoint.key, nextWorld),
-                        GWor.WorldSnapshot.saveTerrain(checkpoint.key, P)
+                        GWor.WorldSnapshot.saveTerrain(checkpoint.key, P, projected ?? undefined)
                     ])
                 );
                 return;
@@ -275,13 +285,16 @@
             });
         }
         function finish(nextWorld: SnapshotRoot) {
-            if (current)
+            if (current) {
                 nextWorld = prepareCurrentWorld(nextWorld, current, progress);
-            else if (!authored && !vacant && creation && creationFull)
+                nextWorld.projectedDisplay = undefined;
+            } else if (!authored && !vacant && creation && creationFull) {
                 refreshCurrentTopics(nextWorld);
+                nextWorld.projectedDisplay = undefined;
+            }
             applySoloRolls(nextWorld, progress);
             progress('地图 · 准备图层与渲染', 0.99);
-            publishWorld(nextWorld, post, 'ready');
+            return publishWorld(nextWorld, post, 'ready');
         }
         } finally {
             if (!published && prevCoastV !== undefined)
@@ -361,7 +374,7 @@
             const libs = GWor.NameGen ? GWor.NameGen.libraries(cfg) : (GWor.CULTURE_LIBRARIES || []);
             const used = new Set();
             const drawName = GWor.NameGen?.drawer ? GWor.NameGen.drawer(used, rnd) : null;
-            Cv.plates = tec.plates.map((p: any) => {
+            Cv.plates = tec.plates.map((p: { id: number; lon: number; lat: number; ve: number; vn: number; speed: number; continental: boolean; area: number }) => {
                 const x = (p.lon + 180) / 360 * P.W, y = (90 - p.lat) / 180 * P.H;
                 const lib = libs.length ? libs[Math.abs((p.id + count * 7) % libs.length)] : null;
                 const base = drawName && lib ? drawName(lib, 'regions') : `第${p.id + 1}`;
@@ -432,7 +445,7 @@
                 return;
             }
             const n2 = GWor.Noise.simplex2(sSeed ^ 0x41c64e6d);
-            const seeds: any[] = [];
+            const seeds: { s: number; x: number; y: number; w: number }[] = [];
             const validCells: number[] = [];
             for (let i = 0; i < N; i++)
                 if (Cv.species[i] >= 0)
@@ -610,7 +623,111 @@
                 applySoloTopic(w, topic, count, progress);
         }
     }
-    function climateLegend(P: any, Cl: any, Hy: any) {
+    interface ProjectedDisplayCache {
+        version: 1;
+        W: number;
+        H: number;
+        cityCount: number;
+        canalCities: number[];
+        naturalCount: number;
+        movedCities: [number, number, number][];
+        bridges: unknown;
+        naturals: unknown[];
+    }
+    function canalCityIds(Cv: { wonders?: { proto?: string; city?: number }[] }): number[] {
+        const out: number[] = [];
+        for (const w of Cv.wonders || []) {
+            if (w && w.proto === 'city-canal' && typeof w.city === 'number') out.push(w.city);
+        }
+        out.sort((a, b) => a - b);
+        return out;
+    }
+    function extractProjectedDisplay(
+        sourceWorld: { P?: { W: number; H: number }; Cv?: { cities?: { x: number; y: number }[]; wonders?: { proto?: string; city?: number }[]; naturals?: unknown[] } },
+        display: { surveyedSites?: boolean; Cv?: { cities?: { x: number; y: number }[]; bridges?: unknown; naturals?: unknown[] } } | null | undefined
+    ): ProjectedDisplayCache | null {
+        const P = sourceWorld?.P, Cv = sourceWorld?.Cv, view = display?.Cv;
+        if (!P || !Cv || !view) return null;
+        const srcCities = Cv.cities || [], viewCities = view.cities || [];
+        if (srcCities.length !== viewCities.length) return null;
+        const movedCities: [number, number, number][] = [];
+        for (let id = 0; id < srcCities.length; id++) {
+            const s = srcCities[id], v = viewCities[id];
+            if (v !== s) movedCities.push([id, v.x, v.y]);
+        }
+        return {
+            version: 1,
+            W: P.W,
+            H: P.H,
+            cityCount: srcCities.length,
+            canalCities: canalCityIds(Cv),
+            naturalCount: (Cv.naturals || []).length,
+            movedCities,
+            bridges: view.bridges,
+            naturals: Array.isArray(view.naturals) ? view.naturals : []
+        };
+    }
+    function restoreProjectedDisplay(
+        nextWorld: { P?: { W: number; H: number }; Cv?: { cities?: { x: number; y: number }[]; roads?: Record<string, Float32Array[]>; bridges?: unknown; wonders?: { proto?: string; city?: number }[]; naturals?: unknown[] }; [key: string]: unknown },
+        raw: unknown
+    ): { surveyedSites?: boolean; Cv: Record<string, unknown>; [key: string]: unknown } | null {
+        if (!raw || typeof raw !== 'object') return null;
+        const cache = raw as Partial<ProjectedDisplayCache>;
+        const P = nextWorld?.P, Cv = nextWorld?.Cv;
+        if (!P || !Cv || cache.version !== 1 || cache.W !== P.W || cache.H !== P.H) return null;
+        const srcCities = Cv.cities || [];
+        if (cache.cityCount !== srcCities.length) return null;
+        if (cache.naturalCount !== (Cv.naturals || []).length) return null;
+        if (!Array.isArray(cache.naturals) || !Array.isArray(cache.movedCities) || !Array.isArray(cache.canalCities)) return null;
+        const canals = canalCityIds(Cv);
+        if (canals.length !== cache.canalCities.length) return null;
+        for (let i = 0; i < canals.length; i++) {
+            if (canals[i] !== cache.canalCities[i]) return null;
+        }
+        if (!srcCities.length) {
+            return { ...nextWorld, Cv: { ...Cv, naturals: cache.naturals } };
+        }
+        const W = P.W;
+        const key = (x: number, y: number) =>
+            Math.round(Math.fround(y) * 1000) * W * 1000 +
+            ((Math.round(Math.fround(x) * 1000) % (W * 1000)) + W * 1000) % (W * 1000);
+        const cities = srcCities.slice();
+        const moved = new Map<number, { x: number; y: number }>();
+        for (const entry of cache.movedCities) {
+            if (!Array.isArray(entry) || entry.length !== 3) return null;
+            const [id, x, y] = entry;
+            if (!Number.isInteger(id) || id < 0 || id >= srcCities.length || !Number.isFinite(x) || !Number.isFinite(y)) return null;
+            const src = srcCities[id];
+            const projected = { ...src, x, y };
+            cities[id] = projected;
+            moved.set(key(src.x, src.y), projected);
+        }
+        const roads: Record<string, Float32Array[]> = { ...(Cv.roads || {}) };
+        if (moved.size) {
+            const lines = new Map<Float32Array, Float32Array>();
+            const project = (line: Float32Array): Float32Array => {
+                const hit = lines.get(line);
+                if (hit) return hit;
+                let copy = line;
+                for (let i = 0; i < line.length; i += 2) {
+                    const city = moved.get(key(line[i], line[i + 1]));
+                    if (!city) continue;
+                    if (copy === line) copy = line.slice();
+                    copy[i] = city.x + Math.round((line[i] - city.x) / W) * W;
+                    copy[i + 1] = city.y;
+                }
+                lines.set(line, copy);
+                return copy;
+            };
+            for (const grade of ['trunk', 'regional', 'local', 'rail', 'sea', 'seaTrunk']) {
+                if (roads[grade]) roads[grade] = roads[grade].map(project);
+            }
+        }
+        const bridges = moved.size ? cache.bridges : Cv.bridges;
+        if (moved.size && !Array.isArray(bridges)) return null;
+        return { ...nextWorld, surveyedSites: true, Cv: { ...Cv, cities, roads, bridges, naturals: cache.naturals } };
+    }
+    function climateLegend(P: { W: number; H: number }, Cl: { koppen: ArrayLike<number>; biome: ArrayLike<number> }, Hy: { lake: ArrayLike<number>; basinOutlets: unknown }) {
       const koppenShare = Array(GWor.Climate.KOPPEN.length).fill(0);
       const biomeShare = Array(GWor.Climate.BIOMES.length).fill(0);
       let area = 0;
@@ -732,11 +849,13 @@
             ancientSelection:P.ancientSelection, ancientTarget:P.ancientTarget, geologyStatus: P.terrainImport?.geology || 'generated', lakeLandShare: Hy.lakeLandShare
         };
         const display = reuseGeography ? GWor.CityInput.projectSites(nextWorld, world, atlas)
-            : GWor.CityInput.projectSites(nextWorld);
+            : (nextWorld.fromSnapshot && nextWorld.projectedDisplay && !hasSoloRolls(cfg)
+                ? restoreProjectedDisplay(nextWorld, nextWorld.projectedDisplay)
+                : null) || GWor.CityInput.projectSites(nextWorld);
         const view = display.Cv;
         nextRenderer.setLakePorts(view.cities);
         const laneViews = riverLaneViews(Hy, view.roads.river);
-        const showLane = (line: any) => laneViews.get(line) || line;
+        const showLane = (line: Float32Array) => laneViews.get(line) || line;
         const roads = laneViews.size ? { ...view.roads, river: view.roads.river.map(showLane), riverTrunk: view.roads.riverTrunk.map(showLane) } : view.roads;
         // 海运航线的季风与洋流属性：只覆盖当前地图实际保留下来的航段，并生成沿线航向标记
         const seaFlow = (() => {
@@ -791,11 +910,11 @@
         post({
             type, id, worldGen: myWorldGen, W: P.W, H: P.H, info, stats: Cv.stats, pal, topicAnchors: topicAnchors(Cv),
             magic: nextWorld.M ? magicView(nextWorld.M) : null,
-            species: Cv.speciesLibraries.map((s: any) => ({ ...s, name: s.label })), forts: Cv.forts,
+            species: Cv.speciesLibraries.map((s: { label?: string; [key: string]: unknown }) => ({ ...s, name: s.label })), forts: Cv.forts,
             ...(reuseGeography ? { reuseGeography: true } : {
                 rivers: Hy.riversView || Hy.rivers, plateSegs: plateLines, plateMarks: P.bMarks,
                 smallLakes: P.surveyedLake ? [] : Hy.smallLakes,
-                deltas: Hy.deltas.map((dl: any) => ({ x: dl.x, y: dl.y, size: dl.size, q: dl.q })),
+                deltas: Hy.deltas.map((dl: { x: number; y: number; size: number; q: number }) => ({ x: dl.x, y: dl.y, size: dl.size, q: dl.q })),
                 ...weatherVectors(K, P, Hy), ...climateLegend(P, Cl, Hy)
             }),
             qth: Hy.qth, basinCount: Hy.basinCount, contourLevels: landLevels, plates: Cv.plates,
@@ -835,7 +954,7 @@
         OVERLAY_DATA = null;
         overlayPost = null;
         // —— 覆盖层后台补算：等高线、气象场、国界省界、专题注记，分块推进 ——
-        const D: any = OVERLAY_DATA = {};
+        const D: Record<string, unknown> = OVERLAY_DATA = {};
         OVERLAY_GEN = myWorldGen;
         overlayPost = post;
         if (!reuseGeography) schedulePhysicalOverlays(P, Hy, K, D, nextRenderer);
@@ -848,6 +967,7 @@
                     return;
                 try { nextRenderer.warmCoastElev(P.elev, P.W, P.H, 1, P.H / 2); } catch (_e) { }
             }, 0);
+        return display;
     }
     function schedulePhysicalOverlays(P: any, Hy: any, K: any, D: any, renderer?: any) {
         // 等高线（半分辨率，逐两层分块；湖面取湖水位，湖内不画等高线）
@@ -861,15 +981,15 @@
         const allLv = [-5000, -3000, -1000, -200];
         D.contours = [];
         const marine = renderer?.marineField || P.elev;
-        const runInCoast = (fn: any) => renderer && typeof renderer.withCoastContext === 'function' ? renderer.withCoastContext(fn) : fn();
+        const runInCoast = <T>(fn: () => T): T => renderer && typeof renderer.withCoastContext === 'function' ? renderer.withCoastContext(fn) : fn();
         for (let i = 0; i < allLv.length; i += 2) {
             const lv = allLv.slice(i, i + 2);
             OVERLAY_TASKS.push(() => {
-                const cs = contours(eH, P.W / 2, P.H / 2, lv, 2).map((c: any) => ({ level: c.level, pts: c.pts, k: 0 }));
+                const cs = contours(eH, P.W / 2, P.H / 2, lv, 2).map((c: { level: number; pts: Float32Array }) => ({ level: c.level, pts: c.pts, k: 0 }));
                 D.contours.push(...runInCoast(() => clipCoast(cs, marine, P.W, P.H, 0.3))); // 全图级只用半分辨率线，粗步长足够
             });
         }
-        pressureOverlays(K, P.W, D, (fn: any) => OVERLAY_TASKS.push(fn));
+        pressureOverlays(K, P.W, D, (fn: () => void) => OVERLAY_TASKS.push(fn));
     }
     function scheduleHumanOverlays(nextWorld: any, Cv: any, D: any) {
         const { P, Cl, Hy } = nextWorld;
@@ -917,8 +1037,8 @@
             OVERLAY_TASKS.push(() => { D.borders.dejureRoot = boundaryLines(Cv.dejureRootF, P.W, P.H, (a: number, b: number) => a !== b && a >= 0 && b >= 0, 1, true); });
         OVERLAY_TASKS.push(() => { D.borders.claim = boundaryLines(nm, cw, chh, (a: number, b: number, i: number, j: number) => a !== b && Cv.land[i] && Cv.land[j] && (st[i] < 0 || st[j] < 0) && (a >= 0 || b >= 0), 2); });
         // 专题注记（逐类）
-        const Z: any = D.zones = {};
-        topicZones(P, Cl, Hy, Cv, Cv.riverNames, Z, (fn: any) => OVERLAY_TASKS.push(fn), false, nextWorld.cfg, nextWorld.soloSoil);
+        const Z: Record<string, unknown> = D.zones = {};
+        topicZones(P, Cl, Hy, Cv, Cv.riverNames, Z, (fn: () => void) => OVERLAY_TASKS.push(fn), false, nextWorld.cfg, nextWorld.soloSoil);
     }
     // ---------- 球体自然地表：反照率 / 液态水遮罩 / 地形法线（供用户版球体着色器） ----------
     // 综合地图的符号场：每格高程、起伏（5×5 窗口内高差）、群系、植被覆盖、到水边的距离与标记位，主线程据此摆放山、林、草、沙符号

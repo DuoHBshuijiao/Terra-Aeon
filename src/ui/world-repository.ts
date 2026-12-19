@@ -153,6 +153,10 @@ interface WorldRepositoryScope {
     btoa?: (data: string) => string;
     atob?: (data: string) => string;
     AndroidWorldData?: unknown;
+    Config?: {
+        decode?(hash: string): Record<string, unknown> | null;
+        encode?(state: Record<string, unknown>): string;
+    };
     WorldStore?: { openDb(name: string, version: number, store: string): Promise<IDBDatabase> };
     WorldAssets?: { get(hash: string): Promise<Blob> };
     WorldRepository?: WorldRepositoryApi;
@@ -198,6 +202,30 @@ interface WorldRepositoryScope {
 
     function legacyIdentity(rec: RepoRecord): string {
         return `${rec.key ?? ''}\0${rec.engineVersion ?? ''}\0${rec.rulesVersion ?? ''}`;
+    }
+
+    function strippedIdentityOf(identity: string): string | null {
+        const decode = G.Config?.decode;
+        const encode = G.Config?.encode;
+        if (typeof decode !== 'function' || typeof encode !== 'function') return null;
+        const parts = identity.split('\0');
+        const key = parts[0];
+        if (!key) return null;
+        try {
+            const state = decode(key);
+            if (!state || typeof state !== 'object') return null;
+            const strippedKey = encode({ ...state, soloRolls: {} });
+            if (!strippedKey || strippedKey === key) return null;
+            parts[0] = strippedKey;
+            return parts.join('\0');
+        } catch {
+            return null;
+        }
+    }
+
+    function snapshotIdentitiesOf(identity: string): string[] {
+        const stripped = strippedIdentityOf(identity);
+        return stripped ? [identity, stripped] : [identity];
     }
 
     function worldIdFor(rec: RepoRecord): string {
@@ -296,6 +324,21 @@ interface WorldRepositoryScope {
         }
         const otherDraftWorldKeys = new Set<string>();
         for (const rec of otherRecords) for (const id of collectDraftIds(rec, links)) otherDraftWorldKeys.add(id);
+        const otherSnapIdentities = new Set<string>();
+        for (const rec of otherRecords) {
+            for (const sid of snapshotIdentitiesOf(legacyIdentity(rec))) otherSnapIdentities.add(sid);
+        }
+        const snapshotKeys: string[] = [];
+        const seenSnap = new Set<string>();
+        for (const rec of group) {
+            const id = legacyIdentity(rec);
+            if (!seenSnap.has(id) && !otherSnapIdentities.has(id)) { seenSnap.add(id); snapshotKeys.push(id); }
+            const stripped = strippedIdentityOf(id);
+            if (stripped && !seenSnap.has(stripped) && !otherSnapIdentities.has(stripped)) {
+                seenSnap.add(stripped);
+                snapshotKeys.push(stripped);
+            }
+        }
         return {
             worldId: wid,
             legacyIdentities: group.map(legacyIdentity),
@@ -306,7 +349,7 @@ interface WorldRepositoryScope {
             draftIds: [...drafts].filter(id => !otherDraftWorldKeys.has(id)).sort(),
             cityKeys: collectCityIds(group[0]).map(cityId => ({ worldId: wid, cityId })),
             fileHandleKeys: group.map(rec => legacyIdentity(rec)),
-            snapshotKeys: group.map(legacyIdentity)
+            snapshotKeys
         };
     }
 
@@ -708,12 +751,14 @@ interface WorldRepositoryScope {
         return promise.catch(() => undefined);
     }
 
-    // 通用快照键以 legacyIdentity 为前缀（主页面签名构成）；删世界时把该世界各版本的快照一并回收。
-    async function deleteSnapshotsByIdentity(identity: string): Promise<void> {
+    // 通用快照键以 legacyIdentity（或去 soloRolls 后的基础键）为前缀；删世界时把该世界各版本的快照一并回收。
+    async function deleteSnapshotsByIdentity(identity: string, extraIdentities: readonly string[] = []): Promise<void> {
         const db = await (G.WorldStore?.openDb('planet-world-snapshots-v1', 1, 'snapshots').catch(() => null) ?? Promise.resolve(null));
         if (!db) return;
+        const prefixes = [identity, ...extraIdentities].filter(Boolean);
+        if (!prefixes.length) return;
         const keys = await req(db.transaction('snapshots', 'readonly').objectStore('snapshots').getAllKeys()) as string[];
-        const doomed = keys.filter(k => typeof k === 'string' && (k === identity || k.startsWith(identity + '|')));
+        const doomed = keys.filter(k => typeof k === 'string' && prefixes.some(p => k === p || k.startsWith(p + '|')));
         if (!doomed.length) return;
         await new Promise<void>((resolve, reject) => {
             const transaction = db.transaction('snapshots', 'readwrite');
@@ -802,6 +847,7 @@ interface WorldRepositoryScope {
         // 若同 key 仍有其他版本的记录存活，保留共享的 planet-<key> 布局以免误删。
         const targetCityWorldIds = new Set<string>([plan.worldId]);
         const liveCityWorldIds = new Set<string>();
+        const liveSnapIdentities = new Set<string>();
         const doomedIdentitySet = new Set<string>(legacyIdentities);
         if (nativeActive) {
             const liveVersionKeys = await nativeListKV('versions').catch(() => []);
@@ -809,6 +855,7 @@ interface WorldRepositoryScope {
                 if (doomedIdentitySet.has(vk)) continue;
                 const cwid = cityWorldIdOfIdentity(vk);
                 if (cwid) liveCityWorldIds.add(cwid);
+                for (const sid of snapshotIdentitiesOf(vk)) liveSnapIdentities.add(sid);
             }
         }
         if (G.indexedDB) {
@@ -817,6 +864,7 @@ interface WorldRepositoryScope {
                 if (doomedIdentitySet.has(vk)) continue;
                 const cwid = cityWorldIdOfIdentity(vk);
                 if (cwid) liveCityWorldIds.add(cwid);
+                for (const sid of snapshotIdentitiesOf(vk)) liveSnapIdentities.add(sid);
             }
         }
         for (const identity of legacyIdentities) {
@@ -857,14 +905,24 @@ interface WorldRepositoryScope {
         }
         const nativeSnapKeys = nativeActive ? await nativeListKV('snapshots').catch(() => []) : [];
         const doomedSnapKeys = new Set<string>();
+        const targetSnapIdentities = new Set<string>();
         for (const identity of legacyIdentities) {
-            if (G.indexedDB) await track(deleteKeys('snapshots', [identity]));
-            await track(deleteSnapshotsByIdentity(identity));
+            if (!liveSnapIdentities.has(identity)) targetSnapIdentities.add(identity);
+            const stripped = strippedIdentityOf(identity);
+            if (stripped && !liveSnapIdentities.has(stripped)) targetSnapIdentities.add(stripped);
             await track(deleteFromLegacyDb('planet-personal-earth', 'world', identity));
             await track(deleteFromLegacyDb('planet-forge-files', 'h', identity));
+        }
+        for (const sk of Array.isArray(plan.snapshotKeys) ? plan.snapshotKeys : []) {
+            if (sk && !liveSnapIdentities.has(sk)) targetSnapIdentities.add(sk);
+        }
+        const snapIdentityList = [...targetSnapIdentities];
+        if (snapIdentityList.length) {
+            if (G.indexedDB) await track(deleteKeys('snapshots', snapIdentityList));
+            await track(deleteSnapshotsByIdentity(snapIdentityList[0], snapIdentityList.slice(1)));
             if (nativeActive) {
                 for (const sk of nativeSnapKeys) {
-                    if (sk === identity || sk.startsWith(identity + '|')) {
+                    if (snapIdentityList.some(id => sk === id || sk.startsWith(id + '|'))) {
                         doomedSnapKeys.add(sk);
                     }
                 }

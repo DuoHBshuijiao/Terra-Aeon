@@ -5,10 +5,120 @@
  */
 (function (G: any) {
     'use strict';
+    interface EconomyEdge {
+        a: number;
+        b: number;
+        sea?: boolean;
+        tollLaborHours?: number;
+        km?: number;
+        rough?: number;
+        river?: number;
+    }
+    interface SeaRoute {
+        a: number;
+        b: number;
+        start: HarborCity;
+        end: HarborCity;
+        year: number;
+        days: number;
+        oneWay?: boolean | undefined;
+        sea?: boolean | undefined;
+        tollLaborHours?: number | undefined;
+    }
+    interface HarborCity {
+        r: number;
+        idx: number;
+    }
+    interface HarborLane {
+        id: string;
+        kind: string;
+        km: number;
+        sa: number;
+        sb: number;
+        year: number;
+    }
+    interface HarborSettlement {
+        ancientPort?: boolean;
+    }
+    interface HarborSeaLane {
+        oneWay?: boolean;
+    }
+    interface HarborHistoryInput {
+        settlements: readonly HarborSettlement[];
+        seaLanes?: readonly (HarborSeaLane | undefined)[];
+    }
+    interface HarborCitiesInput {
+        lanes: readonly HarborLane[];
+        cities: readonly (HarborCity | undefined)[];
+    }
+    interface PopulationGroup {
+        species: number;
+        culture: number;
+        religion: number;
+        population: number;
+    }
+    interface HumanPopulationLike {
+        total(r: number): number;
+        view(r: number): Iterable<PopulationGroup>;
+    }
+    interface SpeciesLike {
+        foodNeed: number;
+    }
+    interface EconomyEffects {
+        foodOutput: number;
+        dryFoodOutput: number;
+        riverFoodOutput: number;
+        mountainFoodOutput: number;
+        foodNeed: number;
+        dryFoodNeed: number;
+        laborCost: number;
+        tradeCapacity: number;
+        tradeLoss: number;
+    }
+    interface EconomyRegions {
+        nR: number;
+        weight: ArrayLike<number>;
+        Pr?: ArrayLike<number>;
+        river?: ArrayLike<number>;
+        eN?: ArrayLike<number>;
+        edges: readonly EconomyEdge[];
+    }
+    interface AllocateOptions {
+        R: EconomyRegions;
+        human: HumanPopulationLike;
+        species: readonly SpeciesLike[];
+        popTotal: number;
+        stage: ArrayLike<number>;
+        potentialAt?: (r: number) => number;
+        effectsAt: (r: number, g: PopulationGroup) => EconomyEffects;
+        routesAtSea?: readonly SeaRoute[];
+        year: number;
+    }
+    interface FoodRoute {
+        from: number;
+        to: number;
+        retention: number;
+        sentLimit: number;
+        price: number;
+        urgency: number;
+        used?: boolean;
+        offer?: number;
+    }
+    interface AllocateScratch {
+        len: number;
+        surplus: Float64Array;
+        population: Float64Array;
+        cost: Float64Array;
+        tradeCapacity: Float64Array;
+        tradeLoss: Float64Array;
+        missing: Float64Array;
+        requested: Float64Array;
+        offered: Float64Array;
+    }
     // Region edges never change after they are built, so the neutral (no species,
     // no culture) route duration is computed once per edge list, not every tick.
-    const neutralDays = new WeakMap<any, Float64Array>();
-    function edgeDays(edges: any) {
+    const neutralDays = new WeakMap<readonly EconomyEdge[], Float64Array>();
+    function edgeDays(edges: readonly EconomyEdge[]): Float64Array {
         let d = neutralDays.get(edges);
         if (!d || d.length !== edges.length) {
             d = new Float64Array(edges.length);
@@ -20,89 +130,151 @@
         }
         return d;
     }
+    let cachedProdFn: unknown = null;
+    let cachedLaborByStage: Float64Array | null = null;
+    function getLaborByStage(): Float64Array {
+        const prodFn = G.HumanAnchors.production;
+        if (cachedLaborByStage && cachedProdFn === prodFn)
+            return cachedLaborByStage;
+        const arr = new Float64Array(9);
+        for (let s = 0; s < 9; s++) {
+            arr[s] = prodFn({ laborHours: 180 / (1 + .1 * s), transportHours: 0, trainingHours: 0, trainingOutput: 1, materialHours: 0, yieldRate: 1 }).hoursPerUnit;
+        }
+        cachedProdFn = prodFn;
+        cachedLaborByStage = arr;
+        return arr;
+    }
+    let scratch: AllocateScratch | null = null;
+    function getScratch(len: number): AllocateScratch {
+        if (!scratch || scratch.len !== len) {
+            scratch = {
+                len,
+                surplus: new Float64Array(len),
+                population: new Float64Array(len),
+                cost: new Float64Array(len),
+                tradeCapacity: new Float64Array(len),
+                tradeLoss: new Float64Array(len),
+                missing: new Float64Array(len),
+                requested: new Float64Array(len),
+                offered: new Float64Array(len)
+            };
+        }
+        return scratch;
+    }
+    const cheapest = new Map<number, FoodRoute>();
     // 仅使用历史上开通、且一端确是远古港镇的航线。邻海区块间没有航线时不能凭空运粮。
-    function harborRoutes(h: any, C: any, seaSpeed: number) {
-        if (!h.settlements.some((s: any)=>s.ancientPort)) return [];
-        const routes: any[] = [];
-        for(const lane of C.lanes) {
-            if(lane.kind!=='sea' || !(lane.km>0)) continue;
-            const start=C.cities[lane.sa], end=C.cities[lane.sb];
-            if(!start?.r || !end?.r || start.r===end.r) continue;
-            if(!h.settlements[start.idx]?.ancientPort && !h.settlements[end.idx]?.ancientPort) continue;
+    function harborRoutes(h: HarborHistoryInput, C: HarborCitiesInput, seaSpeed: number): SeaRoute[] {
+        if (!h.settlements.some(s => s.ancientPort)) return [];
+        const routes: SeaRoute[] = [];
+        for (const lane of C.lanes) {
+            if (lane.kind !== 'sea' || !(lane.km > 0)) continue;
+            const start = C.cities[lane.sa], end = C.cities[lane.sb];
+            if (!start?.r || !end?.r || start.r === end.r) continue;
+            if (!h.settlements[start.idx]?.ancientPort && !h.settlements[end.idx]?.ancientPort) continue;
             const source = h.seaLanes?.[Number(lane.id.slice(3))];
             if (!source) continue;
-            routes.push({a:start.r,b:end.r,start,end,year:lane.year,days:2+lane.km/seaSpeed,oneWay:source.oneWay});
+            routes.push({ a: start.r, b: end.r, start, end, year: lane.year, days: 2 + lane.km / seaSpeed, oneWay: source.oneWay });
         }
         return routes;
     }
-    function allocate({ R, human, species, popTotal, stage, potentialAt, effectsAt, routesAtSea, year }: any) {
+    function allocate({ R, human, species, popTotal, stage, potentialAt, effectsAt, routesAtSea, year }: AllocateOptions) {
         if (typeof effectsAt !== 'function')
             throw Error('缺少人口组的文化与宗教效果');
-        const n = R.nR, demand = new Float64Array(n + 1), production = new Float64Array(n + 1);
-        const available = new Float64Array(n + 1), capacity = new Float64Array(n + 1), surplus = new Float64Array(n + 1);
-        const population = new Float64Array(n + 1), cost = new Float64Array(n + 1), tradeCapacity = new Float64Array(n + 1), tradeLoss = new Float64Array(n + 1);
-        const laborByStage = Array.from({ length: 9 }, (_: any, s: number) => G.HumanAnchors.production({ laborHours: 180 / (1 + .1 * s), transportHours: 0, trainingHours: 0, trainingOutput: 1, materialHours: 0, yieldRate: 1 }).hoursPerUnit);
+        const n = R.nR, len = n + 1;
+        const demand = new Float64Array(len), production = new Float64Array(len);
+        const available = new Float64Array(len), capacity = new Float64Array(len);
+        const buf = getScratch(len);
+        const { surplus, population, cost, tradeCapacity, tradeLoss, missing, requested, offered } = buf;
+        surplus[0] = 0;
+        population[0] = 0;
+        cost[0] = 0;
+        tradeCapacity[0] = 0;
+        tradeLoss[0] = 0;
+        missing[0] = 0;
+        requested.fill(0);
+        offered.fill(0);
+        const laborByStage = getLaborByStage();
+        const mult = G.HumanRules.multiplier;
+        const weightArr = R.weight, prArr = R.Pr, riverArr = R.river, eNArr = R.eN;
         for (let r = 1; r <= n; r++) {
             const p = human.total(r), st = Math.max(0, Math.min(8, stage[r] || 0));
-            if (!Number.isFinite(p) || p < 0 || !Number.isFinite(R.weight[r]) || R.weight[r] < 0 || !Number.isFinite(popTotal) || popTotal < 0)
+            const wr = weightArr[r];
+            if (!Number.isFinite(p) || p < 0 || !Number.isFinite(wr) || wr < 0 || !Number.isFinite(popTotal) || popTotal < 0)
                 throw Error('粮食人口或区域产能无效');
             population[r] = p;
-            const dry = Number.isFinite(R.Pr?.[r]) && R.Pr[r] < 400, river = R.river?.[r] > 0, mountain = R.eN?.[r] >= .4;
-            let labor = 0, weightedCost = 0, weightedTrade = 0, weightedLoss = 0;
+            const dry = prArr !== undefined && Number.isFinite(prArr[r]) && prArr[r] < 400;
+            const river = riverArr !== undefined && riverArr[r] > 0;
+            const mountain = eNArr !== undefined && eNArr[r] >= .4;
+            let labor = 0, weightedCost = 0, weightedTrade = 0, weightedLoss = 0, regDemand = 0;
             for (const g of human.view(r)) {
                 const need = species[g.species] && species[g.species].foodNeed;
                 if (!Number.isFinite(need) || need <= 0 || !Number.isFinite(g.population) || g.population < 0)
                     throw Error('粮食需求无效');
                 const fx = effectsAt(r, g);
-                const factor = G.HumanRules.multiplier(fx.foodOutput + (dry ? fx.dryFoodOutput : 0) + (river ? fx.riverFoodOutput : 0) + (mountain ? fx.mountainFoodOutput : 0));
+                const factor = mult(fx.foodOutput + (dry ? fx.dryFoodOutput : 0) + (river ? fx.riverFoodOutput : 0) + (mountain ? fx.mountainFoodOutput : 0));
                 const work = g.population * factor;
-                demand[r] += g.population * need * G.HumanRules.multiplier(fx.foodNeed + (dry ? fx.dryFoodNeed : 0));
+                regDemand += g.population * need * mult(fx.foodNeed + (dry ? fx.dryFoodNeed : 0));
                 labor += work;
                 // More output per worker lowers productive labour per food unit;
                 // an explicit labourCost effect modifies the input hours separately.
-                weightedCost += g.population * G.HumanRules.multiplier(fx.laborCost);
-                weightedTrade += work * G.HumanRules.multiplier(fx.tradeCapacity);
-                weightedLoss += work * G.HumanRules.multiplier(fx.tradeLoss);
+                weightedCost += g.population * mult(fx.laborCost);
+                weightedTrade += work * mult(fx.tradeCapacity);
+                weightedLoss += work * mult(fx.tradeLoss);
             }
+            demand[r] = regDemand;
             // Labour limits how much of the region's agricultural potential can be used.
-            const potential = potentialAt ? potentialAt(r) : R.weight[r] * popTotal * (.15 + .85 * st / 8); // 时代与治理下的承载之限（与人口账本同一套）
-            production[r] = Math.min(labor * (1.2 + .2 * st), potential);
-            available[r] = production[r];
-            surplus[r] = Math.max(0, production[r] - demand[r]);
+            const potential = potentialAt ? potentialAt(r) : wr * popTotal * (.15 + .85 * st / 8); // 时代与治理下的承载之限（与人口账本同一套）
+            const prod = Math.min(labor * (1.2 + .2 * st), potential);
+            production[r] = prod;
+            available[r] = prod;
+            surplus[r] = Math.max(0, prod - regDemand);
+            missing[r] = Math.max(0, regDemand - prod);
             cost[r] = laborByStage[Math.floor(st)] * (labor > 0 ? weightedCost / labor : 1);
             tradeCapacity[r] = labor > 0 ? weightedTrade / labor : 1;
             tradeLoss[r] = labor > 0 ? weightedLoss / labor : 1;
         }
         // 同一供需对只保留到岸成本最低的路线，进口不得转售。
-        const cheapest = new Map(), neutral = edgeDays(R.edges);
-        const missing = Float64Array.from(demand, (v, r) => Math.max(0, v - production[r]));
-        const landCount=R.edges.length, edgeCount=landCount+(routesAtSea?.length || 0);
+        cheapest.clear();
+        const routes: FoodRoute[] = [];
+        const neutral = edgeDays(R.edges);
+        const landCount = R.edges.length, edgeCount = landCount + (routesAtSea?.length || 0);
         for (let ek = 0; ek < edgeCount; ek++) {
-            const sea=ek>=landCount;
-            const e = sea ? routesAtSea[ek-landCount] : R.edges[ek];
-            if (sea && (year<e.year || !G.HistoryCities.cityExists(e.start,year) || !G.HistoryCities.cityExists(e.end,year))) continue;
+            const sea = ek >= landCount;
+            const e: EconomyEdge | SeaRoute = sea ? routesAtSea![ek - landCount] : R.edges[ek];
+            if (sea) {
+                const se = e as SeaRoute;
+                if (year < se.year || !G.HistoryCities.cityExists(se.start, year) || !G.HistoryCities.cityExists(se.end, year)) continue;
+            }
             if (e.sea || !Number.isInteger(e.a) || !Number.isInteger(e.b) || e.a < 1 || e.b < 1 || e.a > n || e.b > n)
                 continue;
-            const days = sea ? e.days : neutral[ek];
+            const days = sea ? (e as SeaRoute).days : neutral[ek];
             if (!Number.isFinite(days) || days < 0) continue;
             const toll = e.tollLaborHours === undefined ? 0 : e.tollLaborHours;
             if (!Number.isFinite(toll) || toll < 0)
                 throw Error('粮食通行费劳动时数无效');
             const from = surplus[e.a] > 0 ? e.a : e.b, to = from === e.a ? e.b : e.a;
-            if (surplus[from] <= 0 || !missing[to] || sea && e.oneWay && from!==e.a) continue;
+            if (surplus[from] <= 0 || !missing[to] || (sea && (e as SeaRoute).oneWay && from !== e.a)) continue;
             const sentLimit = production[from] * .10 * 30 / (30 + days) * tradeCapacity[from];
             const retention = 1 - Math.min(.3, days * .001 * tradeLoss[from]);
             const price = (cost[from] + days * .08 + toll) / retention;
             if (sentLimit <= 0 || !Number.isFinite(price)) continue;
-            const key = from * (n + 1) + to, old = cheapest.get(key);
-            if (!old || price < old.price || price === old.price && sentLimit > old.sentLimit)
-                cheapest.set(key, { from, to, retention, sentLimit, price, urgency: missing[to] / demand[to] });
+            const key = from * len + to, old = cheapest.get(key);
+            if (!old) {
+                const route: FoodRoute = { from, to, retention, sentLimit, price, urgency: missing[to] / demand[to] };
+                cheapest.set(key, route);
+                routes.push(route);
+            } else if (price < old.price || (price === old.price && sentLimit > old.sentLimit)) {
+                old.retention = retention;
+                old.sentLimit = sentLimit;
+                old.price = price;
+            }
         }
+        cheapest.clear();
         let totalExport = 0, totalImport = 0, loss = 0, exchanges = 0, unmet = 0;
-        const importedLaborCost = new Float64Array(n + 1), imported = new Float64Array(n + 1), exported = new Float64Array(n + 1), exportLoss = new Float64Array(n + 1);
+        const importedLaborCost = new Float64Array(len), imported = new Float64Array(len), exported = new Float64Array(len), exportLoss = new Float64Array(len);
         // 同一批余粮先给本地缺口率高的地区，缺口率相同则先走低成本路线。
-        const routes = Array.from(cheapest.values()).sort((a, b) => b.urgency - a.urgency || a.price - b.price);
-        function deliver(p: { from: number; to: number; retention: number; sentLimit: number; price: number; used?: boolean }, wanted: number): number {
+        routes.sort((a, b) => b.urgency - a.urgency || a.price - b.price);
+        function deliver(p: FoodRoute, wanted: number): number {
             const { from, to, retention } = p;
             const quantity = Math.min(missing[to], wanted, Math.min(surplus[from], p.sentLimit) * retention);
             if (!(quantity > 0)) return 0;
@@ -122,7 +294,6 @@
             importedLaborCost[to] += quantity * p.price;
             return quantity;
         }
-        const requested = new Float64Array(n + 1), offered = new Float64Array(n + 1);
         for (let i = 0, j; i < routes.length; i = j) {
             const first = routes[i];
             j = i + 1;
@@ -146,10 +317,10 @@
                 }
                 for (const p of active) {
                     requested[p.from] = 0;
-                    if (offered[p.to] > missing[p.to]) p.offer *= missing[p.to] / offered[p.to];
+                    if (offered[p.to] > missing[p.to]) p.offer = (p.offer || 0) * (missing[p.to] / offered[p.to]);
                 }
                 let deliveredTotal = 0;
-                for (const p of active) deliveredTotal += deliver(p, p.offer);
+                for (const p of active) deliveredTotal += deliver(p, p.offer || 0);
                 if (deliveredTotal <= 1e-12) break;
                 active = active.filter(p => p.sentLimit > 1e-9 && missing[p.to] > 1e-9 && surplus[p.from] > 1e-9);
             }
@@ -157,7 +328,7 @@
         // Unit cost includes local labour on retained output and the full production,
         // transport and toll labour of imports, divided by food actually available.
         // No supply is represented by NaN, not a free good or invented market price.
-        const unitCost = new Float64Array(n + 1).fill(NaN);
+        const unitCost = new Float64Array(len).fill(NaN);
         for (let r = 1; r <= n; r++) {
             unmet += Math.max(0, demand[r] - available[r]);
             capacity[r] = population[r] > 0 && demand[r] > 0 ? available[r] * population[r] / demand[r] : 0;
