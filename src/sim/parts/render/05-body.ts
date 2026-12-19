@@ -56,6 +56,80 @@
                 pal.system[i * 3 + j] = Math.round(c[j] * (1 - w) + 255 * w); });
         }
         const cellKmRen = 2 * Math.PI * world.cfg.radius / WRen;
+        // 波长用公里表示。相邻瓦片、逐点取样和导出共享同一组世界坐标。
+        function reliefFade(t: number): number {
+            t = Math.max(0, Math.min(1, t));
+            return t * t * (3 - 2 * t);
+        }
+        function uplandNoise(x: number, y: number, km: number, elevation: number): number {
+            const zone = n2Ren(x / 175 + 9, y / 175 - 12);
+            const hills = reliefFade((zone + 0.35) * 1.55);
+            const plateau = reliefFade((elevation - 650) / 1600);
+            const rugged = reliefFade((elevation - 950) / 2300 + zone * 0.55);
+            // 低地保留连片平原。高原面与侵蚀带交替，扭曲场同时控制局部山势。
+            const amp = 12 + 105 * hills + plateau * (75 + 85 * hills);
+            const u = x + 8 * j2(x / 65, y / 65) + 1.5 * n2Ren(x / 13, y / 13);
+            const v = y + 9 * j2(x / 70 + 17, y / 70) + 1.6 * j2(x / 14, y / 14);
+            const along = x * 0.8 + y * 0.6, across = y * 0.8 - x * 0.6;
+            const da = (u - x) * 0.8 + (v - y) * 0.6, db = (v - y) * 0.8 - (u - x) * 0.6;
+            let sum = 0, weight = 1, gain = 1;
+            // 长轴斜向的主脊与交错支脉。逐级衰减，屏幕不足以分辨的频段不采样。
+            for (let wave = 48; wave > 0.09 && wave > 4 * km; wave *= 0.40625) {
+                const bend = Math.min(1, 0.22 + wave / 10);
+                const a = along + da * bend, b = across + db * bend;
+                const n = n2Ren(a / wave, b / wave);
+                // 圆滑绝对值的尖点，避免近看时法线在山脊两侧突然翻转。
+                const spine = j2((a + b * 0.32) / wave * 0.54, (b - a * 0.22) / wave * 1.6);
+                const r = 1.035 - Math.sqrt(spine * spine + 0.0064);
+                const ridge = r * r * weight;
+                sum += gain * reliefFade(wave / (4 * km) - 1) *
+                    (n * (1 - 0.68 * rugged) + rugged * 1.65 * (ridge - 0.33));
+                weight = 0.35 + 0.65 * reliefFade(1.8 * ridge);
+                gain *= wave > 2 ? 0.49 : 0.40;
+            }
+            return amp * sum;
+        }
+        // 双线性混合四角流域归属。不同流域交界抬高分水岭，汇流平原降低振幅。
+        function drainageRelief(gx: number, gy: number, e: number): number {
+            const ids: Uint8Array | undefined = HyRen.basinId;
+            const flow: Float32Array | undefined = HyRen.q;
+            if (!ids || !flow) return 1;
+            const x = gx - 0.5, y = Math.max(0, Math.min(HRen - 1, gy - 0.5));
+            const ix = Math.floor(x), iy = Math.floor(y);
+            const left = ((ix % WRen) + WRen) % WRen, right = (left + 1) % WRen;
+            const row = iy * WRen, next = Math.min(iy + 1, HRen - 1) * WRen;
+            const a = row + left, b = row + right, c = next + left, d = next + right;
+            const tx = reliefFade(x - ix), ty = reliefFade(y - iy);
+            const q = (flow[a] * (1 - tx) + flow[b] * tx) * (1 - ty) + (flow[c] * (1 - tx) + flow[d] * tx) * ty;
+            const flood = reliefFade(q / Math.max(1, HyRen.qth || 1)) * (1 - reliefFade(e / 900));
+            const horizontal = (ids[a] !== ids[b] ? 1 - ty : 0) + (ids[c] !== ids[d] ? ty : 0);
+            const vertical = (ids[a] !== ids[c] ? 1 - tx : 0) + (ids[b] !== ids[d] ? tx : 0);
+            const divide = Math.max(horizontal * tx * (1 - tx), vertical * ty * (1 - ty));
+            return (1 - 0.76 * flood) * (1 + 1.6 * divide);
+        }
+        // 海岸包络只延伸 2.2 格。留足域扭曲和三次插值余量，整段内陆像素共用判定。
+        function farInland(col: number, row: number): boolean {
+            if (row < 5 || row + 5 >= HRen) return false;
+            for (let y = row - 5; y <= row + 5; y++)
+                for (let x = col - 5; x <= col + 5; x++)
+                    if (!(marineElev[y * WRen + (x + WRen) % WRen] > 0)) return false;
+            return true;
+        }
+        function uplandHeight(gx: number, gy: number, km: number, e: number, floor: number, strength: number): number {
+            if (km >= 12 || e <= floor + 2 || faithful || surveyedRen || PRen.surveyedRelief) return e;
+            const x = (gx - Math.floor(gx / WRen) * WRen) * cellKmRen, y = gy * cellKmRen;
+            const circumference = WRen * cellKmRen;
+            let d = uplandNoise(x, y, km, e);
+            const seam = Math.min(200, circumference * 0.25);
+            if (x > circumference - seam)
+                d += (uplandNoise(x - circumference, y, km, e) - d) * reliefFade((x - circumference + seam) / seam);
+            // 保留原有雪峰轮廓，近岸只在可用高差内增加起伏。
+            const fade = 1 - 0.85 * reliefFade((e - 3800) / 1800);
+            const drainage = drainageRelief(gx, gy, e);
+            d = d * drainage + Math.max(0, drainage - 1) * 110 * reliefFade(1 - km / 12);
+            const headroom = e - floor;
+            return e + Math.max(-0.75 * headroom, d * strength * fade * reliefFade(headroom / 130));
+        }
         G.Noise.setCoastScale(cellKmRen);
         // 地形 v2 的海岸（新世界）；旧存档为 v1；编辑器与上传图纸的海岸是作者画定的，不加扭曲。
         // Worker 里可能同时有多个渲染器（地形预览），每次出图前重设一次
@@ -542,7 +616,7 @@
             snowField[i] = ClRen.snow[i] === 1 ? .08 + .14 * Math.max(0, Math.min(1, -ClRen.Tann[i]/12)) :
                 SNOW_AMT[ClRen.snow[i]] || 0;
         const frostField = Float32Array.from(ClRen.frost);
-        function bl3(t: any, gx: number, gy: number) {
+        function bl3(t: { gw: number; gh: number; arr: ArrayLike<number> }, gx: number, gy: number) {
             const gw = t.gw, gh = t.gh, A = t.arr;
             const fx = gx / WRen * gw - 0.5, fy = Math.min(gh - 1.001, Math.max(0, gy / HRen * gh - 0.5));
             const x0 = Math.floor(fx), y0 = fy | 0, tx = fx - x0, ty = fy - y0;

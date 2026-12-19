@@ -28,7 +28,7 @@
             const modified = new Uint8Array(w * h);
             const water: any = scratch.water = { outlineLakes: projection?.outlineLakes }, restored: any[] = [];
             let hasWater = false, changed = false;
-            function project(name: string, field: any, k: number, value: any) {
+            function project(name: string, field: any, k: number, value: number) {
                 if (!field || field[k] === value)
                     return;
                 if (!water[name]) {
@@ -197,6 +197,8 @@
                 if (aw > 0 && lkv > 0 && e < lkFloor)
                     e += (lkFloor - e) * aw;
             }
+            if (cv > 0 && octs > 0)
+                e = uplandHeight(gx, gy, s * cellKmRen, e, nearLk && aw > 0 ? Math.max(0, lkFloor) : 0, detail || 1);
             const amp = (e > 0 ? 16 + Math.min(200, e * 0.04) : Math.min(60, 16 + (-e) * 0.02)) * (e > 0 ? (detail || 1) : 1);
             const d = wrappedReliefNoise(gx, gy, octs, amp);
             if (LREL) {
@@ -209,9 +211,10 @@
                     e += d * Math.min(1, Math.abs(e) / (amp * 2.2));
                 if (aw > 0 && lkv > 0 && e < lkFloor)
                     e += (lkFloor - e) * aw;
-                return e;
+            } else {
+                e += d * Math.min(1, Math.abs(e) / (amp * 2.2)) * (1 - Math.min(1, G.Noise.surfaceRaw(LAKE_VIEW, WRen, HRen, gx, gy) * 3));
             }
-            return e + d * Math.min(1, Math.abs(e) / (amp * 2.2)) * (1 - Math.min(1, G.Noise.surfaceRaw(LAKE_VIEW, WRen, HRen, gx, gy) * 3));
+            return octs > 0 && cv > 0 && valleys?.near(gx, gy) ? valleys.apply(gx, gy, e) : e;
         }
         // @ts-ignore 段内 return 在拼装后回到函数内，单独成段时是顶层 return
         return { render, renderTerrainPatch, pal, sampleElev, samplePopulation, political, setLakePorts, marineField: marineElev };

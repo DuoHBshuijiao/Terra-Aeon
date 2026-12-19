@@ -102,3 +102,56 @@ test("渲染像素：同一渲染器重复出图稳定", () => {
     const a = R.render(req), b = R.render(req);
     assert.deepEqual(Array.from(b), Array.from(a));
 });
+
+test("近景地貌在高原与低地生成可重复的起伏，并跨经线、瓦片和逐点采样连续", () => {
+    const G = loadContext();
+    for (const elevation of [350, 3000]) {
+        const w = makeWorld(2);
+        w.cfg.radius = 200;
+        w.P.elev.fill(elevation);
+        w.Hy.lakeNear.fill(10);
+        w.Hy.lakeRel.fill(elevation);
+        w.Hy.lakeView.fill(0);
+        const R = G.Render.create(w);
+        const req = { x0: -0.5, y0: 8, s: 1 / 64, w: 64, h: 4, pad: 1, topic: "terrain", field: "height" };
+        const { height } = R.render(req);
+        assert.ok(Math.max(...height) - Math.min(...height) > 25);
+        assert.ok(height.every(z => Number.isFinite(z) && z > 0));
+        const right = R.render({ ...req, x0: 0, w: 32 }).height;
+        const left = R.render({ ...req, x0: 31.5, w: 32 }).height;
+        for (let i = 0; i < height.length; i++) {
+            const x = i % 64, y = Math.floor(i / 64);
+            const tile = x < 32 ? left : right;
+            assert.ok(Math.abs(height[i] - tile[y * 32 + x % 32]) < 0.01);
+            const point = R.sampleElev(req.x0 + (x + 0.5) * req.s, req.y0 + (y + 0.5) * req.s, req.s, 1);
+            assert.ok(Math.abs(height[i] - point) < 0.01, [height[i], point].join(" vs "));
+        }
+    }
+});
+
+test("逐像素核对内陆等高线与导出的最终高程", () => {
+    const G = loadContext();
+    const w = makeWorld(2);
+    w.cfg.radius = 200;
+    w.P.elev.fill(3000);
+    w.Hy.lakeNear.fill(10);
+    w.Hy.lakeRel.fill(3000);
+    w.Hy.lakeView.fill(0);
+    const R = G.Render.create(w);
+    const req = { x0: 10, y0: 8, s: 1 / 64, w: 96, h: 48, pad: 1, topic: "terrain" };
+    const { height } = R.render({ ...req, field: "height" });
+    const withLines = R.render(req);
+    const plain = R.render({ ...req, aux: { coast: false } });
+    const levels = G.Render.contourLevels(w.P.maxE);
+    let count = 0;
+    for (let y = 1; y < req.h - 1; y++) {
+        for (let x = 1; x < req.w - 1; x++) {
+            const i = y * req.w + x;
+            if (withLines[4 * i] === plain[4 * i]) continue;
+            const slope = Math.hypot(height[i + 1] - height[i - 1], height[i + req.w] - height[i - req.w]) / 2;
+            assert.ok(levels.some(z => Math.abs(z - height[i]) <= 1.2 * slope));
+            count++;
+        }
+    }
+    assert.ok(count > 50);
+});

@@ -23,7 +23,7 @@
                     const py = ey - M, gy = y0 + (py + 0.5) * s, sy = Math.min(HRen - 1.001, Math.max(0, gy - 0.5)), yi = sy | 0, ty = sy - yi, r0 = yi * WRen, r1 = Math.min(HRen - 1, yi + 1) * WRen;
                     for (let ex = 0; ex < EW; ex++) {
                         const px = ex - M;
-                        let v: any;
+                        let v: number;
                         if (px >= 0 && px < w && py >= 0 && py < hRen)
                             v = cs[py * w + px];
                         else {
@@ -216,6 +216,9 @@
             // 3) 陆地等高线：直接在设色所用的同一张连续地表（er，已与海岸线对齐、海岸线即 0 m 线）上逐像素描出，
             //    因而等高线与色带、晕渲、海岸线处处一致：沿海岸绕行、在半岛与海湾处自然折返，不会在岸边断开。
             if (aux.coast !== false && !aux.gray && !ST.political && !compo && CTA > 0) {
+                const minorSpacing = s * cellKmRen < 0.06 ? 20 : 100;
+                const minorOpacity = octs && topic === 'terrain' && !faithful && !surveyedRen
+                    ? 0.24 * CTA * reliefFade(1 - s * cellKmRen / 0.45) : 0;
                 const lv0 = WRen / (s * 1400) < 2.5, aR = lv0 ? 0.2 : 0.3, aI = lv0 ? 0.32 : 0.46, CC = ST.contour ? hexRen(ST.contour) : [118, 105, 79], NL = CLV.length;
                 for (let py = 1; py < hRen - 1; py++)
                     for (let px = 1; px < w - 1; px++) {
@@ -246,6 +249,18 @@
                             if (d < best) {
                                 best = d;
                                 bk = k;
+                            }
+                        }
+                        // 近景辅助等高线，随分辨率淡入，陡坡上保留主线间距。
+                        if (minorOpacity && best > 3 && gm < minorSpacing / 6) {
+                            const level = Math.round(E / minorSpacing) * minorSpacing;
+                            const minor = Math.abs(E - level) / gm;
+                            // 主线并非等距，邻近主线时省略辅助线，避免窄双线。
+                            if (minor < 0.85 && level > 0 && (bk < 0 || Math.abs(level - CLV[bk]) >= minorSpacing * 0.4)) {
+                                const alpha = (0.85 - minor) * minorOpacity;
+                                const i = o * 4;
+                                for (let channel = 0; channel < 3; channel++)
+                                    outRen[i + channel] += (CC[channel] - outRen[i + channel]) * alpha;
                             }
                         }
                         if (bk < 0)

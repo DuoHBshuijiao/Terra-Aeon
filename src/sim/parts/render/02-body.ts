@@ -313,7 +313,6 @@
         const wrapX = (x: number) => ((x % W) + W) % W;
         let kit: any; // 首次放大出图时才建（约百万次地表采样），之后整张世界复用
         const cellOf = (gx: number, gy: number) => Math.min(H - 1, Math.max(0, Math.floor(gy))) * W + wrapX(Math.floor(gx));
-        const out = [0, 0];
         return {
             near(gx: number, gy: number) {
                 if (kit === undefined) {
@@ -330,7 +329,7 @@
                 const c = cellOf(gx, gy);
                 return kit.cnt[c + 1] > kit.cnt[c];
             },
-            apply(gx: number, gy: number, eR: number, eB: number) { return applyKit(kit, gx, gy, eR, eB); }
+            apply(gx: number, gy: number, elevation: number): number { return applyKit(kit, gx, gy, elevation); }
         };
         function buildKit() {
         const R = terrainChannels.rivers, qth = terrainChannels.qth || 1;
@@ -453,9 +452,9 @@
         each((c, i) => { ids[fill[c]++] = i; });
         return { cnt, ids, Sf: Float64Array.from(S) };
         }
-        function applyKit({ cnt, ids, Sf }: any, gx: number, gy: number, eR: number, eB: number) {
+        function applyKit({ cnt, ids, Sf }: { cnt: Int32Array; ids: Int32Array; Sf: Float64Array }, gx: number, gy: number, eR: number): number {
             const c = cellOf(gx, gy);
-            let r0 = eR, b0 = eB, gR = 1, fR = 0, gB = 1, fB = 0;
+            let r0 = eR, gR = 1, fR = 0;
             for (let k = cnt[c]; k < cnt[c + 1]; k++) {
                 const id = ids[k];
                 const o = id * SN, ax = Sf[o], ay = Sf[o + 1], dx = Sf[o + 2] - ax, dy = Sf[o + 3] - ay;
@@ -471,7 +470,7 @@
                 if (!(kk > 0))
                     continue;
                 const f = Sf[o + 4] + (Sf[o + 5] - Sf[o + 4]) * t, bb = Sf[o + 8] + (Sf[o + 9] - Sf[o + 8]) * t;
-                const rr = Math.min(WIDEN * r1, Math.max(r1, (Math.max(eR, eB) - f) / SLOPE));
+                const rr = Math.min(WIDEN * r1, Math.max(r1, (eR - f) / SLOPE));
                 if (d >= rr)
                     continue;
                 const u = Math.max(0, (d - bb) / (rr - bb)), g = 1 - kk * (1 - 0.5 * u * (2 - u) - 0.5 * u * u * (3 - 2 * u)); // 谷底略平、谷壁上缓下陡
@@ -484,23 +483,10 @@
                     gR = g;
                     fR = f;
                 }
-                if (eB > f) {
-                    const v = f + (eB - f) * g;
-                    if (v < b0)
-                        b0 = v;
-                }
-                else if (g < gB && f - eB < RAISE) {
-                    gB = g;
-                    fB = f;
-                }
             }
             if (r0 === eR && gR < 1)
                 r0 = fR + (eR - fR) * gR;
-            if (b0 === eB && gB < 1)
-                b0 = fB + (eB - fB) * gB;
-            out[0] = Math.max(.5, r0);
-            out[1] = Math.max(.5, b0);
-            return out;
+            return Math.max(0.5, r0);
         }
     }
     const SN = 12, WIDEN = 1.8, SLOPE = 1100, RAISE = 150; // 河谷段字段数；深切处谷壁放缓（坡度约 ≤ SLOPE 米 / 格，谷宽最多放到 WIDEN 倍）；河床小坑最多抬平 RAISE 米

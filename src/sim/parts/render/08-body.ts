@@ -44,7 +44,7 @@ declare const edit: any;
             const octs = detail && !faithful ? Math.min(5, Math.ceil(Math.log2(1 / s)) + 1) : 0;
             // Consecutive topics share the same projection and physical shore. Retain only one screen of
             // fast terrain bands. The detailed pass and brush surfaces keep their original sampling.
-            let terrainBand: any, bandKey: any;
+            let terrainBand: any, bandKey = '';
             const firstFrame = !edit && req.sharpOverview && req.firstFrame;
             if (firstFrame) {
                 const g = firstFrame, key = [g.x0, g.y0, g.s, g.w, g.h, pad, aux.lakes !== false].join('/');
@@ -52,7 +52,8 @@ declare const edit: any;
                 bandKey = y0 + '/' + hRen;
                 terrainBand = firstFrameTerrain.bands.get(bandKey);
             }
-            const eb = terrainBand?.eb || new Float32Array(w * hRen), er = firstFrame ? eb : new Float32Array(w * hRen);
+            // 设色、晕渲、等高线和导出共用完成河谷下切后的地表。
+            const er: Float32Array = terrainBand?.er || new Float32Array(w * hRen);
             const cs = terrainBand?.cs || new Float32Array(w * hRen), lb = terrainBand?.lb || new Float32Array(w * hRen);
             const physicalLakes = terrainBand?.physicalLakes || (inputLakeField && aux.lakes !== false ? new Uint8Array(w * hRen) : null);
             // 湖泊分级显示：全图只画大湖（≥ 40 格），区域级 ≥ 8 格，再放大全部
@@ -62,6 +63,7 @@ declare const edit: any;
             if (LR && waterRen?.rel && waterRen.lakeNear)
                 G.Noise.setLakeNear(LR, waterRen.lakeNear);
             const gyA = new Float32Array(hRen);
+            const canSkipShore = octs && !edit && !authoredLakes && !PRen.surveyedLake && !PRen.surveyedRelief && s < 0.05;
             const LV = lakeVis; // 湖泊场在整趟渲染中不变，提出循环
             const lakeGrid = magic && !octs && !edit && !surveyedRen && !physicalLakes && !PRen.surveyedLake && LR && LNR;
             // 1) 高程（双线性 + 缩放细节）与湖泊连续场
@@ -69,6 +71,7 @@ declare const edit: any;
                 const gy = y0 + (py + 0.5) * s;
                 gyA[py] = gy;
                 if (terrainBand) continue;
+                let lastCol = -1, inland = false;
                 const sy = Math.min(HRen - 1.001, Math.max(0, gy - 0.5)), yi = sy | 0, ty = sy - yi, r0 = yi * WRen, r1 = Math.min(HRen - 1, yi + 1) * WRen;
                 for (let px = 0; px < w; px++) {
                     const gx = x0 + (px + 0.5) * s;
@@ -92,14 +95,18 @@ declare const edit: any;
                         const blend = Math.min(1, 1.5 - s);
                         e += (PRen.surveyedRelief(gx, gy) - e) * blend;
                     }
+                    if (canSkipShore && lastCol !== xi) {
+                        lastCol = xi;
+                        inland = farInland(xi, yi);
+                    }
                     const atShore = fastCoast && (Math.abs(fastCoast[r0 + xi]) < 1 || Math.abs(fastCoast[r0 + xj]) < 1
                       || Math.abs(fastCoast[r1 + xi]) < 1 || Math.abs(fastCoast[r1 + xj]) < 1);
-                    let cv = surveyedRen || octs || atShore ? G.Noise.coastSurface(marine, WRen, HRen, gx, gy, true) : e; // 海陆判断
+                    let cv = inland ? 100 : surveyedRen || octs || atShore ? G.Noise.coastSurface(marine, WRen, HRen, gx, gy, true) : e; // 海陆判断
                     const o = py * w + px;
                     // 平面专题远离海湖时无需再定位湖岸、校正岸坡；仍保留原有的连续湖面场。
                     if (lakeGrid && !atShore && lakeGrid[r0 + xi] > 4 && lakeGrid[r0 + xj] > 4
                         && lakeGrid[r1 + xi] > 4 && lakeGrid[r1 + xj] > 4) {
-                        cs[o] = er[o] = eb[o] = e;
+                        cs[o] = er[o] = e;
                         const lkv = lakePlane(LR, xi, xj, r0, r1, tx, ty);
                         lb[o] = Math.max(0, Math.min(1, 0.5 - lkv / 200));
                         continue;
@@ -124,7 +131,7 @@ declare const edit: any;
                     if (!minLake && !edit && !waterRen && !physicalLake && lakePorts.size && aux.lakes !== false)
                         lkv = portBank(gx,gy,lkv);
                     cs[py * w + px] = cv;
-                    if (octs)
+                    if (octs && !inland)
                         e = G.Noise.coastElev(e, cv, marine, WRen, HRen, gx, gy); // 近岸高程收口：海岸线处归零、向内沿岸坡平滑回升（不再按海陆硬裁）
                     else if (cv > 0 && e <= 0)
                         e = 0.5;
@@ -141,9 +148,10 @@ declare const edit: any;
                         if (aw > 0 && lkv > 0 && e < lkFloor)
                             e += (lkFloor - e) * aw;
                     }
-                    er[py * w + px] = e;
-                    // Only land illumination reads the detailed buffer. Submerged neighbours
-                    // contribute zero to its slope regardless of their fine noise.
+                    if (octs && cv > 0 && !physicalLake && !edit && aux.elev !== false && !(nearLk && lkv <= 0)) {
+                        const floor = nearLk && aw > 0 ? Math.max(0, lkFloor) : 0;
+                        e = uplandHeight(gx, gy, s * cellKmRen, e, floor, aux.detail || 1);
+                    }
                     if (octs && cv > 0 && aux.elev !== false) {
                         const amp = (e > 0 ? 16 + Math.min(200, e * 0.04) : Math.min(60, 16 + (-e) * 0.02)) * (e > 0 ? (aux.detail || 1) : 1);
                         const d = wrappedReliefNoise(gx, gy, octs, amp);
@@ -169,18 +177,16 @@ declare const edit: any;
                         }
                     }
                     if (octs && valleys && cs[o] > 0 && !edit && !physicalLake && !(nearLk && lkv <= 0) && valleys.near(gx, gy)) {
-                        const k = valleys.apply(gx, gy, er[o], e);
-                        er[o] = k[0];
-                        e = k[1];
+                        e = valleys.apply(gx, gy, e);
                     }
-                    eb[o] = e;
+                    er[o] = e;
                     lb[o] = PRen.surveyedLake && !edit ? Math.max(0,Math.min(1,.5-lkv/200)) : physicalLake ? 0 : LR ? Math.max(0, Math.min(1, 0.5 - lkv / 200)) : lv > 0.02 ? lv : 0;
                 }
             }
             if (firstFrame && !terrainBand) {
-                const bytes = eb.byteLength + cs.byteLength + lb.byteLength + (physicalLakes?.byteLength || 0);
+                const bytes = er.byteLength + cs.byteLength + lb.byteLength + (physicalLakes?.byteLength || 0);
                 if (firstFrameTerrain.bytes + bytes <= req.terrainBudget) {
-                    firstFrameTerrain.bands.set(bandKey, { eb, cs, lb, physicalLakes });
+                    firstFrameTerrain.bands.set(bandKey, { er, cs, lb, physicalLakes });
                     firstFrameTerrain.bytes += bytes;
                 }
             }
@@ -192,7 +198,7 @@ declare const edit: any;
                     const gy = gyA[y + pad], rp = rowP(gy, WRen, HRen);
                     for (let x = 0; x < req.w; x++) {
                         const o = (y + pad) * w + x + pad, k = y * req.w + x, land = cs[o] > 0, inland = !!physicalLakes?.[o];
-                        let e = eb[o];
+                        let e = er[o];
                         if (!land && !inland && aux.depth !== false) {
                             const gx = (((x0 + (x + pad + 0.5) * s) % WRen) + WRen) % WRen;
                             e = Math.min(-1, bilinR(depthSoftRenB, gx, rp, WRen));
@@ -383,10 +389,15 @@ declare const edit: any;
                         }
                         // 附庸不再画斜纹：同色系已能看出宗藩关系
                         if (aux.elev !== false) {
-                            const xl = px > 0 ? eb[o - 1] : e, xr = px < w - 1 ? eb[o + 1] : e, yu = py > 0 ? eb[o - w] : e, yd = py < hRen - 1 ? eb[o + w] : e;
-                            const dzx = (Math.max(0, xr) - Math.max(0, xl)) / (2 * pxKmX * 1000) * Z, dzy = (Math.max(0, yd) - Math.max(0, yu)) / (2 * pxKmY * 1000) * Z;
-                            const nl = Math.sqrt(dzx * dzx + dzy * dzy + 1);
-                            let sh = ((-dzx) * lx + (-dzy) * ly + lz) / nl / lz;
+                            const xl = px > 0 ? er[o - 1] : e, xr = px < w - 1 ? er[o + 1] : e, yu = py > 0 ? er[o - w] : e, yd = py < hRen - 1 ? er[o + w] : e;
+                            // 只增强低山明暗，不改变坡向或高程。
+                            const boost = octs && !faithful && !surveyedRen && !edit && topic === 'terrain'
+                                ? reliefFade(1 - pxKmY / 3) * (1 - reliefFade((e - 2000) / 2700)) * 1.2 : 0;
+                            const vertical = Z + boost * (aux.relief || 1);
+                            const sx = (Math.max(0, xr) - Math.max(0, xl)) * vertical / (2000 * pxKmX);
+                            const sy = (Math.max(0, yd) - Math.max(0, yu)) * vertical / (2000 * pxKmY);
+                            const nl = Math.sqrt(sx * sx + sy * sy + 1);
+                            let sh = ((-sx) * lx + (-sy) * ly + lz) / nl / lz;
                             sh = 1 + (sh - 1) * (topic === 'terrain' ? SHK : compo ? 0.78 : 0.4 * SHK / 0.62);
                             if (sh < SHMIN)
                                 sh = SHMIN;
