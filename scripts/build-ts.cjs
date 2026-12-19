@@ -284,6 +284,7 @@ const entries = [
   ["src/sim/ice-refuge.ts", "site/engine/core/ice-refuge.js"],
   ["src/sim/earth-cache.ts", "site/engine/core/earth-cache.js"],
   ["src/sim/world-snapshot.ts", "site/engine/core/world-snapshot.js"],
+  ["src/sim/snapshot-codec.ts", "site/engine/core/snapshot-codec.js"],
   ["src/sim/ancient-uplands.ts", "site/engine/core/ancient-uplands.js"],
   ["src/sim/ancient-placement.ts", "site/engine/core/ancient-placement.js"],
   ["src/sim/holy-war.ts", "site/engine/core/holy-war.js"],

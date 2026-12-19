@@ -99,6 +99,7 @@
         const prevCoastV = GWor.Noise.coastVersionOf ? GWor.Noise.coastVersionOf() : undefined;
         const targetCoastV = earthReference || cfg.terrainInput ? 1 : cfg.terrainV;
         let published = false;
+        let prepared: { display: object; layers: ReadyLayers } | undefined;
         GWor.Noise.setCoastVersion(targetCoastV); // 海岸规则随世界版本：模拟（河口、港口、城址）与显示共用；作者画定的海岸不加扭曲
         try {
         editorNature = null;
@@ -148,25 +149,19 @@
             }
             if (poiRebuilt) merged.projectedDisplay = undefined;
             merged.cfg = cfg;
-            if (checkpoint?.snapshot && !terrain) {
-                const cpKey = checkpoint.key;
-                if (hasSoloRolls(cfg)) {
-                    progress('世界 · 补存基础地形', 0.985);
-                    return publishAfterSave(merged, GWor.WorldSnapshot.saveTerrain(cpKey, P));
-                }
-                const display = finish(merged);
-                published = true;
-                const projected = extractProjectedDisplay(merged, display);
-                saveInBackground('基础地形', GWor.WorldSnapshot.saveTerrain(cpKey, P, projected ?? undefined));
-                return;
+            if (checkpoint?.snapshot && !terrain && hasSoloRolls(cfg)) {
+                progress('世界 · 补存基础地形', 0.985);
+                return publishAfterSave(merged, GWor.WorldSnapshot.saveTerrain(checkpoint.key, P));
             }
-            const hadProjected = !!merged.projectedDisplay;
-            const display = finish(merged);
+            if (checkpoint?.snapshot && !hasSoloRolls(cfg) && !current) {
+                const display = terrain && restoreProjectedDisplay(merged, merged.projectedDisplay);
+                const layers = readReadyLayers(merged.projectedDisplay);
+                if (!display || !layers)
+                    return saveBeforeReady(checkpoint.key, merged, false, display || undefined);
+                prepared = { display, layers };
+            }
+            finish(merged);
             published = true;
-            if (checkpoint?.snapshot && !hadProjected && !hasSoloRolls(cfg) && !current) {
-                const projected = extractProjectedDisplay(merged, display);
-                if (projected) saveInBackground('显示投影', GWor.WorldSnapshot.saveTerrain(checkpoint.key, P, projected));
-            }
             return;
         }
         let terrainBase: any = null;
@@ -273,32 +268,32 @@
                         GWor.WorldSnapshot.save(cp.key, nextWorld).then(() => GWor.WorldSnapshot.saveTerrain(cp.key, P))
                     );
                 }
-                const display = finish(nextWorld);
-                published = true;
-                const projected = extractProjectedDisplay(nextWorld, display);
-                saveInBackground(
-                    '世界快照',
-                    Promise.all([
-                        GWor.WorldSnapshot.save(cp.key, nextWorld),
-                        GWor.WorldSnapshot.saveTerrain(cp.key, P, projected ?? undefined)
-                    ])
-                );
-                return;
+                return saveBeforeReady(cp.key, nextWorld, true);
             }
             progress('地球 · 保存本机推演结果', 0.985);
             return publishAfterSave(nextWorld, GWor.EarthCache.save(cp.key, nextWorld));
         }
         finish(nextWorld);
         published = true;
-        function saveInBackground(label: string, saving: Promise<unknown>): void {
-            const myEpoch = checkpoint?.epoch;
-            saving.catch((error: unknown) => {
-                if (myEpoch !== undefined && myEpoch !== genEpoch)
-                    return;
-                const message = error instanceof Error ? error.message : String(error);
-                if (typeof console !== 'undefined' && typeof console.warn === 'function')
-                    console.warn(`[WorldSnapshot] ${label}后台保存失败:`, message);
-            });
+        function saveBeforeReady(key: string, result: SnapshotRoot & { Cv: GenerateCheckpointBase['Cv'] }, saveBase: boolean,
+            restored?: ReturnType<typeof restoreProjectedDisplay>): Promise<void> {
+            // 投影只算一次，写入完成前不发送 ready，也不切换当前世界。
+            progress('地图 · 定位聚落', 0.981);
+            const display = restored || GWor.CityInput.projectSites(result);
+            progress('地图 · 编制道路与洋流', 0.983);
+            const layers: ReadyLayers = { version: 1, roads: GWor.roadDisplay(display), weather: weatherVectors(result.K, P, result.Hy) };
+            prepared = { display, layers };
+            const projected = extractProjectedDisplay({ P, Cv: result.Cv }, display);
+            if (projected) projected.layers = layers;
+            progress(saveBase ? '世界 · 保存本机快照' : '世界 · 补存地形与聚落', 0.985);
+            const writes: Promise<void>[] = [];
+            if (saveBase) writes.push(GWor.WorldSnapshot.save(key, result));
+            writes.push(GWor.WorldSnapshot.saveTerrain(key, P, projected ?? undefined));
+            // 一个分支失败时仍等另一个提交，尤其不能打断历史主快照。
+            return publishAfterSave(result, Promise.allSettled(writes).then(results => {
+                for (const entry of results)
+                    if (entry.status === 'rejected') throw entry.reason;
+            }));
         }
         function publishAfterSave(result: SnapshotRoot, saving: Promise<void>): Promise<void> {
             const myEpoch = checkpoint?.epoch;
@@ -328,7 +323,7 @@
             }
             applySoloRolls(nextWorld, progress);
             progress('地图 · 准备图层与渲染', 0.99);
-            return publishWorld(nextWorld, post, 'ready');
+            return publishWorld(nextWorld, post, 'ready', undefined, undefined, false, prepared);
         }
         } finally {
             if (!published && prevCoastV !== undefined)
@@ -657,7 +652,26 @@
                 applySoloTopic(w, topic, count, progress);
         }
     }
+    // 仅复用同一生成配置的制图数据。道路分级或洋流采样规则改变时独立提升版本。
+    interface ReadyLayers {
+        version: 1;
+        roads: { zoom: number; cityRoads: Int16Array; trunk: Float32Array[]; regional: Float32Array[]; local: Float32Array[]; bridges: unknown[] }[];
+        weather: ReturnType<typeof weatherVectors>;
+    }
+    function readReadyLayers(raw: unknown): ReadyLayers | undefined {
+        const layers = (raw as Partial<ProjectedDisplayCache> | undefined)?.layers;
+        if (layers?.version !== 1 || !Array.isArray(layers.roads) || !layers.roads.length) return;
+        if (!layers.roads.every(r => r?.cityRoads instanceof Int16Array && Number.isFinite(r.zoom) &&
+            [r.trunk, r.regional, r.local, r.bridges].every(Array.isArray))) return;
+        const weather = layers.weather, currents = weather?.currents;
+        if (!Array.isArray(weather?.winds) || !(currents?.xy instanceof Float32Array) ||
+            !(currents.offsets instanceof Uint32Array) || !(currents.tier instanceof Uint8Array) ||
+            !(currents.lane instanceof Uint8Array) || !(currents.smooth instanceof Uint8Array) ||
+            !(currents.anomaly instanceof Float32Array) || !(currents.speed instanceof Float32Array)) return;
+        return layers;
+    }
     interface ProjectedDisplayCache {
+        layers?: ReadyLayers;
         version: 1;
         W: number;
         H: number;
@@ -804,7 +818,8 @@
         }
         return anchors;
     }
-    function publishWorld(nextWorld: any, post: any, type: string, id?: any, renderer?: any, reuseGeography: boolean = false) {
+    function publishWorld(nextWorld: any, post: any, type: string, id?: unknown, renderer?: any, reuseGeography: boolean = false,
+        prepared?: { display: object; layers: ReadyLayers }) {
         const { P, K, Cl, Hy, cfg } = nextWorld, Cv = mapSociety(nextWorld);
         const nextRenderer = renderer || GWor.Render.create({ ...nextWorld, Cv });
         // 35 层等高线（档界按平方递增，低地加密；每 6 层一条计曲线，与原 23 层的计曲线同位）+ 海深线的档位
@@ -882,10 +897,10 @@
             hasHistory: !!nextWorld.Hc, terrainEdited: !!(nextWorld.historySource || nextWorld.terrainBase),
             ancientSelection:P.ancientSelection, ancientTarget:P.ancientTarget, geologyStatus: P.terrainImport?.geology || 'generated', lakeLandShare: Hy.lakeLandShare
         };
-        const display = reuseGeography ? GWor.CityInput.projectSites(nextWorld, world, atlas)
+        const display = prepared?.display || (reuseGeography ? GWor.CityInput.projectSites(nextWorld, world, atlas)
             : (nextWorld.fromSnapshot && nextWorld.projectedDisplay && !hasSoloRolls(cfg)
                 ? restoreProjectedDisplay(nextWorld, nextWorld.projectedDisplay)
-                : null) || GWor.CityInput.projectSites(nextWorld);
+                : null) || GWor.CityInput.projectSites(nextWorld));
         const view = display.Cv;
         nextRenderer.setLakePorts(view.cities);
         const laneViews = riverLaneViews(Hy, view.roads.river);
@@ -949,14 +964,14 @@
                 rivers: Hy.riversView || Hy.rivers, plateSegs: plateLines, plateMarks: P.bMarks,
                 smallLakes: P.surveyedLake ? [] : Hy.smallLakes,
                 deltas: Hy.deltas.map((dl: { x: number; y: number; size: number; q: number }) => ({ x: dl.x, y: dl.y, size: dl.size, q: dl.q })),
-                ...weatherVectors(K, P, Hy), ...climateLegend(P, Cl, Hy)
+                ...(prepared?.layers.weather ?? weatherVectors(K, P, Hy)), ...climateLegend(P, Cl, Hy)
             }),
             qth: Hy.qth, basinCount: Hy.basinCount, contourLevels: landLevels, plates: Cv.plates,
             cities: view.cities, countries: Cv.countries, provinces: Cv.provinces, cultures: nextWorld.Cv.cultures, languages: nextWorld.Cv.languages, religions: nextWorld.Cv.religions,
             mapTables: { cultures: Cv.cultures, languages: Cv.languages, religions: Cv.religions }, heritage: Cv.heritage || [], naturals: view.naturals, works: Cv.works || [], wonders: Cv.wonders || [], wonderLists: Cv.wonderLists || [], dejure: Cv.dejureTitles || [], dejureKings: Cv.dejureKing ? Cv.dejureKing.names : [],
             tribes: Cv.tribes, jimis: Cv.jimis, riverNames: Cv.riverNames, bridges: view.bridges,
             labels: Cv.labels, symbols: Cv.symbols, roads, seaFlow,
-            roadLayers: nextWorld.authoredGeography || Cv.creation?.layers.includes('roads') ? [] : GWor.roadDisplay(display),
+            roadLayers: nextWorld.authoredGeography || Cv.creation?.layers.includes('roads') ? [] : prepared?.layers.roads ?? GWor.roadDisplay(display),
             travel: GWor.Navigation.travelProfile(Cv.era, cfg, Cv),
             koppenTypes: GWor.Climate.KOPPEN, biomeTypes: GWor.Climate.BIOMES,
             soilShare: Array.from(GWor.Soil.of(nextWorld).used), soilV: cfg.soilV || 0, climateV: cfg.climateV || 1,

@@ -161,12 +161,53 @@ test('eachLimit: 严格遵守并发上限并在乱序完成时保持结果索引
     );
 });
 
+test('大快照子线程复用，单路失败就地降级，结束后释放全部线程', async () => {
+    const source = fs.readFileSync(path.join(root, 'src/sim/snapshot-codec.ts'), 'utf8');
+    const code = esbuild.transformSync(source, { loader: 'ts', target: 'es2022' }).code;
+    let created = 0;
+    let closed = 0;
+    let tasks = 0;
+    class Codec {
+        constructor() {
+            this.id = created++;
+            vm.runInNewContext(code, {
+                Blob,
+                CompressionStream,
+                DecompressionStream,
+                Response,
+                addEventListener: (_, handler) => (this.handle = handler),
+                postMessage: (data) => this.onmessage({ data })
+            });
+        }
+        postMessage(data) {
+            tasks++;
+            if (this.id === 0) throw new Error('模拟子线程不可用');
+            this.handle({ data });
+        }
+        terminate() {
+            closed++;
+        }
+    }
+    const snap = loadSnapshot({ Worker: Codec, navigator: { hardwareConcurrency: 6 } });
+    const fields = Array.from({ length: 40 }, (_, i) => new Uint8Array(32768).fill(i));
+    const small = await snap.serialize({ K: fields.slice(0, 2) });
+    assert.equal(small.packed.length, 2);
+    assert.equal(created, 0);
+    const parts = await snap.serialize({ K: fields });
+    assert.equal(created, 4);
+    assert.equal(closed, created);
+    assert.ok(tasks > created);
+    const restored = await snap.deserialize(parts);
+    for (let i = 0; i < fields.length; i++) assert.deepEqual(restored.K[i], fields[i]);
+});
+
 test('原生快照 save -> read -> history: 乱序 fetch 返回仍严格按序还原大数组与历史分块', async () => {
     const blobs = new Map();
     const kvs = new Map();
     let getCounter = 0;
     let blobGetInFlight = 0;
     let peakBlobGetInFlight = 0;
+    let concurrentWithBody = false;
 
     const nativeFetch = async (url, init = {}) => {
         const method = (init.method || 'GET').toUpperCase();
@@ -191,6 +232,7 @@ test('原生快照 save -> read -> history: 乱序 fetch 返回仍严格按序�
                 // 前面的分块延迟更长，确保后发分块先 resolve
                 const delayMs = (7 - (seq % 8) + 1) * 4;
                 await new Promise((resolve) => setTimeout(resolve, delayMs));
+                if (seq === 0) concurrentWithBody = getCounter > 1;
                 blobGetInFlight--;
                 return new Response(hit, { status: 200 });
             }
@@ -227,7 +269,7 @@ test('原生快照 save -> read -> history: 乱序 fetch 返回仍严格按序�
     sharedNode.self = sharedNode;
 
     const world = {
-        K: { shared: sharedNode, arrays: bigArrays },
+        K: { shared: sharedNode, arrays: bigArrays, lookup: new Map([[bigArrays[0], new Set([bigArrays[1]])]]) },
         Hy: { shared: sharedNode, refA0: bigArrays[0] },
         Cl: { note: 'ok' },
         Cv: { hist: { W: 16 } },
@@ -240,6 +282,8 @@ test('原生快照 save -> read -> history: 乱序 fetch 返回仍严格按序�
     const snapReader = loadSnapshot({ fetch: nativeFetch });
     const restored = await snapReader.read('sig-perf-order');
     assert.ok(restored, '应从原生接口读回快照');
+    assert.ok(concurrentWithBody, '读取正文时应并行读取数组');
+    assert.ok(restored.K.lookup.get(restored.K.arrays[0]).has(restored.K.arrays[1]));
     assert.equal(restored.K.shared, restored.Hy.shared, '共享对象同一性应保持');
     assert.equal(restored.K.shared.self, restored.K.shared, '循环引用应保持');
     assert.equal(restored.K.shared.a0, restored.Hy.refA0, '同一大数组引用应保持同一实例');

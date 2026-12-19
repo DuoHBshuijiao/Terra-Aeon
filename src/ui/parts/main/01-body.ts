@@ -22,7 +22,7 @@
             hum: (() => { try {
                 return localStorage.getItem('planet-compo-hum') || 'country';
             }
-            catch (e: any) {
+            catch {
                 return 'country';
             } })(), humA: (() => { try {
                 const v = parseFloat(localStorage.getItem('planet-compo-huma') as any);
@@ -365,7 +365,7 @@
             toastMain(error.message, 9000);
     }
     function startWorker() {
-        worker = new Worker('core/worker.js?build=1711r11');
+        worker = new Worker('core/worker.js?build=1711r13');
         worker.onmessage = (e: MessageEvent) => onMsg(e.data);
         worker.onerror = (e: ErrorEvent) => failWorkerPending(new Error('推演线程失败：' + (e.message || '未知错误')));
         worker.onmessageerror = () => failWorkerPending(new Error('推演线程消息反序列化失败'));
@@ -969,7 +969,7 @@
         const rollToast = () => {
             if (importedRecord && !appMain._lastSaveSucceeded) return '已打开导入的地图，但本机保存失败。请先另存为文件。';
             if (reroll && !appMain._lastSaveSucceeded) return '已重新推演，但未能保存到本机：原世界仍保留在「我的世界」里。请导出世界文件备份，或清理浏览器空间后重新保存。';
-            if (m.info.cacheWarning) return '已保存个人设置。浏览器空间不足或写入失败，下次打开需重新推演：' + m.info.cacheWarning;
+            if (m.info.cacheWarning) return '本机缓存保存失败，下次打开可能需要重新计算：' + m.info.cacheWarning;
             if (creationNotice) return appMain._lastSaveSucceeded ? creationNotice : '地图已生成，但未能保存到本机';
             if (!reroll && m.info.fromWorldPack) return `已从完整世界数据包载入（免推演） · 网格 ${m.W}×${m.H}`;
             if (!reroll && m.info.fromEarthCache) return '已打开本机保存的个人地球';

@@ -50,6 +50,7 @@ interface SnapshotRow {
 }
 
 interface SnapshotParts {
+    compressedBody?: Blob;
     body: unknown;
     packed: SnapshotPacked[];
     archives: Record<string, Blob[]>;
@@ -296,13 +297,21 @@ type SnapshotArrayCtor = new (buffer: ArrayBuffer) => ArrayBufferView;
         return { root: encodeVal(root), table };
     }
 
-    function decodeGraph(payload: EncodedGraphPayload): unknown {
+    function decodeGraph(payload: EncodedGraphPayload, packed?: readonly ArrayBufferView[]): unknown {
         const instances: unknown[] = new Array<unknown>(payload.table.length);
         for (let i = 0; i < payload.table.length; i++) {
             const entry = payload.table[i];
             if (!Array.isArray(entry)) continue;
             const kind = entry[0];
-            if (kind === 'o') instances[i] = {};
+            if (kind === 'o') {
+                // 原生清单的数组已解压。先绑定占位节点，随后所有引用（含 Map 键）直接指向最终实例。
+                const pairs = entry[1] as [string, unknown][];
+                if (packed && pairs.length === 1 && pairs[0][0] === 'worldArray' && typeof pairs[0][1] === 'number') {
+                    const view = packed[pairs[0][1]];
+                    if (!view) throw new Error('快照数组索引无效');
+                    instances[i] = view;
+                } else instances[i] = {};
+            }
             else if (kind === 'a') instances[i] = [];
             else if (kind === 's') instances[i] = new Set<unknown>();
             else if (kind === 'm') instances[i] = new Map<unknown, unknown>();
@@ -336,6 +345,7 @@ type SnapshotArrayCtor = new (buffer: ArrayBuffer) => ArrayBufferView;
             if (!Array.isArray(entry)) continue;
             const kind = entry[0];
             if (kind === 'o') {
+                if (packed && ArrayBuffer.isView(instances[i])) continue;
                 const obj = instances[i] as Record<string, unknown>;
                 for (const pair of entry[1] as [string, unknown][]) obj[pair[0]] = resolve(pair[1]);
             } else if (kind === 'a') {
@@ -398,18 +408,18 @@ type SnapshotArrayCtor = new (buffer: ArrayBuffer) => ArrayBufferView;
 
     const SNAPSHOT_CONCURRENCY = 6;
 
-    async function eachLimit<T>(list: readonly T[], limit: number, run: (item: T, index: number) => Promise<void>): Promise<void> {
+    async function eachLimit<T>(list: readonly T[], limit: number, run: (item: T, index: number, lane: number) => Promise<void>): Promise<void> {
         if (!list.length) return;
         const workers = Math.min(Math.max(1, limit | 0), list.length);
         let next = 0;
         let firstError: unknown = null;
         let failed = false;
-        await Promise.all(Array.from({ length: workers }, async () => {
+        await Promise.all(Array.from({ length: workers }, async (_, lane) => {
             while (!failed) {
                 const index = next++;
                 if (index >= list.length) return;
                 try {
-                    await run(list[index], index);
+                    await run(list[index], index, lane);
                 } catch (err: unknown) {
                     if (!failed) {
                         failed = true;
@@ -420,6 +430,50 @@ type SnapshotArrayCtor = new (buffer: ArrayBuffer) => ArrayBufferView;
             }
         }));
         if (failed) throw firstError;
+    }
+
+    // 同一线程内并发调用 CompressionStream 仍争用该线程。只为大批次创建短期子线程。
+    type BlockCodec = (blob: Blob) => Promise<Blob | ArrayBuffer>;
+    async function processBlocks<T>(items: readonly T[], op: 'gzip' | 'expand',
+        visit: (item: T, index: number, codec: BlockCodec) => Promise<void>): Promise<void> {
+        const cores = typeof navigator !== 'undefined' ? navigator.hardwareConcurrency : 0;
+        const parallel = items.length >= 32 && cores >= 4 && typeof Worker === 'function' &&
+            typeof G.CompressionStream === 'function' && typeof G.DecompressionStream === 'function';
+        const limit = parallel ? Math.min(SNAPSHOT_CONCURRENCY, cores - 2) : SNAPSHOT_CONCURRENCY;
+        const pool: (Worker | null)[] = [];
+        const local: BlockCodec = blob => op === 'gzip' ? compress(blob) : new Response(expandStream(blob)).arrayBuffer();
+        async function process(lane: number, blob: Blob): Promise<Blob | ArrayBuffer> {
+            if (!parallel || pool[lane] === null) return local(blob);
+            try {
+                const worker = pool[lane] ??= new Worker('/engine/core/snapshot-codec.js?build=1711r13');
+                return await new Promise<Blob | ArrayBuffer>((resolve, reject) => {
+                    const timer = setTimeout(reject, 30000);
+                    worker.onmessage = (event: MessageEvent<unknown>) => {
+                        clearTimeout(timer);
+                        const data = event.data;
+                        if (op === 'gzip' && data instanceof Blob) resolve(data);
+                        else if (op === 'expand' && data instanceof ArrayBuffer) resolve(data);
+                        else reject();
+                    };
+                    worker.onerror = worker.onmessageerror = (event: Event) => {
+                        event.preventDefault();
+                        clearTimeout(timer);
+                        reject();
+                    };
+                    try { worker.postMessage({ op, blob }); }
+                    catch (error) { clearTimeout(timer); reject(error); }
+                });
+            } catch {
+                pool[lane]?.terminate();
+                pool[lane] = null;
+                return local(blob);
+            }
+        }
+        try {
+            await eachLimit(items, limit, (item, i, lane) => visit(item, i, blob => process(lane, blob)));
+        } finally {
+            for (const worker of pool) worker?.terminate();
+        }
     }
 
     function arrayPlaceholder(value: unknown, arrays: readonly ArrayBufferView[]): ArrayBufferView | undefined {
@@ -533,8 +587,7 @@ type SnapshotArrayCtor = new (buffer: ArrayBuffer) => ArrayBufferView;
 
     const lazyHistory = new WeakMap<object, { archives?: Record<string, Blob[]>; nativeArchives?: Record<string, string[]>; job?: Promise<void> | null }>();
 
-    async function saveNative(signature: string, body: unknown, packed: SnapshotPacked[], archives: Record<string, Blob[]>): Promise<boolean> {
-        const bodyBlob = await compress(new Blob([JSON.stringify(encodeGraph(body))], { type: 'application/json' }));
+    async function saveNative(signature: string, bodyBlob: Blob, packed: SnapshotPacked[], archives: Record<string, Blob[]>): Promise<boolean> {
         const bodyHash = await nativePutBlob(bodyBlob);
         if (!bodyHash) return false;
         const packedRefs: { type: string; hash: string }[] = new Array(packed.length);
@@ -570,17 +623,21 @@ type SnapshotArrayCtor = new (buffer: ArrayBuffer) => ArrayBufferView;
     async function readNative(signature: string): Promise<SnapshotRoot | null> {
         const manifest = await nativeGetManifest(signature);
         if (!manifest) return null;
-        const bodyBlob = await nativeGetBlob(manifest.bodyHash);
-        if (!bodyBlob) return null;
-        const encoded = await new Response(expandStream(bodyBlob)).json() as EncodedGraphPayload;
-        const body = decodeGraph(encoded);
+        // 正文与数组相互独立，共用同一个并发上限，数组仍按清单顺序还原。
+        let encoded: EncodedGraphPayload | undefined;
         const arrays: ArrayBufferView[] = new Array(manifest.packed.length);
         let missing = false;
-        await eachLimit(manifest.packed, SNAPSHOT_CONCURRENCY, async ({ type, hash }, i) => {
+        await processBlocks([null, ...manifest.packed], 'expand', async (part, index, expand) => {
             if (missing) return;
-            const blob = await nativeGetBlob(hash);
+            const blob = await nativeGetBlob(part ? part.hash : manifest.bodyHash);
             if (!blob) { missing = true; return; }
-            const buf = await new Response(expandStream(blob)).arrayBuffer();
+            if (!part) {
+                encoded = await new Response(expandStream(blob)).json() as EncodedGraphPayload;
+                return;
+            }
+            const { type } = part, i = index - 1;
+            const buf = await expand(blob);
+            if (!(buf instanceof ArrayBuffer)) throw new Error('无效的快照解压结果');
             if (type === 'DataView') {
                 arrays[i] = new DataView(buf);
                 return;
@@ -589,14 +646,14 @@ type SnapshotArrayCtor = new (buffer: ArrayBuffer) => ArrayBufferView;
             if (!Ctor) throw new Error('快照包含未知数组类型：' + type);
             arrays[i] = new Ctor(buf);
         });
-        if (missing) return null;
-        const world = hydrateArraysInPlace(body, arrays) as SnapshotRoot;
+        if (missing || !encoded) return null;
+        const world = decodeGraph(encoded, arrays) as SnapshotRoot;
         const mil = world.Hc?.Pol?.military;
         if (mil) lazyHistory.set(mil, { nativeArchives: manifest.archives });
         return world;
     }
 
-    async function buildParts(world: SnapshotRoot, options?: SnapshotSerializeOptions): Promise<SnapshotParts> {
+    async function buildParts(world: SnapshotRoot, mode: 'local' | 'portable', options?: SnapshotSerializeOptions): Promise<SnapshotParts> {
         const mil = world.Hc?.Pol?.military;
         const root: Record<string, unknown> = { K: world.K, Cl: world.Cl, Hy: world.Hy, Cv: world.Cv, historyCv: world.historyCv, Hc: world.Hc, generationMs: world.generationMs };
         if (world.M !== undefined) root['M'] = world.M;
@@ -619,9 +676,8 @@ type SnapshotArrayCtor = new (buffer: ArrayBuffer) => ArrayBufferView;
             return undefined;
         });
         const packed: SnapshotPacked[] = new Array(arrays.length);
-        await eachLimit(arrays, SNAPSHOT_CONCURRENCY, async (value, i) => {
-            packed[i] = { type: value.constructor.name, bytes: await compress(new Blob([value as BlobPart])) };
-        });
+        const parts: SnapshotParts = { body, packed, archives };
+        const archiveTasks: { chunks: Blob[]; index: number; slice: unknown[] }[] = [];
         if (mil) {
             let pending = lazyHistory.get(mil);
             if (pending?.job) {
@@ -644,26 +700,45 @@ type SnapshotArrayCtor = new (buffer: ArrayBuffer) => ArrayBufferView;
                     }
                 }
             } else {
-                const archiveTasks: { chunks: Blob[]; index: number; slice: unknown[] }[] = [];
                 for (const name of LOGS) {
                     const rows = Array.isArray(mil[name]) ? mil[name] as unknown[] : [];
-                    const size = name === 'campaigns' ? 64 : 1024;
+                    // 长历史按更大的批次压缩，减少本地服务逐块上传与同步写盘次数。旧块仍按清单顺序读取。
+                    const size = name === 'campaigns' && (mode === 'portable' || rows.length < 1024) ? 64 : 1024;
                     const chunks: Blob[] = new Array<Blob>(Math.ceil(rows.length / size));
                     archives[name] = chunks;
                     for (let i = 0, idx = 0; i < rows.length; i += size, idx++) {
                         archiveTasks.push({ chunks, index: idx, slice: rows.slice(i, i + size) });
                     }
                 }
-                await eachLimit(archiveTasks, SNAPSHOT_CONCURRENCY, async (task) => {
-                    task.chunks[task.index] = await compress(new Blob([JSON.stringify(task.slice)]));
-                });
             }
         }
-        return { body, packed, archives };
+        // 正文、大数组和历史日志共用一组线程，避免三段串行等待。只在分到线程后构造大块 JSON。
+        type CompressionJob = (gzip: (input: Blob) => Promise<Blob>) => Promise<void>;
+        const jobs: CompressionJob[] = [];
+        if (mode === 'local' && await detectNative()) {
+            jobs.push(async gzip => {
+                parts.compressedBody = await gzip(new Blob([JSON.stringify(encodeGraph(body))], { type: 'application/json' }));
+            });
+        }
+        for (let i = 0; i < Math.max(arrays.length, archiveTasks.length); i++) {
+            const value = arrays[i], task = archiveTasks[i];
+            if (value) jobs.push(async gzip => {
+                packed[i] = { type: value.constructor.name, bytes: await gzip(new Blob([value as BlobPart])) };
+            });
+            if (task) jobs.push(async gzip => {
+                task.chunks[task.index] = await gzip(new Blob([JSON.stringify(task.slice)]));
+            });
+        }
+        await processBlocks(jobs, 'gzip', (job, _, gzip) => job(async input => {
+            const result = await gzip(input);
+            if (!(result instanceof Blob)) throw new Error('无效的快照压缩结果');
+            return result;
+        }));
+        return parts;
     }
 
     async function serialize(world: SnapshotRoot, options?: SnapshotSerializeOptions): Promise<SnapshotSerialized> {
-        const parts = await buildParts(world, options);
+        const parts = await buildParts(world, 'portable', options);
         return { bodyEncoded: encodeGraph(parts.body), packed: parts.packed, archives: parts.archives };
     }
 
@@ -690,9 +765,9 @@ type SnapshotArrayCtor = new (buffer: ArrayBuffer) => ArrayBufferView;
     }
 
     async function save(signature: string, world: SnapshotRoot): Promise<void> {
-        const { body, packed, archives } = await buildParts(world);
-        if (await detectNative()) {
-            const ok = await saveNative(signature, body, packed, archives).catch(() => false);
+        const { body, packed, archives, compressedBody } = await buildParts(world, 'local');
+        if (compressedBody) {
+            const ok = await saveNative(signature, compressedBody, packed, archives).catch(() => false);
             if (ok) return;
         }
         const row: SnapshotRow = { signature, body, packed, archives };

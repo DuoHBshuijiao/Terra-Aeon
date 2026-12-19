@@ -59,6 +59,8 @@ function makeMinimalSite(dir, version) {
     write("engine/app/png-decoder.js", "// ok");
     write("engine/core/noise.js", "// ok");
     write("engine/core/deep-atlas.js", "// ok");
+    write("engine/core/world-snapshot.js", `new Worker('/engine/core/snapshot-codec.js?build=${stamp}');`);
+    write("engine/core/snapshot-codec.js", "// ok");
     write("engine/core/history/polity.js", "// ok");
     write("engine/core/worker.js", `const RESOURCE_BUILD = "${stamp}"; importScripts(...['noise.js'].map(s => s)); importScripts('deep-atlas.js?build='+RESOURCE_BUILD);`);
     write("engine/town/town-view.js", `var BUILD = "${townStamp}";`);
@@ -159,6 +161,15 @@ test("write-manifest + verify-package: 正常通过、篡改哈希/非法 os/漏
         assert.notEqual(placeBad.status, 0, "institution-placement.js 漏抬戳必须被拦截");
         assert.match(placeBad.stdout, /institution-placement\.js/);
         fs.writeFileSync(twPath, origTw, "utf8");
+
+        // 6) 快照压缩子 Worker 漏抬戳必须被拦截
+        const wsPath = path.join(siteDir, "engine/core/world-snapshot.js");
+        const origWs = fs.readFileSync(wsPath, "utf8");
+        fs.writeFileSync(wsPath, origWs.replace('snapshot-codec.js?build=1705-fix7', 'snapshot-codec.js?build=1703r1'), "utf8");
+        const codecBad = runVerify(["--site", siteDir, "--skip-source-gates"]);
+        assert.notEqual(codecBad.status, 0, "snapshot-codec.js 漏抬戳必须被拦截");
+        assert.match(codecBad.stdout, /快照压缩子 Worker/);
+        fs.writeFileSync(wsPath, origWs, "utf8");
     } finally {
         fs.rmSync(tmp, { recursive: true, force: true });
     }

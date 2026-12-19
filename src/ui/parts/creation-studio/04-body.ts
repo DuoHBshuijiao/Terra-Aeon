@@ -283,7 +283,7 @@
         const gone = actor != null && actor >= 0 ? [...landless].filter((id: any) => names.has(id)) : [];
         if (gone.length) {
             const g = new Set(gone), removed = new Set(d.provinces.filter((p: any) => g.has(p.country)).map((p: any) => p.id));
-            d.countries = d.countries.filter((e: any) => !g.has(e.id));
+            d.countries = d.countries.filter((e: { id: number }) => !g.has(e.id));
             d.provinces = d.provinces.filter((p: any) => !g.has(p.country));
             for (let i = 0; i < h.layers.province.length; i++) {
                 if (removed.has(h.layers.province[i]))
@@ -1420,7 +1420,7 @@
     }
     function buildCoast(box?: number[] | null) {
         const st = S, d = doc(), rev = d.terrainRev, job = st.coastJob, B = terrainBase().T;
-        const worker = st.coastWorker = new Worker('app/creation-coast-worker.js?build=1711r11');
+        const worker = st.coastWorker = new Worker('app/creation-coast-worker.js?build=1711r13');
         worker.onmessage = (e: MessageEvent) => {
             worker.terminate();
             if (st.coastWorker === worker)

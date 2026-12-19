@@ -131,6 +131,19 @@ function sampleBaseWorld() {
     };
 }
 
+test('长战史合并写入，跨块恢复保留尾段与事件顺序', async () => {
+    const snap = loadSnapshot();
+    const campaigns = Array.from({ length: 2051 }, (_, seq) => ({ seq }));
+    await snap.save('long-history', { Hc: { Pol: { military: { campaigns } } } });
+    const restored = await snap.read('long-history');
+    const military = restored.Hc.Pol.military;
+    assert.equal(snap.archiveStats(military).campaignChunks, 3);
+    assert.equal(military.campaigns.length, 0);
+    await snap.history(military);
+    assert.equal(military.campaigns.length, campaigns.length);
+    for (const [i, row] of military.campaigns.entries()) assert.equal(row.seq, i);
+});
+
 test('saveTerrain/readGenerated 向后兼容：仅 { terrain } 的旧快照无 projectedDisplay 时正常装载', async () => {
     const snap = loadSnapshot();
     const W = 8,

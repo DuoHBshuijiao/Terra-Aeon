@@ -302,6 +302,7 @@ site/engine/core/magic-relief.js
 site/engine/core/ice-refuge.js
 site/engine/core/earth-cache.js
 site/engine/core/world-snapshot.js
+site/engine/core/snapshot-codec.js
 site/engine/core/ancient-uplands.js
 site/engine/core/ancient-placement.js
 site/engine/core/holy-war.js

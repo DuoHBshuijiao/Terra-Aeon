@@ -281,6 +281,10 @@ if (manifestPath) {
   const workerSrc = readIf("engine/core/worker.js");
   const rbM = workerSrc.match(/RESOURCE_BUILD\s*=\s*["']([^"']+)["']/);
   const rb = rbM ? rbM[1] : null;
+  const codecStamp = readIf("engine/core/world-snapshot.js").match(/snapshot-codec\.js\?build=([^'"]+)/)?.[1];
+  if (rb && codecStamp === rb && fs.existsSync(path.join(siteDir, "engine/core/snapshot-codec.js")))
+    ok(`快照压缩子 Worker 存在且加载戳与 RESOURCE_BUILD 同步 (${rb})`);
+  else fail(`快照压缩子 Worker 缺失或版本不一致: codec=${codecStamp}, RESOURCE_BUILD=${rb}`);
   const studio = readIf("engine/app/creation-studio.js");
   const coastM = studio.match(/creation-coast-worker\.js\?build=([^'"]+)/);
   const saveM = studio.match(/creation-save-worker\.js\?build=([^'"]+)/);
