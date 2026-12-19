@@ -39,7 +39,7 @@
         roads: [['road', '画陆路', 'M5 21L10 3M14 3l5 18M12 6v2M12 11v2M12 16v2'], ['waterway', '画水路', 'M3 9c3-2 5 2 9 0s6 2 9 0M3 15c3-2 5 2 9 0s6 2 9 0'], ['select', '编辑路线', 'M5 3l12 8-6 1-3 6z'], ['pan', '移动视图', 'M12 3v18M3 12h18']]
     };
     TOOLS.province = [
-        ...TOOLS.label.filter(([key]: any) => !['origin', 'annex', 'annexProvince', 'pan'].includes(key)),
+        ...TOOLS.label.filter(([key]: string[]) => !['origin', 'annex', 'annexProvince', 'pan'].includes(key)),
         ['placeSeat', '设治所', 'M12 21s-6-6-6-11a6 6 0 0 1 12 0c0 5-6 11-6 11zM12 8v4M10 10h4'],
         ['placeCity', '放置城市', 'M12 21s-6-6-6-11a6 6 0 0 1 12 0c0 5-6 11-6 11z'],
         ['citySelect', '编辑城市', 'M4 20V10l5-3v13M9 20V5l6-2v17M15 20v-9l5 2v7'],
@@ -57,7 +57,7 @@
         return bytes; const s = new Blob([bytes]).stream().pipeThrough(new CompressionStream('gzip')); return new Uint8Array(await new Response(s).arrayBuffer()); }
     function gzipDraft(doc: { [key: string]: unknown }): Promise<{ bytes: Uint8Array<ArrayBuffer>; land: number }> {
         return new Promise((resolve, reject) => {
-            const worker = new Worker('app/creation-save-worker.js?build=1711r6');
+            const worker = new Worker('app/creation-save-worker.js?build=1711r9');
             const done = <T>(fn: (v: T) => void, value: T) => { worker.terminate(); fn(value); };
             worker.onmessage = e => e.data?.error ? done(reject, new Error(e.data.error)) : done(resolve, { bytes: new Uint8Array(e.data.bytes), land: e.data.land });
             worker.onerror = e => done(reject, new Error(e.message || '草稿压缩失败'));

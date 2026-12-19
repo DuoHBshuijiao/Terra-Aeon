@@ -365,7 +365,7 @@
             toastMain(error.message, 9000);
     }
     function startWorker() {
-        worker = new Worker('core/worker.js?build=1711r6');
+        worker = new Worker('core/worker.js?build=1711r9');
         worker.onmessage = (e: MessageEvent) => onMsg(e.data);
         worker.onerror = (e: ErrorEvent) => failWorkerPending(new Error('推演线程失败：' + (e.message || '未知错误')));
         worker.onmessageerror = () => failWorkerPending(new Error('推演线程消息反序列化失败'));
@@ -1101,7 +1101,7 @@
             G.Inscribe.syncZoom();
         const kmPerPx = map.kmPerGrid / map.view.s;
         const nice = [.001, .002, .005, .01, .02, .05, .1, .2, .5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000];
-        let km: any = nice[0];
+        let km: number = nice[0];
         for (const n of nice)
             if (n / kmPerPx <= 110)
                 km = n;

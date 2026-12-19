@@ -74,7 +74,7 @@ interface CityMapCreateOptions {
         if (!workerFailed && typeof Worker === 'function') {
             try {
                 if (!worker) {
-                    worker = new Worker(new URL('assets/city-worker.js?build=1711r6', document.baseURI));
+                    worker = new Worker(new URL('assets/city-worker.js?build=1711r9', document.baseURI));
                     worker.onmessage = event => {
                         if (!event.data || typeof event.data !== 'object') return;
                         workerCrashCount = 0;
@@ -202,7 +202,7 @@ interface CityMapCreateOptions {
         updateButton.hidden = true;
         updateButton.title = '按当前规则更新布局，保留地形、种子和名称';
         document.getElementById('place-regenerate')?.after(updateButton);
-        let selected: any = null, recipe: any = null, saved: any = null, controller: AbortController | null = null, request = 0, generatedCount = 0, seed: any = null, loading = false;
+        let selected: any = null, recipe: any = null, saved: any = null, controller: AbortController | null = null, request = 0, generatedCount = 0, seed: number | null = null, loading = false;
         let scale = 1, translateX = 0, translateY = 0, width = 0, height = 0, fitScale = 1, extent: string = 'city';
         let minimumScale = 1, maximumScale = 1800, interaction: any = null;
         const localPath = (points: CityMapPt[]): string => path(points, recipe.location);
