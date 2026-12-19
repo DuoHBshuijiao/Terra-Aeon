@@ -22,7 +22,19 @@ interface SnapshotRoot {
     generationMs?: unknown;
     M?: unknown;
     projectedDisplay?: unknown;
+    authoredGeography?: unknown;
+    potential?: unknown;
+    soloSoil?: unknown;
+    cultureTheme?: unknown;
+    languageTheme?: unknown;
+    religionTheme?: unknown;
+    terrainBase?: unknown;
+    _soloBackup?: unknown;
     [key: string]: unknown;
+}
+
+interface SnapshotSerializeOptions {
+    includeTerrain?: boolean;
 }
 
 interface SnapshotPacked {
@@ -33,6 +45,19 @@ interface SnapshotPacked {
 interface SnapshotRow {
     signature: string;
     body: unknown;
+    packed: SnapshotPacked[];
+    archives: Record<string, Blob[]>;
+}
+
+interface SnapshotParts {
+    body: unknown;
+    packed: SnapshotPacked[];
+    archives: Record<string, Blob[]>;
+}
+
+// 与存储无关的可携带序列化形态（导出包等交换格式直接消费）：正文已编码为 JSON 安全载荷。
+interface SnapshotSerialized {
+    bodyEncoded: EncodedGraphPayload;
     packed: SnapshotPacked[];
     archives: Record<string, Blob[]>;
 }
@@ -58,7 +83,10 @@ interface WorldSnapshotApi {
     remove(signature: string): Promise<void>;
     history(military: SnapshotMilitary | undefined): Promise<void> | null;
     registerHistory(military: SnapshotMilitary, archives: Record<string, Blob[]>): void;
+    archiveStats(military: SnapshotMilitary | undefined): { chunks: number; bytes: number; campaignChunks: number } | null;
     fingerprint(parts: unknown): string;
+    serialize(world: SnapshotRoot, options?: SnapshotSerializeOptions): Promise<SnapshotSerialized>;
+    deserialize(parts: SnapshotSerialized): Promise<SnapshotRoot>;
     _internal?: {
         eachLimit: <T>(list: readonly T[], limit: number, run: (item: T, index: number) => Promise<void>) => Promise<void>;
         hydrateArraysInPlace: (root: unknown, arrays: readonly ArrayBufferView[]) => unknown;
@@ -568,12 +596,17 @@ type SnapshotArrayCtor = new (buffer: ArrayBuffer) => ArrayBufferView;
         return world;
     }
 
-    async function save(signature: string, world: SnapshotRoot): Promise<void> {
+    async function buildParts(world: SnapshotRoot, options?: SnapshotSerializeOptions): Promise<SnapshotParts> {
         const mil = world.Hc?.Pol?.military;
         const root: Record<string, unknown> = { K: world.K, Cl: world.Cl, Hy: world.Hy, Cv: world.Cv, historyCv: world.historyCv, Hc: world.Hc, generationMs: world.generationMs };
         if (world.M !== undefined) root['M'] = world.M;
         if (world.terrain !== undefined) root['terrain'] = world.terrain;
         if (world.projectedDisplay !== undefined) root['projectedDisplay'] = world.projectedDisplay;
+        if (options?.includeTerrain) {
+            for (const extra of ['P', 'authoredGeography', 'potential', 'soloSoil', 'cultureTheme', 'languageTheme', 'religionTheme', 'terrainBase', '_soloBackup'] as const) {
+                if (world[extra] !== undefined) root[extra] = world[extra];
+            }
+        }
         const arrays: ArrayBufferView[] = [], archives: Record<string, Blob[]> = {};
         const exclude = new Set<object>();
         if (mil) for (const name of LOGS) { const v = mil[name]; if (v && typeof v === 'object') exclude.add(v); }
@@ -590,20 +623,74 @@ type SnapshotArrayCtor = new (buffer: ArrayBuffer) => ArrayBufferView;
             packed[i] = { type: value.constructor.name, bytes: await compress(new Blob([value as BlobPart])) };
         });
         if (mil) {
-            const archiveTasks: { chunks: Blob[]; index: number; slice: unknown[] }[] = [];
-            for (const name of LOGS) {
-                const rows = Array.isArray(mil[name]) ? mil[name] as unknown[] : [];
-                const size = name === 'campaigns' ? 64 : 1024;
-                const chunks: Blob[] = new Array<Blob>(Math.ceil(rows.length / size));
-                archives[name] = chunks;
-                for (let i = 0, idx = 0; i < rows.length; i += size, idx++) {
-                    archiveTasks.push({ chunks, index: idx, slice: rows.slice(i, i + size) });
-                }
+            let pending = lazyHistory.get(mil);
+            if (pending?.job) {
+                await pending.job;
+                pending = lazyHistory.get(mil);
             }
-            await eachLimit(archiveTasks, SNAPSHOT_CONCURRENCY, async (task) => {
-                task.chunks[task.index] = await compress(new Blob([JSON.stringify(task.slice)]));
-            });
+            if (pending) {
+                for (const name of LOGS) {
+                    if (pending.nativeArchives) {
+                        const hashes = pending.nativeArchives[name] ?? [];
+                        const chunks: Blob[] = new Array<Blob>(hashes.length);
+                        archives[name] = chunks;
+                        await eachLimit(hashes, SNAPSHOT_CONCURRENCY, async (hash, idx) => {
+                            const blob = await nativeGetBlob(hash);
+                            if (!blob) throw new Error('缺少本机快照历史分块，无法完整导出：' + hash);
+                            chunks[idx] = blob;
+                        });
+                    } else {
+                        archives[name] = [...(pending.archives?.[name] ?? [])];
+                    }
+                }
+            } else {
+                const archiveTasks: { chunks: Blob[]; index: number; slice: unknown[] }[] = [];
+                for (const name of LOGS) {
+                    const rows = Array.isArray(mil[name]) ? mil[name] as unknown[] : [];
+                    const size = name === 'campaigns' ? 64 : 1024;
+                    const chunks: Blob[] = new Array<Blob>(Math.ceil(rows.length / size));
+                    archives[name] = chunks;
+                    for (let i = 0, idx = 0; i < rows.length; i += size, idx++) {
+                        archiveTasks.push({ chunks, index: idx, slice: rows.slice(i, i + size) });
+                    }
+                }
+                await eachLimit(archiveTasks, SNAPSHOT_CONCURRENCY, async (task) => {
+                    task.chunks[task.index] = await compress(new Blob([JSON.stringify(task.slice)]));
+                });
+            }
         }
+        return { body, packed, archives };
+    }
+
+    async function serialize(world: SnapshotRoot, options?: SnapshotSerializeOptions): Promise<SnapshotSerialized> {
+        const parts = await buildParts(world, options);
+        return { bodyEncoded: encodeGraph(parts.body), packed: parts.packed, archives: parts.archives };
+    }
+
+    async function materialize(body: unknown, packed: SnapshotPacked[], archives: Record<string, Blob[]>): Promise<SnapshotRoot> {
+        const arrays: ArrayBufferView[] = new Array(packed.length);
+        await eachLimit(packed, SNAPSHOT_CONCURRENCY, async ({ type, bytes }, i) => {
+            const buf = await new Response(expandStream(bytes)).arrayBuffer();
+            if (type === 'DataView') {
+                arrays[i] = new DataView(buf);
+                return;
+            }
+            const Ctor = ARRAY_CTORS[type];
+            if (!Ctor) throw new Error('快照包含未知数组类型：' + type);
+            arrays[i] = new Ctor(buf);
+        });
+        const world = hydrateArraysInPlace(body, arrays) as SnapshotRoot;
+        const mil = world.Hc?.Pol?.military;
+        if (mil) lazyHistory.set(mil, { archives });
+        return world;
+    }
+
+    async function deserialize(parts: SnapshotSerialized): Promise<SnapshotRoot> {
+        return materialize(decodeGraph(parts.bodyEncoded), parts.packed, parts.archives);
+    }
+
+    async function save(signature: string, world: SnapshotRoot): Promise<void> {
+        const { body, packed, archives } = await buildParts(world);
         if (await detectNative()) {
             const ok = await saveNative(signature, body, packed, archives).catch(() => false);
             if (ok) return;
@@ -625,21 +712,7 @@ type SnapshotArrayCtor = new (buffer: ArrayBuffer) => ArrayBufferView;
             return holder;
         });
         if (!data || data.signature !== signature) return null;
-        const arrays: ArrayBufferView[] = new Array(data.packed.length);
-        await eachLimit(data.packed, SNAPSHOT_CONCURRENCY, async ({ type, bytes }, i) => {
-            const buf = await new Response(expandStream(bytes)).arrayBuffer();
-            if (type === 'DataView') {
-                arrays[i] = new DataView(buf);
-                return;
-            }
-            const Ctor = ARRAY_CTORS[type];
-            if (!Ctor) throw new Error('快照包含未知数组类型：' + type);
-            arrays[i] = new Ctor(buf);
-        });
-        const world = hydrateArraysInPlace(data.body, arrays) as SnapshotRoot;
-        const mil = world.Hc?.Pol?.military;
-        if (mil) lazyHistory.set(mil, { archives: data.archives });
-        return world;
+        return materialize(data.body, data.packed, data.archives);
     }
 
     // 独立存储，给老快照补地形时不重写仍未展开的军事日志。沿用世界前缀，随世界一起回收。
@@ -685,6 +758,29 @@ type SnapshotArrayCtor = new (buffer: ArrayBuffer) => ArrayBufferView;
         lazyHistory.set(military, { archives });
     }
 
+    function archiveStats(military: SnapshotMilitary | undefined): { chunks: number; bytes: number; campaignChunks: number } | null {
+        if (!military) return null;
+        const pending = lazyHistory.get(military);
+        if (!pending) return null;
+        let chunks = 0;
+        let bytes = 0;
+        let campaignChunks = 0;
+        for (const name of LOGS) {
+            if (pending.nativeArchives) {
+                const list = pending.nativeArchives[name] ?? [];
+                chunks += list.length;
+                if (name === 'campaigns') campaignChunks += list.length;
+                bytes += list.length * 40 * 1024;
+            } else {
+                const list = pending.archives?.[name] ?? [];
+                chunks += list.length;
+                if (name === 'campaigns') campaignChunks += list.length;
+                for (const blob of list) bytes += blob.size;
+            }
+        }
+        return { chunks, bytes, campaignChunks };
+    }
+
     function history(military: SnapshotMilitary | undefined): Promise<void> | null {
         if (!military) return null;
         const pending = lazyHistory.get(military);
@@ -725,7 +821,7 @@ type SnapshotArrayCtor = new (buffer: ArrayBuffer) => ArrayBufferView;
     }
 
     const api: WorldSnapshotApi = {
-        save, read, readGenerated, saveTerrain, remove, history, registerHistory, fingerprint,
+        save, read, readGenerated, saveTerrain, remove, history, registerHistory, archiveStats, fingerprint, serialize, deserialize,
         _internal: { eachLimit, hydrateArraysInPlace }
     };
     G.WorldSnapshot = api;

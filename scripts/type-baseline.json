@@ -309,8 +309,7 @@
       "asAny": 1
     },
     "src/sim/parts/worker/01-body.ts": {
-      "colonAny": 14,
-      "arrayAny": 2
+      "colonAny": 12
     },
     "src/sim/parts/worker/02-body.ts": {
       "colonAny": 84,
@@ -318,7 +317,7 @@
       "arrayAny": 8
     },
     "src/sim/parts/worker/03-body.ts": {
-      "colonAny": 40
+      "colonAny": 39
     },
     "src/sim/parts/worker/04-body.ts": {
       "colonAny": 55,
@@ -333,8 +332,7 @@
       "arrayAny": 1
     },
     "src/sim/parts/worker/06-body.ts": {
-      "colonAny": 13,
-      "asAny": 1
+      "colonAny": 13
     },
     "src/sim/road-display.ts": {
       "colonAny": 14,
@@ -989,10 +987,10 @@
       "colonAny": 19
     },
     "src/ui/export-studio.ts": {
-      "colonAny": 113,
+      "colonAny": 110,
       "asAny": 4,
       "arrayAny": 10,
-      "genericAny": 6
+      "genericAny": 5
     },
     "src/ui/export-worker.ts": {
       "colonAny": 35,
@@ -1090,7 +1088,7 @@
       "genericAny": 2
     },
     "src/ui/parts/main/01-body.ts": {
-      "colonAny": 180,
+      "colonAny": 173,
       "asAny": 4,
       "genericAny": 1
     },
@@ -1099,7 +1097,7 @@
       "asAny": 3
     },
     "src/ui/parts/main/03-body.ts": {
-      "colonAny": 199,
+      "colonAny": 194,
       "arrayAny": 1,
       "asAny": 3
     },

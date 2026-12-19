@@ -62,7 +62,39 @@
         }
         return false;
     }
-    function generateWor(cfg: any, post: any, terrainRaster: any, creation: any, current: any, creationFull: any, earthReference: any, checkpoint: any): void | Promise<void> {
+    interface GenerateCheckpointBase {
+        P?: { terrainImport?: unknown; [key: string]: unknown };
+        projectedDisplay?: unknown;
+        Cv: {
+            hist: { W: number; gdist?: unknown; civLib?: unknown };
+            cities?: { x: number; y: number }[];
+            wonders?: { proto?: string; city?: number }[];
+            naturals?: unknown[];
+            works?: unknown;
+            [key: string]: unknown;
+        };
+        historyCv?: { hist?: { W: number; gdist?: unknown }; [key: string]: unknown };
+        Hc: {
+            R: { Heap?: unknown; [key: string]: unknown };
+            D: { titlesOf?: unknown; stageNamesOf?: unknown; civType?: unknown; [key: string]: unknown };
+            [key: string]: unknown;
+        };
+        Hy: {
+            lakeSoft?: unknown;
+            lakeView?: unknown;
+            dispElev?: unknown;
+            lakeRel?: unknown;
+            [key: string]: unknown;
+        };
+        [key: string]: unknown;
+    }
+    interface GenerateCheckpoint {
+        key: string;
+        base: GenerateCheckpointBase | null;
+        epoch?: number;
+        snapshot?: boolean;
+    }
+    function generateWor(cfg: any, post: any, terrainRaster: any, creation: any, current: any, creationFull: any, earthReference: any, checkpoint?: GenerateCheckpoint | null): void | Promise<void> {
         const t0 = Date.now();
         const prevCoastV = GWor.Noise.coastVersionOf ? GWor.Noise.coastVersionOf() : undefined;
         const targetCoastV = earthReference || cfg.terrainInput ? 1 : cfg.terrainV;
@@ -105,7 +137,7 @@
             for (const field of [cached.Hy.lakeSoft, cached.Hy.lakeView, cached.Hy.dispElev])
                 if (field) GWor.Noise.bindTerrain(field, P.terrainImport);
             if (cached.Hy.lakeRel) GWor.Hydro.bindLakeGeometry(cached.Hy.lakeRel);
-            const merged = { ...cached, P, cfg: { ...cfg, soloRolls: {} }, fromEarthCache: !checkpoint.snapshot, fromSnapshot: !!checkpoint.snapshot };
+            const merged = { ...cached, P, cfg: { ...cfg, soloRolls: {} }, fromEarthCache: !checkpoint?.snapshot, fromSnapshot: !!checkpoint?.snapshot };
             let poiRebuilt = false;
             // 地球缓存命中后补算自然胜景、重大工程或按当前奇观参数重算奇观
             if (GWor.HistoryApply && merged.Hc && (!merged.Cv.wonders || !merged.Cv.naturals || !merged.Cv.works)) {
@@ -116,21 +148,22 @@
             }
             if (poiRebuilt) merged.projectedDisplay = undefined;
             merged.cfg = cfg;
-            if (checkpoint.snapshot && !terrain) {
+            if (checkpoint?.snapshot && !terrain) {
+                const cpKey = checkpoint.key;
                 if (hasSoloRolls(cfg)) {
                     progress('世界 · 补存基础地形', 0.985);
-                    return publishAfterSave(merged, GWor.WorldSnapshot.saveTerrain(checkpoint.key, P));
+                    return publishAfterSave(merged, GWor.WorldSnapshot.saveTerrain(cpKey, P));
                 }
                 const display = finish(merged);
                 published = true;
                 const projected = extractProjectedDisplay(merged, display);
-                saveInBackground('基础地形', GWor.WorldSnapshot.saveTerrain(checkpoint.key, P, projected ?? undefined));
+                saveInBackground('基础地形', GWor.WorldSnapshot.saveTerrain(cpKey, P, projected ?? undefined));
                 return;
             }
             const hadProjected = !!merged.projectedDisplay;
             const display = finish(merged);
             published = true;
-            if (checkpoint.snapshot && !hadProjected && !hasSoloRolls(cfg) && !current) {
+            if (checkpoint?.snapshot && !hadProjected && !hasSoloRolls(cfg) && !current) {
                 const projected = extractProjectedDisplay(merged, display);
                 if (projected) saveInBackground('显示投影', GWor.WorldSnapshot.saveTerrain(checkpoint.key, P, projected));
             }
@@ -231,12 +264,13 @@
         if (!authored && !vacant && creation && creationFull)
             nextWorld = GWor.CreationFinalize.apply(nextWorld, creation, creationFull, !!creation.recomputeAutoHuman, provincePlan);
         if (checkpoint) {
-            if (checkpoint.snapshot) {
+            const cp = checkpoint;
+            if (cp.snapshot) {
                 if (hasSoloRolls(cfg) || current || (!authored && !vacant && creation && creationFull)) {
                     progress('世界 · 保存本机快照', 0.985);
                     return publishAfterSave(
                         nextWorld,
-                        GWor.WorldSnapshot.save(checkpoint.key, nextWorld).then(() => GWor.WorldSnapshot.saveTerrain(checkpoint.key, P))
+                        GWor.WorldSnapshot.save(cp.key, nextWorld).then(() => GWor.WorldSnapshot.saveTerrain(cp.key, P))
                     );
                 }
                 const display = finish(nextWorld);
@@ -245,19 +279,19 @@
                 saveInBackground(
                     '世界快照',
                     Promise.all([
-                        GWor.WorldSnapshot.save(checkpoint.key, nextWorld),
-                        GWor.WorldSnapshot.saveTerrain(checkpoint.key, P, projected ?? undefined)
+                        GWor.WorldSnapshot.save(cp.key, nextWorld),
+                        GWor.WorldSnapshot.saveTerrain(cp.key, P, projected ?? undefined)
                     ])
                 );
                 return;
             }
             progress('地球 · 保存本机推演结果', 0.985);
-            return publishAfterSave(nextWorld, GWor.EarthCache.save(checkpoint.key, nextWorld));
+            return publishAfterSave(nextWorld, GWor.EarthCache.save(cp.key, nextWorld));
         }
         finish(nextWorld);
         published = true;
         function saveInBackground(label: string, saving: Promise<unknown>): void {
-            const myEpoch = checkpoint.epoch;
+            const myEpoch = checkpoint?.epoch;
             saving.catch((error: unknown) => {
                 if (myEpoch !== undefined && myEpoch !== genEpoch)
                     return;
@@ -267,7 +301,7 @@
             });
         }
         function publishAfterSave(result: SnapshotRoot, saving: Promise<void>): Promise<void> {
-            const myEpoch = checkpoint.epoch;
+            const myEpoch = checkpoint?.epoch;
             published = true; // 异步收尾自行恢复/提交 coastVersion
             return saving.then(() => undefined, (error: unknown) => {
                 result.cacheWarning = error instanceof Error ? error.message : String(error);
@@ -841,7 +875,7 @@
             return out;
         });
         const info = {
-            fromEarthCache: !!nextWorld.fromEarthCache, fromSnapshot: !!nextWorld.fromSnapshot, cacheWarning: nextWorld.cacheWarning,
+            fromEarthCache: !!nextWorld.fromEarthCache, fromSnapshot: !!nextWorld.fromSnapshot, fromWorldPack: !!nextWorld.fromWorldPack, cacheWarning: nextWorld.cacheWarning,
             ms: nextWorld.generationMs, maxE: P.maxE, minE: P.minE, polar: P.polar, newWorld: P.newWorld,
             hE: K.hE, fE: K.fE, plates: P.plates.length,
             terrain: cfg.terrainInput && P.terrainImport ? { sourceHash: P.terrainImport.sourceHash, intervention: P.terrainImport.intervention, elevationSource: P.terrainImport.elevationSource } : null,
@@ -950,6 +984,10 @@
         boundNature = null;
         terrainPreviews.clear();
         abortStripJobs();
+        if (packSnapshotTimer !== null) {
+            clearTimeout(packSnapshotTimer);
+            packSnapshotTimer = null;
+        }
         OVERLAY_TASKS.length = 0;
         OVERLAY_DATA = null;
         overlayPost = null;
@@ -1039,6 +1077,132 @@
         // 专题注记（逐类）
         const Z: Record<string, unknown> = D.zones = {};
         topicZones(P, Cl, Hy, Cv, Cv.riverNames, Z, (fn: () => void) => OVERLAY_TASKS.push(fn), false, nextWorld.cfg, nextWorld.soloSoil);
+    }
+    interface WorldPackEstimate {
+        W: number;
+        H: number;
+        rawArrayBytes: number;
+        arrayCount: number;
+        hasHistory: boolean;
+        campaignCount: number;
+        estimatedSnapshotBytes: number;
+    }
+    function estimateWorldPackSummary(w: Record<string, unknown>): WorldPackEstimate {
+        const seen = new WeakSet<object>();
+        let rawArrayBytes = 0;
+        let arrayCount = 0;
+        const visit = (val: unknown): void => {
+            if (!val || typeof val !== 'object') return;
+            if (seen.has(val)) return;
+            seen.add(val);
+            if (ArrayBuffer.isView(val)) {
+                if (val.buffer.byteLength >= 32768) {
+                    rawArrayBytes += val.byteLength;
+                    arrayCount++;
+                }
+                return;
+            }
+            if (val instanceof ArrayBuffer || val instanceof Blob) return;
+            if (val instanceof Set) { for (const item of val) visit(item); return; }
+            if (val instanceof Map) { for (const [k, v] of val) { visit(k); visit(v); } return; }
+            if (Array.isArray(val)) {
+                for (let i = 0; i < val.length; i++) visit(val[i]);
+                return;
+            }
+            const obj = val as Record<string, unknown>;
+            for (const key of Object.keys(obj)) {
+                if (key === 'campaigns' || key === 'effects' || key === 'armies') continue;
+                visit(obj[key]);
+            }
+        };
+        for (const rootKey of ['P', 'K', 'Cl', 'Hy', 'Cv', 'historyCv', 'Hc', 'M', 'soloSoil', 'cultureTheme', 'languageTheme', 'religionTheme', 'terrainBase'] as const) {
+            visit(w[rootKey]);
+        }
+        const P = w['P'] as { W?: number; H?: number } | undefined;
+        const Hc = w['Hc'] as { Pol?: { military?: { campaigns?: unknown[]; effects?: unknown[]; armies?: unknown[] } } } | undefined;
+        const mil = Hc?.Pol?.military;
+        const lazyStats = typeof GWor.WorldSnapshot?.archiveStats === 'function' ? GWor.WorldSnapshot.archiveStats(mil) : null;
+        const campaignCount = Array.isArray(mil?.campaigns) && mil.campaigns.length > 0
+            ? mil.campaigns.length
+            : (lazyStats ? lazyStats.campaignChunks * 64 : 0);
+        const logCount = (Array.isArray(mil?.campaigns) ? mil.campaigns.length : 0)
+            + (Array.isArray(mil?.effects) ? mil.effects.length : 0)
+            + (Array.isArray(mil?.armies) ? mil.armies.length : 0);
+        // 实测大数组 gzip 后约 30%；懒加载态直接加上军事归档真实字节数
+        const logBytes = lazyStats ? lazyStats.bytes : logCount * 680;
+        const estimatedSnapshotBytes = Math.round(rawArrayBytes * 0.30 + logBytes + 600 * 1024);
+        return {
+            W: Number(P?.W) || 0,
+            H: Number(P?.H) || 0,
+            rawArrayBytes,
+            arrayCount,
+            hasHistory: Boolean(Hc),
+            campaignCount,
+            estimatedSnapshotBytes,
+        };
+    }
+    function rebindPlanetObject(planetObj: Record<string, unknown>): void {
+        planetObj['upsample'] = GWor.Planet.upsample;
+        planetObj['downsample'] = GWor.Planet.downsample;
+        if (planetObj['terrainImport'] && GWor.TerrainImport?.bind) {
+            GWor.TerrainImport.bind(planetObj);
+        }
+    }
+    function hydrateWorldPack(
+        packedWorld: Record<string, unknown>,
+        cfg: Record<string, unknown>,
+        earthReference?: Record<string, unknown>,
+        terrainRaster?: Record<string, unknown>,
+    ): Record<string, unknown> {
+        let P = packedWorld['P'] as Record<string, unknown> | undefined;
+        if (cfg['earthReference'] && earthReference) {
+            const earthP = GWor.TerrainImport.build(stageConfig(cfg, 't'), { ...earthReference, surveyed: true }, () => {}) as Record<string, unknown>;
+            applyEarthPlates(earthP, earthReference['plate']);
+            if (P && P['W'] === earthP['W'] && P['H'] === earthP['H']) {
+                rebindPlanetObject(P);
+                for (const fnKey of ['surveyedShore', 'surveyedLake', 'surveyedRelief', 'surveyedAnchor', 'shoreCells'] as const) {
+                    if (earthP[fnKey] !== undefined) P[fnKey] = earthP[fnKey];
+                }
+            } else {
+                P = earthP;
+            }
+        } else if (P && typeof P === 'object') {
+            rebindPlanetObject(P);
+        } else {
+            P = GWor.Planet.build(stageConfig(cfg, 't'), () => {}, terrainRaster) as Record<string, unknown>;
+        }
+        const terrainBase = packedWorld['terrainBase'] as { P?: Record<string, unknown> } | undefined;
+        if (terrainBase?.P && typeof terrainBase.P === 'object') {
+            rebindPlanetObject(terrainBase.P);
+        }
+        const Cv = packedWorld['Cv'] as { hist?: { W: number; gdist?: unknown; civLib?: unknown } } | undefined;
+        const historyCv = packedWorld['historyCv'] as { hist?: { W: number; gdist?: unknown } } | undefined;
+        const h = Cv?.hist;
+        if (h) {
+            h.gdist = GWor.Society.gridDistance(h.W);
+            if (historyCv?.hist) historyCv.hist.gdist = h.gdist;
+        } else if (historyCv?.hist) {
+            historyCv.hist.gdist = GWor.Society.gridDistance(historyCv.hist.W);
+        }
+        const Hc = packedWorld['Hc'] as { R?: { Heap?: unknown }; D?: { titlesOf?: unknown; stageNamesOf?: unknown; civType?: unknown } } | undefined;
+        if (Hc?.R) Hc.R.Heap = GWor.HistoryRegions.Heap;
+        if (Hc?.D) {
+            Hc.D.titlesOf = GWor.HistoryDawn.titlesOf;
+            if (h?.civLib) Hc.D.stageNamesOf = GWor.HistoryDawn.stageNamesFor(Hc.D.civType, h.civLib);
+        }
+        const Hy = packedWorld['Hy'] as { lakeSoft?: unknown; lakeView?: unknown; dispElev?: unknown; lakeRel?: unknown } | undefined;
+        if (Hy) {
+            for (const field of [Hy.lakeSoft, Hy.lakeView, Hy.dispElev]) {
+                if (field) GWor.Noise.bindTerrain(field, P['terrainImport']);
+            }
+            if (Hy.lakeRel) GWor.Hydro.bindLakeGeometry(Hy.lakeRel);
+        }
+        return {
+            ...packedWorld,
+            P,
+            cfg,
+            fromWorldPack: true,
+        };
     }
     // ---------- 球体自然地表：反照率 / 液态水遮罩 / 地形法线（供用户版球体着色器） ----------
     // 综合地图的符号场：每格高程、起伏（5×5 窗口内高差）、群系、植被覆盖、到水边的距离与标记位，主线程据此摆放山、林、草、沙符号
