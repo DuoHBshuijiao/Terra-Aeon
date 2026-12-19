@@ -4,6 +4,17 @@
 
 ---
 
+## 本地开发环境与目标平台
+
+`physical-geography` 分支目前只面向 **windows-amd64**（Windows x64）。本节优先于下文及上游文档中的环境和多平台说明。
+
+- 默认使用 **PowerShell 7（`pwsh`）**。本机已验证 7.7.0，可用 `&&` 串联需要前一步成功的命令。无需兼容 Windows PowerShell 5.1，也无需为上游 Bash 示例安装额外的 Shell。
+- 在仓库根目录运行命令。文中的 `npm` 在本机可直接写成 `npm.cmd`，避免命中同名的 PowerShell 脚本。上游示例中的环境变量赋值按 PowerShell 语法写成 `$env:GOOS = 'windows'` 等。
+
+- 性能优化与实测以 Windows x64 桌面环境为准，优先验证地形探索、地理与气候专题切换、缩放和当前视野导出。
+- 只编译、打包和交付 Windows x64 版本。编译 Go 启动器时设置 `GOOS=windows`、`GOARCH=amd64`。桌面版依赖的网页资源和浏览器 WASM 仍按下文构建，`wasm32-unknown-unknown` 是浏览器内核的编译目标。
+- 暂不安排 Android 或其他平台的优化、适配、编译、打包及设备验收。保留现有跨平台源码和共享校验，不为其他平台单独准备工具链。
+
 ## 1. 绝对红线（违背必致构建失败、线上回归或审核打回）
 
 1. **绝不直接改或提交构建生成产物**：手写源码全在 `src/`；`site/` 下绝大部分 `.js` 与 `terrain-analysis.wasm` 是生成物（不入库）。提交前核对 `git status` 应只剩源码、文档、测试与 `site/` 手工维护例外（清单见 [`docs/source-runtime-map.md`](docs/source-runtime-map.md)）。
@@ -65,16 +76,33 @@
 
 ---
 
-## 6. 提交前标准验收命令
+## 6. 提交前标准验收命令（PowerShell 7）
 
-```bash
-npm ci
-npm run build:all                  # 全量网页产物（Windows PowerShell 5.1 请逐条执行，勿用 &&）
-npm run build:wasm                 # 构建 Rust WASM（需 wasm32-unknown-unknown；干净检出必跑）
-npm run check:types                # 全仓 tsc --noEmit，必须 0 错误
-npm run check:type-safety          # 显式 any / 抑制注释棘轮（也含在 verify:package 内）
-npm run format:check               # 第一阶段范围格式化检查（清单见 package.json）
-npm run verify:package             # 版本号、全 HTML/Worker 依赖、全链路缓存戳、三表与 ABI 守门
+本机 Node.js 和 npm 已在 PATH 中。首次构建使用的 Go 和 Rust 位于临时目录，未写入系统 PATH。若当前会话找不到对应命令，可按需加载仍存在的工具链。临时目录可能被清理，其他机器可直接使用已安装的工具链。
+
+```powershell
+$toolsDir = Join-Path $env:TEMP 'terra-dev'
+if (!(Get-Command go -ErrorAction SilentlyContinue) -and (Test-Path "$toolsDir\go\bin\go.exe")) {
+    $env:Path = "$toolsDir\go\bin;$env:Path"
+}
+if (!(Get-Command cargo -ErrorAction SilentlyContinue) -and (Test-Path "$toolsDir\cargo\bin\cargo.exe")) {
+    $env:CARGO_HOME = "$toolsDir\cargo"
+    $env:RUSTUP_HOME = "$toolsDir\rustup"
+    $env:Path = "$env:CARGO_HOME\bin;$env:Path"
+}
+$env:GOOS = 'windows'
+$env:GOARCH = 'amd64'
+node --version && npm.cmd --version && go version && cargo --version
+rustup target list --installed     # 确认包含 wasm32-unknown-unknown
+```
+
+在同一会话中执行验收。任何一步失败时先排查原因。
+
+```powershell
+npm.cmd ci
+npm.cmd run build:all && npm.cmd run build:wasm
+npm.cmd run check:types && npm.cmd run check:type-safety
+npm.cmd run format:check && npm.cmd run verify:package
 node --test "tests/*.test.cjs"     # 全量 Node 回归测试（Windows 下必须带引号 glob）
 go test ./server-go                # 若修改了 server-go/，必须补跑 Go 单元测试与双模式编译
 ```
