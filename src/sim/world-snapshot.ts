@@ -10,6 +10,9 @@ interface SnapshotMilitary {
 }
 
 interface SnapshotRoot {
+    P?: object;
+    cacheWarning?: string;
+    terrain?: unknown;
     K?: unknown;
     Cl?: unknown;
     Hy?: unknown;
@@ -47,6 +50,8 @@ interface EncodedGraphPayload {
 }
 
 interface WorldSnapshotApi {
+    readGenerated(signature: string, width: number, height: number, soloRolls?: Record<string, number>): Promise<SnapshotRoot | null>;
+    saveTerrain(signature: string, terrain: object): Promise<void>;
     save(signature: string, world: SnapshotRoot): Promise<void>;
     read(signature: string): Promise<SnapshotRoot | null>;
     remove(signature: string): Promise<void>;
@@ -452,6 +457,7 @@ type SnapshotArrayCtor = new (buffer: ArrayBuffer) => ArrayBufferView;
         const mil = world.Hc?.Pol?.military;
         const root: Record<string, unknown> = { K: world.K, Cl: world.Cl, Hy: world.Hy, Cv: world.Cv, historyCv: world.historyCv, Hc: world.Hc, generationMs: world.generationMs };
         if (world.M !== undefined) root['M'] = world.M;
+        if (world.terrain !== undefined) root['terrain'] = world.terrain;
         const arrays: ArrayBufferView[] = [], packed: SnapshotPacked[] = [], archives: Record<string, Blob[]> = {};
         const exclude = new Set<object>();
         if (mil) for (const name of LOGS) { const v = mil[name]; if (v && typeof v === 'object') exclude.add(v); }
@@ -515,7 +521,33 @@ type SnapshotArrayCtor = new (buffer: ArrayBuffer) => ArrayBufferView;
         return world;
     }
 
+    // 独立存储，给老快照补地形时不重写仍未展开的军事日志。沿用世界前缀，随世界一起回收。
+    const terrainSuffix = '|terrain-v1';
+    function saveTerrain(signature: string, terrain: object): Promise<void> {
+        return save(signature + terrainSuffix, { terrain });
+    }
+
+    async function readGenerated(signature: string, width: number, height: number, soloRolls?: Record<string, number>): Promise<SnapshotRoot | null> {
+        const lookup = (key: string) => read(key).catch(() => null);
+        // 早期构建额外附加单专题重摇计数。只接受与当前配置精确匹配的旧键。
+        const [current, extra] = await Promise.all([lookup(signature), lookup(signature + terrainSuffix)]);
+        const base = current ?? await lookup(signature + '|' + JSON.stringify(soloRolls || {}));
+        if (!base) return null;
+        const p = extra?.terrain;
+        if (p && typeof p === 'object' && 'W' in p && p.W === width && 'H' in p && p.H === height &&
+            'elev' in p && p.elev instanceof Float32Array && p.elev.length === width * height &&
+            'F' in p && p.F && 'C' in p && p.C && 'bSegs' in p && Array.isArray(p.bSegs) &&
+            'plate' in p && p.plate instanceof Uint8Array && 'crust' in p && p.crust instanceof Float32Array) {
+            base.P = p;
+        }
+        return base;
+    }
+
     async function remove(signature: string): Promise<void> {
+        await Promise.all([removeOne(signature), removeOne(signature + terrainSuffix)]);
+    }
+
+    async function removeOne(signature: string): Promise<void> {
         if (await detectNative()) {
             await nativeDeleteManifest(signature).catch(() => false);
         }
@@ -559,6 +591,6 @@ type SnapshotArrayCtor = new (buffer: ArrayBuffer) => ArrayBufferView;
         return 'fnv1a-' + h.toString(36) + '-' + text.length.toString(36);
     }
 
-    const api: WorldSnapshotApi = { save, read, remove, history, registerHistory, fingerprint };
+    const api: WorldSnapshotApi = { save, read, readGenerated, saveTerrain, remove, history, registerHistory, fingerprint };
     G.WorldSnapshot = api;
 })(typeof self !== 'undefined' ? self : window);

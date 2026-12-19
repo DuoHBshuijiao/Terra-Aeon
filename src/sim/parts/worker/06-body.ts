@@ -1,5 +1,5 @@
     function handle(m: any, post: any) {
-        let prevCoastVersion: any;
+        let prevCoastVersion: number | undefined;
         try {
             if (m.natureKey != null && (!boundNature || boundNature.key !== m.natureKey || boundNature.world !== world ||
                 boundNature.current !== !!m.useCurrentNature || boundNature.config !== natureConfigKey(m.cfg))) {
@@ -41,17 +41,17 @@
             }
             else if (m.type === 'generate') {
                 // 普通世界完整快照：带创作底稿/手绘/当前编辑/魔法地形塑形的世界不走快照
-                // （快照不保存 P，魔法地形塑形会改动 P.elev 且 reconcile 会原地裁剪 M），
+                // （魔法地形塑形会改动 P.elev 且 reconcile 会原地裁剪 M），
                 // 命中走 checkpoint.base 复用路径，未命中照常推演并在收尾存快照；读失败静默回退重算。
                 const magicTerrain = !!(m.cfg?.magic?.enabled && m.cfg.magic.terrain);
-                const snapshotUsable = m.snapshotSignature && !magicTerrain && !m.earthReference && !m.creation && !m.creationFull && !m.current && !m.terrainRaster && GWor.WorldSnapshot?.read;
+                const snapshotUsable = m.snapshotSignature && !magicTerrain && !m.earthReference && !m.creation && !m.creationFull && !m.current && !m.terrainRaster && GWor.WorldSnapshot?.readGenerated;
                 if (snapshotUsable) {
                     const myEpoch = ++genEpoch;
                     const run = async () => {
                         if (myEpoch !== genEpoch)
                             return;
                         post({ type: 'progress', stage: '世界 · 读取本机快照', f: 0 });
-                        const base = await GWor.WorldSnapshot.read(m.snapshotSignature).catch(() => null);
+                        const base = await GWor.WorldSnapshot.readGenerated(m.snapshotSignature, m.cfg.W, m.cfg.H, m.cfg.soloRolls).catch(() => null);
                         if (myEpoch !== genEpoch)
                             return;
                         await generateWor(m.cfg, post, m.terrainRaster, m.creation, m.current, m.creationFull, m.earthReference, { key: m.snapshotSignature, base, epoch: myEpoch, snapshot: true });

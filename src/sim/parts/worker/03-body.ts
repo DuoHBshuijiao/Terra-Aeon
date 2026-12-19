@@ -54,7 +54,7 @@
         return {name:cfg.worldName||'无居民地表',human:{W,H,land,layers},countries:[],provinces:[],cultures:[],
             languages:[],religions:[],cities:[],roads:[],waterways:[]};
     }
-    function generateWor(cfg: any, post: any, terrainRaster: any, creation: any, current: any, creationFull: any, earthReference: any, checkpoint: any) {
+    function generateWor(cfg: any, post: any, terrainRaster: any, creation: any, current: any, creationFull: any, earthReference: any, checkpoint: any): void | Promise<void> {
         const t0 = Date.now();
         const prevCoastV = GWor.Noise.coastVersionOf ? GWor.Noise.coastVersionOf() : undefined;
         const targetCoastV = earthReference || cfg.terrainInput ? 1 : cfg.terrainV;
@@ -80,10 +80,13 @@
         if(vacant)checkpoint=null;
         if (authored || vacant)
             cfg = { ...cfg, authoredPresent: true };
-        let P = earthReference ? GWor.TerrainImport.build(cfgAt('t'), { ...earthReference, surveyed: true }, progress)
+        const cached = checkpoint?.base;
+        const terrain = checkpoint?.snapshot && cached?.P;
+        // 过程地形的两个采样函数不参与序列化，读取后绑定当前内核。
+        let P = terrain ? Object.assign(terrain, { upsample: GWor.Planet.upsample, downsample: GWor.Planet.downsample })
+            : earthReference ? GWor.TerrainImport.build(cfgAt('t'), { ...earthReference, surveyed: true }, progress)
             : GWor.Planet.build(cfgAt('t'), progress, terrainRaster);
         const fixedPlates = earthReference && applyEarthPlates(P, earthReference.plate);
-        const cached = checkpoint?.base;
         if (cached) {
             const h = cached.Cv.hist;
             h.gdist = GWor.Society.gridDistance(h.W);
@@ -102,6 +105,10 @@
                 GWor.HistoryApply.rebuildWondersOnly(merged, merged.Hc, 0);
             }
             merged.cfg = cfg;
+            if (checkpoint.snapshot && !terrain) {
+                progress('世界 · 补存基础地形', 0.985);
+                return publishAfterSave(merged, GWor.WorldSnapshot.saveTerrain(checkpoint.key, P));
+            }
             finish(merged);
             published = true;
             return;
@@ -201,18 +208,25 @@
         if (!authored && !vacant && creation && creationFull)
             nextWorld = GWor.CreationFinalize.apply(nextWorld, creation, creationFull, !!creation.recomputeAutoHuman, provincePlan);
         if (checkpoint) {
-            const myEpoch = checkpoint.epoch;
             progress(checkpoint.snapshot ? '世界 · 保存本机快照' : '地球 · 保存本机推演结果', 0.985);
+            const saving = checkpoint.snapshot
+                ? GWor.WorldSnapshot.save(checkpoint.key, nextWorld).then(() => GWor.WorldSnapshot.saveTerrain(checkpoint.key, P))
+                : GWor.EarthCache.save(checkpoint.key, nextWorld);
+            return publishAfterSave(nextWorld, saving);
+        }
+        finish(nextWorld);
+        published = true;
+        function publishAfterSave(result: SnapshotRoot, saving: Promise<void>): Promise<void> {
+            const myEpoch = checkpoint.epoch;
             published = true; // 异步收尾自行恢复/提交 coastVersion
-            const saving = checkpoint.snapshot ? GWor.WorldSnapshot.save(checkpoint.key, nextWorld) : GWor.EarthCache.save(checkpoint.key, nextWorld);
             return saving.then(() => undefined, (error: unknown) => {
-                nextWorld.cacheWarning = error instanceof Error ? error.message : String(error);
+                result.cacheWarning = error instanceof Error ? error.message : String(error);
             }).then(() => {
                 if (myEpoch !== undefined && myEpoch !== genEpoch)
                     return;
                 GWor.Noise.setCoastVersion(targetCoastV);
                 try {
-                    finish(nextWorld);
+                    finish(result);
                 } catch (err: unknown) {
                     if (prevCoastV !== undefined)
                         GWor.Noise.setCoastVersion(prevCoastV);
@@ -220,9 +234,7 @@
                 }
             });
         }
-        finish(nextWorld);
-        published = true;
-        function finish(nextWorld: any) {
+        function finish(nextWorld: SnapshotRoot) {
             if (current)
                 nextWorld = prepareCurrentWorld(nextWorld, current, progress);
             else if (!authored && !vacant && creation && creationFull)
