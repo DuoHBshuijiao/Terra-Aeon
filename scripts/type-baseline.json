@@ -231,7 +231,7 @@
       "colonAny": 5
     },
     "src/sim/parts/noise/01-body.ts": {
-      "colonAny": 52,
+      "colonAny": 50,
       "asAny": 2,
       "arrayAny": 1
     },
@@ -285,7 +285,7 @@
       "arrayAny": 1
     },
     "src/sim/parts/render/05-body.ts": {
-      "colonAny": 41,
+      "colonAny": 39,
       "asAny": 1,
       "arrayAny": 2
     },
@@ -294,7 +294,7 @@
     },
     "src/sim/parts/render/08-body.ts": {
       "suppressIgnore": 1,
-      "colonAny": 3,
+      "colonAny": 2,
       "asAny": 8
     },
     "src/sim/parts/render/09-body.ts": {
@@ -318,12 +318,11 @@
       "arrayAny": 8
     },
     "src/sim/parts/worker/03-body.ts": {
-      "colonAny": 76,
-      "arrayAny": 10,
-      "genericAny": 5
+      "colonAny": 54,
+      "arrayAny": 1
     },
     "src/sim/parts/worker/04-body.ts": {
-      "colonAny": 60,
+      "colonAny": 55,
       "arrayAny": 2,
       "genericAny": 1,
       "asAny": 1
@@ -455,8 +454,8 @@
       "colonAny": 47
     },
     "src/society/military.ts": {
-      "colonAny": 170,
-      "arrayAny": 7,
+      "colonAny": 154,
+      "arrayAny": 4,
       "asAny": 2
     },
     "src/society/navigation-overland.ts": {
@@ -1096,7 +1095,7 @@
       "genericAny": 2
     },
     "src/ui/parts/main/01-body.ts": {
-      "colonAny": 182,
+      "colonAny": 181,
       "asAny": 4,
       "genericAny": 1
     },
@@ -1110,7 +1109,7 @@
       "asAny": 3
     },
     "src/ui/parts/map/01-body.ts": {
-      "colonAny": 228,
+      "colonAny": 215,
       "asAny": 1
     },
     "src/ui/parts/map/02-body.ts": {
@@ -1189,9 +1188,6 @@
     "src/ui/terrain-analysis.ts": {
       "colonAny": 13,
       "asAny": 1
-    },
-    "src/ui/tile-store.ts": {
-      "colonAny": 1
     },
     "src/ui/trait-editor.ts": {
       "colonAny": 39,

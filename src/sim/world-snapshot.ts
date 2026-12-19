@@ -58,6 +58,10 @@ interface WorldSnapshotApi {
     history(military: SnapshotMilitary | undefined): Promise<void> | null;
     registerHistory(military: SnapshotMilitary, archives: Record<string, Blob[]>): void;
     fingerprint(parts: unknown): string;
+    _internal?: {
+        eachLimit: <T>(list: readonly T[], limit: number, run: (item: T, index: number) => Promise<void>) => Promise<void>;
+        hydrateArraysInPlace: (root: unknown, arrays: readonly ArrayBufferView[]) => unknown;
+    };
 }
 
 interface WorldSnapshotScope {
@@ -363,8 +367,115 @@ type SnapshotArrayCtor = new (buffer: ArrayBuffer) => ArrayBufferView;
         return stream;
     };
 
-    async function eachPair<T>(list: T[], run: (item: T, index: number) => Promise<void>): Promise<void> {
-        for (let i = 0; i < list.length; i += 2) await Promise.all(list.slice(i, i + 2).map((item, offset) => run(item, i + offset)));
+    const SNAPSHOT_CONCURRENCY = 6;
+
+    async function eachLimit<T>(list: readonly T[], limit: number, run: (item: T, index: number) => Promise<void>): Promise<void> {
+        if (!list.length) return;
+        const workers = Math.min(Math.max(1, limit | 0), list.length);
+        let next = 0;
+        let firstError: unknown = null;
+        let failed = false;
+        await Promise.all(Array.from({ length: workers }, async () => {
+            while (!failed) {
+                const index = next++;
+                if (index >= list.length) return;
+                try {
+                    await run(list[index], index);
+                } catch (err: unknown) {
+                    if (!failed) {
+                        failed = true;
+                        firstError = err;
+                    }
+                    return;
+                }
+            }
+        }));
+        if (failed) throw firstError;
+    }
+
+    function arrayPlaceholder(value: unknown, arrays: readonly ArrayBufferView[]): ArrayBufferView | undefined {
+        if (!value || typeof value !== 'object') return undefined;
+        const hit = (value as Record<string, unknown>)['worldArray'];
+        return typeof hit === 'number' ? arrays[hit] : undefined;
+    }
+
+    function hydrateArraysInPlace(root: unknown, arrays: readonly ArrayBufferView[]): unknown {
+        const rootLeaf = arrayPlaceholder(root, arrays);
+        if (rootLeaf !== undefined) return rootLeaf;
+        if (!root || typeof root !== 'object') return root;
+        const seen = new WeakSet<object>();
+        const stack: object[] = [root];
+        seen.add(root);
+        const enqueue = (val: unknown): void => {
+            if (!val || typeof val !== 'object' || seen.has(val)) return;
+            if (ArrayBuffer.isView(val) || val instanceof ArrayBuffer || val instanceof Blob || val instanceof Date || val instanceof RegExp) return;
+            seen.add(val);
+            stack.push(val);
+        };
+        while (stack.length) {
+            const node = stack.pop()!;
+            if (Array.isArray(node)) {
+                for (let i = 0; i < node.length; i++) {
+                    const item = node[i];
+                    const leaf = arrayPlaceholder(item, arrays);
+                    if (leaf !== undefined) node[i] = leaf;
+                    else enqueue(item);
+                }
+            } else if (node instanceof Set) {
+                let hasPlaceholder = false;
+                for (const item of node) {
+                    if (arrayPlaceholder(item, arrays) !== undefined) { hasPlaceholder = true; break; }
+                }
+                if (hasPlaceholder) {
+                    const items = [...node];
+                    node.clear();
+                    for (const item of items) {
+                        const leaf = arrayPlaceholder(item, arrays);
+                        if (leaf !== undefined) node.add(leaf);
+                        else { node.add(item); enqueue(item); }
+                    }
+                } else {
+                    for (const item of node) enqueue(item);
+                }
+            } else if (node instanceof Map) {
+                let hasKeyPlaceholder = false;
+                for (const k of node.keys()) {
+                    if (arrayPlaceholder(k, arrays) !== undefined) { hasKeyPlaceholder = true; break; }
+                }
+                if (hasKeyPlaceholder) {
+                    const entries = [...node.entries()];
+                    node.clear();
+                    for (const [k, v] of entries) {
+                        const kLeaf = arrayPlaceholder(k, arrays);
+                        const vLeaf = arrayPlaceholder(v, arrays);
+                        const nk = kLeaf !== undefined ? kLeaf : k;
+                        const nv = vLeaf !== undefined ? vLeaf : v;
+                        node.set(nk, nv);
+                        if (kLeaf === undefined) enqueue(nk);
+                        if (vLeaf === undefined) enqueue(nv);
+                    }
+                } else {
+                    for (const [k, v] of node) {
+                        enqueue(k);
+                        const vLeaf = arrayPlaceholder(v, arrays);
+                        if (vLeaf !== undefined) node.set(k, vLeaf);
+                        else enqueue(v);
+                    }
+                }
+            } else {
+                if (ArrayBuffer.isView(node) || node instanceof ArrayBuffer || node instanceof Blob || node instanceof Date || node instanceof RegExp) continue;
+                const obj = node as Record<string, unknown>;
+                const keys = Object.keys(obj);
+                for (let i = 0; i < keys.length; i++) {
+                    const key = keys[i];
+                    const val = obj[key];
+                    const leaf = arrayPlaceholder(val, arrays);
+                    if (leaf !== undefined) obj[key] = leaf;
+                    else enqueue(val);
+                }
+            }
+        }
+        return root;
     }
 
     function graph(root: unknown, replace: (value: object) => unknown): unknown {
@@ -399,7 +510,7 @@ type SnapshotArrayCtor = new (buffer: ArrayBuffer) => ArrayBufferView;
         if (!bodyHash) return false;
         const packedRefs: { type: string; hash: string }[] = new Array(packed.length);
         let failed = false;
-        await eachPair(packed, async (item, i) => {
+        await eachLimit(packed, SNAPSHOT_CONCURRENCY, async (item, i) => {
             if (failed) return;
             const hash = await nativePutBlob(item.bytes);
             if (!hash) { failed = true; return; }
@@ -407,17 +518,23 @@ type SnapshotArrayCtor = new (buffer: ArrayBuffer) => ArrayBufferView;
         });
         if (failed) return false;
         const archiveRefs: Record<string, string[]> = {};
+        const archiveTasks: { hashes: string[]; index: number; blob: Blob }[] = [];
         for (const name of LOGS) {
             const blobs = archives[name];
             if (!blobs) continue;
-            const hashes: string[] = [];
-            for (const b of blobs) {
-                const hash = await nativePutBlob(b);
-                if (!hash) return false;
-                hashes.push(hash);
-            }
+            const hashes: string[] = new Array<string>(blobs.length);
             archiveRefs[name] = hashes;
+            for (let i = 0; i < blobs.length; i++) {
+                archiveTasks.push({ hashes, index: i, blob: blobs[i] });
+            }
         }
+        await eachLimit(archiveTasks, SNAPSHOT_CONCURRENCY, async (task) => {
+            if (failed) return;
+            const hash = await nativePutBlob(task.blob);
+            if (!hash) { failed = true; return; }
+            task.hashes[task.index] = hash;
+        });
+        if (failed) return false;
         return nativePutManifest(signature, { version: 1, signature, bodyHash, packed: packedRefs, archives: archiveRefs });
     }
 
@@ -428,9 +545,9 @@ type SnapshotArrayCtor = new (buffer: ArrayBuffer) => ArrayBufferView;
         if (!bodyBlob) return null;
         const encoded = await new Response(expandStream(bodyBlob)).json() as EncodedGraphPayload;
         const body = decodeGraph(encoded);
-        const arrays: ArrayBufferView[] = [];
+        const arrays: ArrayBufferView[] = new Array(manifest.packed.length);
         let missing = false;
-        await eachPair(manifest.packed, async ({ type, hash }, i) => {
+        await eachLimit(manifest.packed, SNAPSHOT_CONCURRENCY, async ({ type, hash }, i) => {
             if (missing) return;
             const blob = await nativeGetBlob(hash);
             if (!blob) { missing = true; return; }
@@ -444,10 +561,7 @@ type SnapshotArrayCtor = new (buffer: ArrayBuffer) => ArrayBufferView;
             arrays[i] = new Ctor(buf);
         });
         if (missing) return null;
-        const world = graph(body, (value: object) => {
-            const hit = (value as Record<string, unknown>)['worldArray'];
-            return typeof hit === 'number' ? arrays[hit] : undefined;
-        }) as SnapshotRoot;
+        const world = hydrateArraysInPlace(body, arrays) as SnapshotRoot;
         const mil = world.Hc?.Pol?.military;
         if (mil) lazyHistory.set(mil, { nativeArchives: manifest.archives });
         return world;
@@ -458,7 +572,7 @@ type SnapshotArrayCtor = new (buffer: ArrayBuffer) => ArrayBufferView;
         const root: Record<string, unknown> = { K: world.K, Cl: world.Cl, Hy: world.Hy, Cv: world.Cv, historyCv: world.historyCv, Hc: world.Hc, generationMs: world.generationMs };
         if (world.M !== undefined) root['M'] = world.M;
         if (world.terrain !== undefined) root['terrain'] = world.terrain;
-        const arrays: ArrayBufferView[] = [], packed: SnapshotPacked[] = [], archives: Record<string, Blob[]> = {};
+        const arrays: ArrayBufferView[] = [], archives: Record<string, Blob[]> = {};
         const exclude = new Set<object>();
         if (mil) for (const name of LOGS) { const v = mil[name]; if (v && typeof v === 'object') exclude.add(v); }
         const body = graph(root, (value: object): unknown => {
@@ -469,16 +583,24 @@ type SnapshotArrayCtor = new (buffer: ArrayBuffer) => ArrayBufferView;
             }
             return undefined;
         });
-        await eachPair(arrays, async (value, i) => {
+        const packed: SnapshotPacked[] = new Array(arrays.length);
+        await eachLimit(arrays, SNAPSHOT_CONCURRENCY, async (value, i) => {
             packed[i] = { type: value.constructor.name, bytes: await compress(new Blob([value as BlobPart])) };
         });
         if (mil) {
+            const archiveTasks: { chunks: Blob[]; index: number; slice: unknown[] }[] = [];
             for (const name of LOGS) {
                 const rows = Array.isArray(mil[name]) ? mil[name] as unknown[] : [];
                 const size = name === 'campaigns' ? 64 : 1024;
-                const chunks: Blob[] = archives[name] = [];
-                for (let i = 0; i < rows.length; i += size) chunks.push(await compress(new Blob([JSON.stringify(rows.slice(i, i + size))])));
+                const chunks: Blob[] = new Array<Blob>(Math.ceil(rows.length / size));
+                archives[name] = chunks;
+                for (let i = 0, idx = 0; i < rows.length; i += size, idx++) {
+                    archiveTasks.push({ chunks, index: idx, slice: rows.slice(i, i + size) });
+                }
             }
+            await eachLimit(archiveTasks, SNAPSHOT_CONCURRENCY, async (task) => {
+                task.chunks[task.index] = await compress(new Blob([JSON.stringify(task.slice)]));
+            });
         }
         if (await detectNative()) {
             const ok = await saveNative(signature, body, packed, archives).catch(() => false);
@@ -501,8 +623,8 @@ type SnapshotArrayCtor = new (buffer: ArrayBuffer) => ArrayBufferView;
             return holder;
         });
         if (!data || data.signature !== signature) return null;
-        const arrays: ArrayBufferView[] = [];
-        await eachPair(data.packed, async ({ type, bytes }, i) => {
+        const arrays: ArrayBufferView[] = new Array(data.packed.length);
+        await eachLimit(data.packed, SNAPSHOT_CONCURRENCY, async ({ type, bytes }, i) => {
             const buf = await new Response(expandStream(bytes)).arrayBuffer();
             if (type === 'DataView') {
                 arrays[i] = new DataView(buf);
@@ -512,10 +634,7 @@ type SnapshotArrayCtor = new (buffer: ArrayBuffer) => ArrayBufferView;
             if (!Ctor) throw new Error('快照包含未知数组类型：' + type);
             arrays[i] = new Ctor(buf);
         });
-        const world = graph(data.body, (value: object) => {
-            const hit = (value as Record<string, unknown>)['worldArray'];
-            return typeof hit === 'number' ? arrays[hit] : undefined;
-        }) as SnapshotRoot;
+        const world = hydrateArraysInPlace(data.body, arrays) as SnapshotRoot;
         const mil = world.Hc?.Pol?.military;
         if (mil) lazyHistory.set(mil, { archives: data.archives });
         return world;
@@ -570,13 +689,21 @@ type SnapshotArrayCtor = new (buffer: ArrayBuffer) => ArrayBufferView;
             for (const name of LOGS) {
                 const rows: unknown[] = result[name] = [];
                 if (pending.nativeArchives) {
-                    for (const hash of pending.nativeArchives[name] ?? []) {
+                    const hashes = pending.nativeArchives[name] ?? [];
+                    const chunkResults: unknown[][] = new Array(hashes.length);
+                    await eachLimit(hashes, SNAPSHOT_CONCURRENCY, async (hash, idx) => {
                         const blob = await nativeGetBlob(hash);
                         if (!blob) throw new Error('缺少原生快照历史分块：' + hash);
-                        rows.push(...await new Response(expandStream(blob)).json() as unknown[]);
-                    }
+                        chunkResults[idx] = await new Response(expandStream(blob)).json() as unknown[];
+                    });
+                    for (let i = 0; i < chunkResults.length; i++) rows.push(...chunkResults[i]);
                 } else {
-                    for (const blob of pending.archives?.[name] ?? []) rows.push(...await new Response(expandStream(blob)).json() as unknown[]);
+                    const blobs = pending.archives?.[name] ?? [];
+                    const chunkResults: unknown[][] = new Array(blobs.length);
+                    await eachLimit(blobs, SNAPSHOT_CONCURRENCY, async (blob, idx) => {
+                        chunkResults[idx] = await new Response(expandStream(blob)).json() as unknown[];
+                    });
+                    for (let i = 0; i < chunkResults.length; i++) rows.push(...chunkResults[i]);
                 }
             }
             Object.assign(target, result);
@@ -591,6 +718,9 @@ type SnapshotArrayCtor = new (buffer: ArrayBuffer) => ArrayBufferView;
         return 'fnv1a-' + h.toString(36) + '-' + text.length.toString(36);
     }
 
-    const api: WorldSnapshotApi = { save, read, readGenerated, saveTerrain, remove, history, registerHistory, fingerprint };
+    const api: WorldSnapshotApi = {
+        save, read, readGenerated, saveTerrain, remove, history, registerHistory, fingerprint,
+        _internal: { eachLimit, hydrateArraysInPlace }
+    };
     G.WorldSnapshot = api;
 })(typeof self !== 'undefined' ? self : window);

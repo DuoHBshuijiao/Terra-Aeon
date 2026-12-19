@@ -32,10 +32,10 @@
         const KC = Uint8Array.from(G.Climate.KOPPEN.flatMap((k: any) => hexRen(k[2])));
         const BC = Uint8Array.from(G.Climate.BIOMES.flatMap((b: any) => hexRen(b[1])));
         const SC = Uint8Array.from(G.Soil.TYPES.flatMap((t: any) => hexRen(t[2])));
-        const provCountry = Int16Array.from(Cv.provinces.map((p: any) => p.country));
+        const provCountry = Int16Array.from(Cv.provinces.map((p: { country: number }) => p.country));
         const pal: any = {
             ...humanPalette(Cv, provCountry),
-            species: Uint8Array.from(Cv.speciesLibraries.flatMap((s: any) => s.color)),
+            species: Uint8Array.from(Cv.speciesLibraries.flatMap((s: { color: number[] }) => s.color)),
             plate: catPalette(PRen.plates.length, 0.4, 0.78, 6),
             basin: catPalette(HyRen.basinCount + 1, 0.45, 0.76, 7),
             dejure: Uint8Array.from((Cv.dejureTitles || []).flatMap((t: any) => t.rgb)) // 法理头衔：配色与历史时间线同一套
@@ -56,6 +56,40 @@
                 pal.system[i * 3 + j] = Math.round(c[j] * (1 - w) + 255 * w); });
         }
         const cellKmRen = 2 * Math.PI * world.cfg.radius / WRen;
+        interface SurfaceTileEntry {
+            er: Float32Array;
+            cs: Float32Array;
+            lb: Float32Array;
+            physicalLakes: Uint8Array | null;
+            bytes: number;
+        }
+        const SURFACE_TILE_BUDGET = 32 * 1024 * 1024;
+        const surfaceTileCache = new Map<string, SurfaceTileEntry>();
+        let surfaceTileBytes = 0;
+        function getSurfaceTile(key: string): SurfaceTileEntry | undefined {
+            const hit = surfaceTileCache.get(key);
+            if (!hit) return undefined;
+            surfaceTileCache.delete(key);
+            surfaceTileCache.set(key, hit);
+            return hit;
+        }
+        function putSurfaceTile(key: string, entry: SurfaceTileEntry): void {
+            if (entry.bytes > SURFACE_TILE_BUDGET) return;
+            const prev = surfaceTileCache.get(key);
+            if (prev) {
+                surfaceTileBytes -= prev.bytes;
+                surfaceTileCache.delete(key);
+            }
+            while (surfaceTileBytes + entry.bytes > SURFACE_TILE_BUDGET && surfaceTileCache.size > 0) {
+                const oldestKey = surfaceTileCache.keys().next().value;
+                if (oldestKey === undefined) break;
+                const oldest = surfaceTileCache.get(oldestKey);
+                surfaceTileCache.delete(oldestKey);
+                if (oldest) surfaceTileBytes -= oldest.bytes;
+            }
+            surfaceTileCache.set(key, entry);
+            surfaceTileBytes += entry.bytes;
+        }
         // L1/L1.5 地貌控制场与 L2 中观 FastScape 水系缓存（惰性派生，零存档改动，供渲染与 sampleElev 共用）
         let geomorphPack: GeomorphFieldPack | null | undefined;
         let mesoCache: {

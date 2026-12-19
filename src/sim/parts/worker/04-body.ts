@@ -483,7 +483,7 @@
     }
     // 缩小与跨经线平移也要有完整底图，完整地表与条带在其后细化。
     function renderOverviewStep(job: StripRenderJob) {
-        const req = job.req, first = !job.previewed, region = first && req.firstFrame ? req.firstFrame : req;
+        const req = job.req, first = !!req.firstFrame && !job.previewed, region = first && req.firstFrame ? req.firstFrame : req;
         const { w,h,x0,y0,s } = region;
         if (first && req.topic==='magic' && world.M && job.renderer===RWor) {
             const buf=GWor.Render.magicPreview(world,{...req,...region});
@@ -514,7 +514,7 @@
         let job = STRIP_JOBS.values().next().value;
         let firstNative: StripRenderJob | null = null;
         for (const queued of STRIP_JOBS.values()) {
-            if (queued.req.overview && !queued.previewed) {
+            if (queued.req.overview && queued.req.firstFrame && !queued.previewed) {
                 job = queued;
                 firstNative = null;
                 break;
@@ -522,8 +522,8 @@
             if (!firstNative && queued.req.nativeBands)
                 firstNative = queued;
         }
-        // 首帧底图已送达后，当前可见视口的全部高清瓦片条带均优先于后台全图精化，消除放大后等待全图条带的延迟。
-        if (firstNative && job?.req.overview && job.previewed)
+        // 首帧底图已送达（或放大态跳过首帧预览）后，当前可见视口的全部高清瓦片条带均优先于后台全图精化，消除放大后等待全图条带的延迟。
+        if (firstNative && job?.req.overview && (job.previewed || !job.req.firstFrame))
             job = firstNative;
         if (!job)
             return;
@@ -531,6 +531,15 @@
         try {
             if (job.req.overview) {
                 if (!renderOverviewStep(job)) STRIP_JOBS.set(job.id, job);
+            } else if (job.req.w <= 256 && job.req.h <= 256) {
+                // 标准 256×256 瓦片单次完成，避免 4 条带轮转把首个中心瓦片拖慢 3-4× 并省去 4 次 pad-crop 缓冲分配。
+                // renderer.render(job.req) 内部已处理 pad 扩边与裁剪，直接返回 req.w × req.h 完整缓冲。
+                job.previewed = true;
+                const buf = job.renderer.render(job.req);
+                const mask = buf.surfaceMask;
+                job.post({ type: 'strip', id: job.id, y: 0, h: job.req.h, buf, mask }, mask ? [buf.buffer, mask.buffer] : [buf.buffer]);
+                job.row = job.req.h;
+                job.post({ type: 'stripEnd', id: job.id });
             } else if (!job.previewed) {
                 job.previewed = true;
                 const buf = job.renderer.render(Object.assign({}, job.req, { preview: true }));
@@ -573,7 +582,7 @@
     // ---------- 生成后的覆盖层（等高线 / 风场 / 洋流 / 等压线 / 国界省界 / 专题注记）----------
     // 世界一建好就发 ready 让地图开始渲染，覆盖层拆成小块任务在后台分时推进：
     // 每个任务之间让出控制权，且瓦片渲染（STRIP_JOBS）优先，全部完成后一次送达主线程
-    let OVERLAY_DATA: any = null, OVERLAY_GEN = 0, overlayPost: any = null;
+    let OVERLAY_DATA: Record<string, unknown> | null = null, OVERLAY_GEN = 0, overlayPost: ((msg: Record<string, unknown>) => void) | null = null;
     const OVERLAY_TASKS: Array<() => void> = [];
     let overlayTimer = 0;
     function scheduleOverlays() { if (!overlayTimer && overlayPost)
@@ -617,11 +626,11 @@
             route, forces, battle, siege, naval, allies, control } = c;
         const brief: any = { id, attacker, defender, source, target, startTime, resultTime, endTime, objective, status };
         if (!forces) return brief;
-        const force = (f: any) => ({ mobilized: f.mobilized, deaths: f.deaths });
+        const force = (f: { mobilized: number; deaths: number }) => ({ mobilized: f.mobilized, deaths: f.deaths });
         brief.forces = { attacker: force(forces.attacker), defender: force(forces.defender) };
         if (allies) brief.allies = allies;
         // 连续行军只需时点、阶段与双方进度，实际查询月份时才解出逐帧对象。
-        const motion: any = brief.motion = [];
+        const motion: Array<number | string | boolean> = brief.motion = [];
         for (const n of c.timeline)
             motion.push(n.at, n.phase, n.attacker.progress, n.attacker.active, n.defender.progress, n.defender.active);
         if (!battle) return brief;
@@ -656,7 +665,7 @@
         post({ type: 'history', id, done: true });
     }
     // ---------- 世界创作台的推演服务（不改动当前世界） ----------
-    const half = (A: any, W: number, H: number) => {
+    const half = (A: ArrayLike<number>, W: number, H: number): Float32Array => {
         const w = W >> 1, hh = H >> 1, o = new Float32Array(w * hh);
         for (let y = 0; y < hh; y++)
             for (let x = 0; x < w; x++) {

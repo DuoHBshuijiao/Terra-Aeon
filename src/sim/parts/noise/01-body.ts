@@ -8,6 +8,9 @@
             rgCache: new WeakMap(), sdCache: new WeakMap(), dtCache: new WeakMap(),
             terrainBindings: new WeakMap(), surveyedShore: new WeakMap(),
             warpAmp: new WeakMap(), roughOf: new WeakMap(), lakeNearOf: new WeakMap(), flatOf: new WeakMap(),
+            lastWarpA: null as ArrayLike<number> | null,
+            lastWarpW: 0, lastWarpH: 0, lastWarpX: NaN, lastWarpY: NaN, lastWarpAmp: NaN,
+            lastWarpOutX: 0, lastWarpOutY: 0,
         };
     }
     let CTX: any = makeCoastContext();
@@ -405,18 +408,31 @@
     function coastVersionOf() { return CTX.coastVersion; }
     const SEA_WARP = 0.7;
     const sea2 = (A: any) => CTX.coastVersion >= 2 && !CTX.roughOf.has(A) && !CTX.warpAmp.has(A);
-    function coastWarp2(A: any, W: number, H: number, x: number, y: number, amp: number) {
+    function coastWarp2(A: ArrayLike<number>, W: number, H: number, x: number, y: number, amp: number) {
+        if (CTX.lastWarpA === A && CTX.lastWarpX === x && CTX.lastWarpY === y && CTX.lastWarpAmp === amp && CTX.lastWarpW === W && CTX.lastWarpH === H) {
+            warpOut[0] = CTX.lastWarpOutX;
+            warpOut[1] = CTX.lastWarpOutY;
+            return warpOut;
+        }
         const P = coastProx(A, W, H), sx0 = x - 0.5, sy0 = Math.min(H - 1.001, Math.max(0, y - 0.5)), sx = ((sx0 % W) + W) % W, xi = sx | 0, tx = sx - xi, xj = xi + 1 === W ? 0 : xi + 1, yi = sy0 | 0, ty = sy0 - yi, yj = Math.min(H - 1, yi + 1);
         const p = (P[yi * W + xi] * (1 - tx) + P[yi * W + xj] * tx) * (1 - ty) + (P[yj * W + xi] * (1 - tx) + P[yj * W + xj] * tx) * ty;
         const f = 1 - Math.abs(p);
         warpOut[0] = x;
         warpOut[1] = y;
-        if (f <= 0.001)
-            return warpOut;
-        const lo = (x / W) * Math.PI * 2, la = (0.5 - y / H) * Math.PI, c = Math.cos(la), k = W / (2 * Math.PI);
-        const px = c * Math.cos(lo) * k, py = c * Math.sin(lo) * k, pz = Math.sin(la) * k, a = amp * Math.min(1, f * 1.6);
-        warpOut[0] = x + a * (warpN(px * 0.42, py * 0.42, pz * 0.42) * 0.62 + warpN(px * 1.1 + 7.3, py * 1.1, pz * 1.1) * 0.26 + warpN(px * 2.9 - 2.1, py * 2.9, pz * 2.9 + 4.4) * 0.12) / Math.max(0.35, c);
-        warpOut[1] = y + a * (warpN(px * 0.42 - 13.1, py * 0.42, pz * 0.42 + 5.2) * 0.62 + warpN(px * 1.1, py * 1.1 - 3.9, pz * 1.1) * 0.26 + warpN(px * 2.9, py * 2.9 + 8.8, pz * 2.9 - 1.7) * 0.12);
+        if (f > 0.001) {
+            const lo = (x / W) * Math.PI * 2, la = (0.5 - y / H) * Math.PI, c = Math.cos(la), k = W / (2 * Math.PI);
+            const px = c * Math.cos(lo) * k, py = c * Math.sin(lo) * k, pz = Math.sin(la) * k, a = amp * Math.min(1, f * 1.6);
+            warpOut[0] = x + a * (warpN(px * 0.42, py * 0.42, pz * 0.42) * 0.62 + warpN(px * 1.1 + 7.3, py * 1.1, pz * 1.1) * 0.26 + warpN(px * 2.9 - 2.1, py * 2.9, pz * 2.9 + 4.4) * 0.12) / Math.max(0.35, c);
+            warpOut[1] = y + a * (warpN(px * 0.42 - 13.1, py * 0.42, pz * 0.42 + 5.2) * 0.62 + warpN(px * 1.1, py * 1.1 - 3.9, pz * 1.1) * 0.26 + warpN(px * 2.9, py * 2.9 + 8.8, pz * 2.9 - 1.7) * 0.12);
+        }
+        CTX.lastWarpA = A;
+        CTX.lastWarpW = W;
+        CTX.lastWarpH = H;
+        CTX.lastWarpX = x;
+        CTX.lastWarpY = y;
+        CTX.lastWarpAmp = amp;
+        CTX.lastWarpOutX = warpOut[0];
+        CTX.lastWarpOutY = warpOut[1];
         return warpOut;
     }
     function shoreValue(A: any, W: number, H: number, x: number, y: number, view: any, boundDisplay?: any) {
@@ -642,8 +658,9 @@
     }
     // Scratch elevations change between brush tiles. Rebuild their derived
     // coast fields over the sampled rectangle, preserving global latitude and wrap.
-    function clearCoastCache(A: any) {
+    function clearCoastCache(A: object | null | undefined) {
         if (!A) return;
+        if (CTX.lastWarpA === A) CTX.lastWarpA = null;
         CTX.tCache.delete(A);
         CTX.proxCache.delete(A);
         CTX.shoreGradeCache.delete(A);
@@ -671,6 +688,7 @@
                 local.set(A.subarray(src, src + cw - firstIn), dst + firstIn);
         }
         CTX.dtCache.delete(A);
+        if (CTX.lastWarpA === A) CTX.lastWarpA = null;
         const fields: any[] = [[CTX.tCache, coastT(local)], [CTX.proxCache, coastProx(local, cw, ch)], [CTX.shoreGradeCache, shoreGrade(local, cw, ch)],
             [CTX.rgCache, coastRange(local, cw, ch)], [CTX.sdCache, coastSD(local, cw, ch, H, y0)]];
         const x = wrap(left), first = Math.min(width, W - x);

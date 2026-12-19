@@ -54,6 +54,14 @@
         return {name:cfg.worldName||'无居民地表',human:{W,H,land,layers},countries:[],provinces:[],cultures:[],
             languages:[],religions:[],cities:[],roads:[],waterways:[]};
     }
+    function hasSoloRolls(cfg: { soloRolls?: Record<string, number> } | undefined): boolean {
+        const sr = cfg?.soloRolls;
+        if (!sr) return false;
+        for (const topic of SOLO_ORDER) {
+            if ((sr[topic] || 0) > 0) return true;
+        }
+        return false;
+    }
     function generateWor(cfg: any, post: any, terrainRaster: any, creation: any, current: any, creationFull: any, earthReference: any, checkpoint: any): void | Promise<void> {
         const t0 = Date.now();
         const prevCoastV = GWor.Noise.coastVersionOf ? GWor.Noise.coastVersionOf() : undefined;
@@ -106,8 +114,14 @@
             }
             merged.cfg = cfg;
             if (checkpoint.snapshot && !terrain) {
-                progress('世界 · 补存基础地形', 0.985);
-                return publishAfterSave(merged, GWor.WorldSnapshot.saveTerrain(checkpoint.key, P));
+                if (hasSoloRolls(cfg)) {
+                    progress('世界 · 补存基础地形', 0.985);
+                    return publishAfterSave(merged, GWor.WorldSnapshot.saveTerrain(checkpoint.key, P));
+                }
+                finish(merged);
+                published = true;
+                saveInBackground('基础地形', GWor.WorldSnapshot.saveTerrain(checkpoint.key, P));
+                return;
             }
             finish(merged);
             published = true;
@@ -208,14 +222,40 @@
         if (!authored && !vacant && creation && creationFull)
             nextWorld = GWor.CreationFinalize.apply(nextWorld, creation, creationFull, !!creation.recomputeAutoHuman, provincePlan);
         if (checkpoint) {
-            progress(checkpoint.snapshot ? '世界 · 保存本机快照' : '地球 · 保存本机推演结果', 0.985);
-            const saving = checkpoint.snapshot
-                ? GWor.WorldSnapshot.save(checkpoint.key, nextWorld).then(() => GWor.WorldSnapshot.saveTerrain(checkpoint.key, P))
-                : GWor.EarthCache.save(checkpoint.key, nextWorld);
-            return publishAfterSave(nextWorld, saving);
+            if (checkpoint.snapshot) {
+                if (hasSoloRolls(cfg) || current || (!authored && !vacant && creation && creationFull)) {
+                    progress('世界 · 保存本机快照', 0.985);
+                    return publishAfterSave(
+                        nextWorld,
+                        GWor.WorldSnapshot.save(checkpoint.key, nextWorld).then(() => GWor.WorldSnapshot.saveTerrain(checkpoint.key, P))
+                    );
+                }
+                finish(nextWorld);
+                published = true;
+                saveInBackground(
+                    '世界快照',
+                    Promise.all([
+                        GWor.WorldSnapshot.save(checkpoint.key, nextWorld),
+                        GWor.WorldSnapshot.saveTerrain(checkpoint.key, P)
+                    ])
+                );
+                return;
+            }
+            progress('地球 · 保存本机推演结果', 0.985);
+            return publishAfterSave(nextWorld, GWor.EarthCache.save(checkpoint.key, nextWorld));
         }
         finish(nextWorld);
         published = true;
+        function saveInBackground(label: string, saving: Promise<unknown>): void {
+            const myEpoch = checkpoint.epoch;
+            saving.catch((error: unknown) => {
+                if (myEpoch !== undefined && myEpoch !== genEpoch)
+                    return;
+                const message = error instanceof Error ? error.message : String(error);
+                if (typeof console !== 'undefined' && typeof console.warn === 'function')
+                    console.warn(`[WorldSnapshot] ${label}后台保存失败:`, message);
+            });
+        }
         function publishAfterSave(result: SnapshotRoot, saving: Promise<void>): Promise<void> {
             const myEpoch = checkpoint.epoch;
             published = true; // 异步收尾自行恢复/提交 coastVersion
@@ -258,7 +298,7 @@
             h = Math.imul(h ^ topic.charCodeAt(i), 0x27d4eb2d) | 0;
         return (h ^ (h >>> 15)) | 0;
     }
-    function soloFields(w: any, topic: string) {
+    function soloFields(w: any, topic: string): [Record<string, unknown>, string[]][] {
         const { P, K, Cl, Cv } = w;
         switch (topic) {
             case 'plates': return [[P, ['plate', 'crust', 'plates', 'bSegs', 'bMarks']], [Cv, ['plates']]];
@@ -287,12 +327,12 @@
     function saveSoloBackup(w: any, topic: string) {
         const backup = w._soloBackup || (w._soloBackup = {});
         if (!backup[topic])
-            backup[topic] = soloFields(w, topic).map(([o, keys]: any) => keys.map((k: any) => o[k]));
+            backup[topic] = soloFields(w, topic).map(([o, keys]: [Record<string, unknown>, string[]]) => keys.map((k: string) => o[k]));
     }
     function restoreSoloBackup(w: any, topic: string) {
         const b = w._soloBackup && w._soloBackup[topic];
         if (b)
-            soloFields(w, topic).forEach(([o, keys]: any, i: number) => keys.forEach((k: any, j: number) => { o[k] = b[i][j]; }));
+            soloFields(w, topic).forEach(([o, keys]: [Record<string, unknown>, string[]], i: number) => keys.forEach((k: string, j: number) => { o[k] = b[i][j]; }));
     }
     function applySoloTopic(w: any, topic: string, count: number, progress: any) {
         if (w.cfg.earthReference && topic === 'plates') throw Error('地球板块来自固定的实测底图');
@@ -560,7 +600,7 @@
         }
         throw Error('「' + topic + '」不能单独重摇');
     }
-    function applySoloRolls(w: any, progress: any) {
+    function applySoloRolls(w: SnapshotRoot & { cfg?: { soloRolls?: Record<string, number> } }, progress: ((stage: string, f: number) => void) | null) {
         const sr = w.cfg && w.cfg.soloRolls;
         if (!sr || !w.Cv)
             return;
@@ -597,10 +637,10 @@
     }
     // 专题定位取该类别最长连续行段的内部格，细小手绘区域也能搜到。经度两侧都以实际着色的像素为准。
     function topicAnchors(Cv: any) {
-        const anchors: any = {};
+        const anchors: Record<string, { x: number; y: number }[]> = {};
         for (const key of ['species', 'culture', 'language', 'religion', 'province']) {
             const fine = Cv[key + 'F'], raster = fine || Cv[key], width = fine ? 2 * Cv.W : Cv.W;
-            const scale = fine ? 1 : 2, points: any = anchors[key] = [], lengths: any[] = [];
+            const scale = fine ? 1 : 2, points: { x: number; y: number }[] = anchors[key] = [], lengths: number[] = [];
             for (let row = 0; row < raster.length; row += width) {
                 for (let x = 0; x < width;) {
                     const start = x, id = raster[row + x++];
@@ -618,29 +658,29 @@
         const nextRenderer = renderer || GWor.Render.create({ ...nextWorld, Cv });
         // 35 层等高线（档界按平方递增，低地加密；每 6 层一条计曲线，与原 23 层的计曲线同位）+ 海深线的档位
         const landLevels = GWor.Render.contourLevels(P.maxE || 6000);
-        const pal: any = {};
+        const pal: Record<string, number[]> = {};
         for (const k in nextRenderer.pal)
             pal[k] = Array.from(nextRenderer.pal[k]);
         // 板块边界：格边连成折线并平滑（buildPaths 无守卫，随 ready 一起发）
-        const plateLines = reuseGeography ? null : P.bSegs.map((a: any) => {
+        const plateLines = reuseGeography ? null : P.bSegs.map((a: ArrayLike<number>) => {
             const key = (x: number, y: number) => Math.round((x % P.W) * 4) * 100000 + Math.round(y * 4);
-            const adj: Map<any, any> = new Map(), segs: any[] = [];
+            const adj: Map<number, number[]> = new Map(), segs: [number, number, number, number][] = [];
             for (let k = 0; k < a.length; k += 4) {
                 const s = segs.length;
                 segs.push([a[k], a[k + 1], a[k + 2], a[k + 3]]);
                 for (const kk of [key(a[k], a[k + 1]), key(a[k + 2], a[k + 3])]) {
                     if (!adj.has(kk))
                         adj.set(kk, []);
-                    adj.get(kk).push(s);
+                    adj.get(kk)!.push(s);
                 }
             }
-            const used = new Uint8Array(segs.length), out: any[] = [];
+            const used = new Uint8Array(segs.length), out: Float32Array[] = [];
             for (let s0 = 0; s0 < segs.length; s0++) {
                 if (used[s0])
                     continue;
                 used[s0] = 1;
-                const walk = (x: number, y: number) => { const pts: any[] = []; for (;;) {
-                    const l = adj.get(key(x, y));
+                const walk = (x: number, y: number) => { const pts: [number, number][] = []; for (;;) {
+                    const l = adj.get(key(x, y))!;
                     let nx = -1;
                     for (const s of l)
                         if (!used[s]) {
@@ -662,16 +702,16 @@
                     pts.push([x, y]);
                 } return pts; };
                 const g = segs[s0];
-                let pts: any = walk(g[0], g[1]).reverse().concat([[g[0], g[1]], [g[2], g[3]]], walk(g[2], g[3]));
+                let pts: [number, number][] = walk(g[0], g[1]).reverse().concat([[g[0], g[1]], [g[2], g[3]]], walk(g[2], g[3]));
                 for (let i = 1; i < pts.length; i++) {
                     const dx = pts[i][0] - pts[i - 1][0];
                     if (Math.abs(dx) > P.W / 2)
                         pts[i][0] -= Math.round(dx / P.W) * P.W;
                 }
                 if (pts.length > 6)
-                    pts = pts.filter((_p: any, k: number) => k % 3 === 0 || k === pts.length - 1);
+                    pts = pts.filter((_p: [number, number], k: number) => k % 3 === 0 || k === pts.length - 1);
                 for (let it = 0; it < 3; it++) {
-                    const np = [pts[0]];
+                    const np: [number, number][] = [pts[0]];
                     for (let k = 0; k < pts.length - 1; k++) {
                         const p = pts[k], q = pts[k + 1];
                         np.push([p[0] * 0.75 + q[0] * 0.25, p[1] * 0.75 + q[1] * 0.25], [p[0] * 0.25 + q[0] * 0.75, p[1] * 0.25 + q[1] * 0.75]);
@@ -700,9 +740,9 @@
         const roads = laneViews.size ? { ...view.roads, river: view.roads.river.map(showLane), riverTrunk: view.roads.riverTrunk.map(showLane) } : view.roads;
         // 海运航线的季风与洋流属性：只覆盖当前地图实际保留下来的航段，并生成沿线航向标记
         const seaFlow = (() => {
-            const active: Map<any, any> = new Map((Cv.roads.sea || []).map((line: any, i: number)=>[line,roads.sea[i]]));
-            const monsoon: any[] = [], gyre: any[] = [], arrows: number[] = [];
-            const seen = new Set<any>();
+            const active: Map<unknown, Float32Array> = new Map((Cv.roads.sea || []).map((line: unknown, i: number) => [line, roads.sea[i]]));
+            const monsoon: Float32Array[] = [], gyre: Float32Array[] = [], arrows: number[] = [];
+            const seen = new Set<Float32Array>();
             for (const ln of Cv.hist?.seaLanes || []) {
                 const flow = ln.flow || 'coastal';
                 const imp = ln.imp === 'trunk' ? 0 : 1;
@@ -846,7 +886,7 @@
                 D.borders.province = boundaryLines(pF, P.W, P.H, (a: number, b: number, i: number, j: number) => a !== b && a >= 0 && b >= 0 && cF[i] === cF[j], 1, true);
                 return;
             }
-            const C = POL.C, cOf = (m: number) => m >= 0 ? POL.topicOf(m) : -1, country: any[] = [], frontier: any[] = [], province: any[] = [];
+            const C = POL.C, cOf = (m: number) => m >= 0 ? POL.topicOf(m) : -1, country: Float32Array[] = [], frontier: Float32Array[] = [], province: Float32Array[] = [];
             const soft = (k: number) => k >= 0 && Cv.countries[k] && Cv.countries[k].gradKm > 0; // 疆界松散的国家：与历史时间线一样，彼此之间、与部族之地之间不画硬线
             for (let k = 0; k < C.A.length; k++) {
                 const a = C.A[k], b = C.B[k], ca = cOf(a), cb = cOf(b), o0 = C.off[k], o1 = C.off[k + 1];

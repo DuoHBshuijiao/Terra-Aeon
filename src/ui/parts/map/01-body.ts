@@ -73,6 +73,11 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
         this.tileTimer = 0;
         this.settleTimer = 0;
         this.paths = null;
+        this.overlayCacheCanvas = null;
+        this.overlayCacheKey = '';
+        this.overlayCachePaths = null;
+        this.overlayCacheData = null;
+        this.overlayDataVersion = 0;
         this.fitted = false;
         this.detail = new G.MapDetail(this);
         this.bindInput();
@@ -421,6 +426,8 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
             previous.bridges !== d.bridges || previous.roadLayers !== d.roadLayers)
             paths.roads = this.buildRoadPaths();
         this.paths = paths;
+        this.overlayDataVersion = (this.overlayDataVersion || 0) + 1;
+        this.overlayCacheKey = '';
         const { contours, plateSegs, isobars, smallLakes, rivers, works, qth, borders, roads, seaFlow, bridges, roadLayers } = d;
         this.pathSources = { contours, plateSegs, isobars, smallLakes, rivers, works, qth, borders, roads, seaFlow, bridges, roadLayers };
     };
@@ -866,6 +873,8 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
                 previews.set(key, cached);
                 this.draw();
             }
+            const zoomedIn = !!(this.d && this.W > 0 && this.view?.s > 0 && this.dpr > 0 &&
+                this.view.s * this.dpr * this.W > this.fullOverviewWidth * 1.04);
             this.waitingOverview = reuse && !cached && this.texDataKey !== key;
             const width = this.fullOverviewWidth;
             const opts: any = { w: width, h: width / 2, pad: 1, surfaceMask: this.surfaceEnabled, terrainKey: G.Studio?.terrainPreview?.key,
@@ -888,7 +897,8 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
             };
             if (reuse) {
                 opts.overview = true;
-                opts.firstFrame = this.waitingOverview ? first : null;
+                // 已处于放大状态切换未缓存专题时，跳过整球 768×384 首帧预览，让 Worker 立刻优先渲染可见高清瓦片。
+                opts.firstFrame = (this.waitingOverview && !zoomedIn) ? first : null;
                 opts.terrainBudget = (compactRaster(this.vw) ? 18 : 40) * 1024 * 1024;
             }
             const request = this.app.render(opts, reuse ? receive : undefined);
@@ -1072,7 +1082,11 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
         }
     };
     MP.updateTiles = function (this: any) {
-        if (this.deferRaster || this.detail.opaque || G.DeepMap?.opaque || !this.d || !this.texKey || this.waitingOverview)
+        if (this.deferRaster || this.detail.opaque || G.DeepMap?.opaque || !this.d || !this.texKey)
+            return;
+        const zoomedIn = !!(this.W > 0 && this.view?.s > 0 && this.dpr > 0 &&
+            this.view.s * this.dpr * this.W > (this.fullOverviewWidth || 2048) * 1.04);
+        if (this.waitingOverview && !zoomedIn)
             return;
         this.tiles ||= new Map();
         this.inflight ||= new Map();
@@ -1096,6 +1110,10 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
         const keys = new Set<string>(want.map(t => this.tileKey(z, t.txm, t.ty)));
         const fallback = this.completeLevel(z);
         const missingWant = want.filter(t => !this.tiles.has(this.tileKey(z, t.txm, t.ty)));
+        if (this.waitingOverview && want.length > 0 && missingWant.length < want.length) {
+            this.waitingOverview = false;
+            this.draw();
+        }
         // 冷启动跨多层深放大时：先直取视野中心核心高清瓦片，再辅以少量中间桥梁层覆盖外围，最后向外铺满高清层。
         let preview: MapTileCoord[] = [];
         if (missingWant.length > 16 && z >= 3 && fallback < z - 2) {
@@ -1208,7 +1226,9 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
                 const pending: Set<string> | undefined = this.pendingLevels?.get(t.z);
                 pending?.delete(key);
                 const levelDone = !pending || pending.size === 0;
-                this.requestTileDraw(levelDone || !this.queue.length);
+                const clearedWaiting = !!this.waitingOverview;
+                if (clearedWaiting) this.waitingOverview = false;
+                this.requestTileDraw(clearedWaiting || levelDone || !this.queue.length);
                 this.pump();
             }).catch((error: unknown) => {
                 if (this.inflight.get(key) !== tile)
@@ -1345,17 +1365,54 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
         });
     };
     MP.frameKey = function (this: any) { const v = this.view; return [this.baseRevision || 0, this.cv.width, this.cv.height, this.dpr, v.x, v.y, v.s].join(':'); };
-    MP.saveFrame = function (this: any, styled: any, key: any) {
-        const copy = (name: any, source: any) => { const cv = this[name] || (this[name] = document.createElement('canvas')); if (cv.width !== this.cv.width || cv.height !== this.cv.height) {
+    MP.overlayKey = function (this: any): string {
+        const app = this.app, aux = app.aux || {}, v = this.view, tab = app.tab, topic = app.topic();
+        const pf = app.poiFilter;
+        const sx = app.sx;
+        const mg = app.magic;
+        const overlayTopic = (tab === 'geo' && G.Render?.analyticalTopics?.has(topic) && !(app.zoneText && this.d?.zones?.[topic]))
+            ? 'geo-analytical'
+            : (tab === 'season' && topic !== 'scurrent')
+                ? 'season-std'
+                : topic;
+        return JSON.stringify([
+            this.gen || 0,
+            this.cv.width, this.cv.height, this.dpr,
+            v.x, v.y, v.s,
+            tab, overlayTopic,
+            app.season || 0,
+            this.selCity ?? -1,
+            !!app.zoneText,
+            !!app.djRoot,
+            app.workCat || '',
+            app.wonderBase || '',
+            !!this.detail?.active,
+            !!this.detail?.regionFade,
+            aux.style || 'default',
+            !!aux.coast, aux.lakes !== false, !!aux.rivers, !!aux.borders, !!aux.nominal,
+            !!aux.roads, !!aux.grid, !!aux.polar, !!aux.landform, !!aux.names,
+            !!aux.cities, !!aux.wonders, !!aux.works, !!aux.naturals, !!aux.gray,
+            tab === 'season' && sx ? [!!sx.srivers, !!sx.pressure, !!sx.currents, !!sx.wind] : 0,
+            pf ? [pf.wonders, pf.works, pf.naturals, pf.heritage, pf.status, !!pf.showLost] : 0,
+            topic === 'magic' && mg ? [mg.mode, mg.lay, mg.node, mg.storm] : 0,
+            app.state?.names || 0,
+            app.customLabels?.length ? app.customLabels : 0,
+            this.d?.works?.length || 0,
+            this.d?.cities?.length || 0,
+            this.overlayDataVersion || 0
+        ]);
+    };
+    MP.saveFrame = function (this: any, styled: boolean, key: string) {
+        const copy = (name: 'baseCanvas' | 'vectorCanvas', source: HTMLCanvasElement) => { const cv: HTMLCanvasElement = this[name] || (this[name] = document.createElement('canvas')); if (cv.width !== this.cv.width || cv.height !== this.cv.height) {
             cv.width = this.cv.width;
             cv.height = this.cv.height;
-        } const c: any = cv.getContext('2d'); c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, cv.width, cv.height); c.drawImage(source, 0, 0); };
+        } const c = cv.getContext('2d'); if (!c) return; c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, cv.width, cv.height); c.drawImage(source, 0, 0); };
         copy('baseCanvas', this.cv);
         if (styled)
             copy('vectorCanvas', this.vcv);
         this.baseKey = key;
     };
-    MP.presentFrame = function (this: any, ks: any, style: any, restore: any) {
+    MP.presentFrame = function (this: any, ks: number[], style: { filter: string }, restore: boolean) {
         const main = this.ctx, styled = style.filter !== 'none';
         main.setTransform(1, 0, 0, 1, 0, 0);
         main.filter = 'none';
@@ -1363,7 +1420,7 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
             main.clearRect(0, 0, this.cv.width, this.cv.height);
             main.drawImage(this.baseCanvas, 0, 0);
         }
-        let c: any = main;
+        let c: CanvasRenderingContext2D = main;
         if (styled) {
             c = this.vcv.getContext('2d');
             if (restore) {
@@ -1380,17 +1437,18 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
         }
         if (!G.Render.analyticalTopics.has(this.app.topic())) this.drawDecor(main, this.app.aux.style || 'default');
     };
-    MP.copies = function (this: any) { const v = this.view, W = this.W * v.s, out: any = []; if (!(W >= this.W * this.minScale() * .99) || !isFinite(v.x))
-        return [0]; const k0 = Math.floor(-v.x / W), k1 = Math.floor((this.vw - v.x) / W); for (let k: any = k0; k <= k1; k++)
+    MP.copies = function (this: any): number[] { const v = this.view, W = this.W * v.s, out: number[] = []; if (!(W >= this.W * this.minScale() * .99) || !isFinite(v.x))
+        return [0]; const k0 = Math.floor(-v.x / W), k1 = Math.floor((this.vw - v.x) / W); for (let k = k0; k <= k1; k++)
         out.push(k); return out; };
     // The editor composites against the exact map texture and tile coast/lake alpha.
-    MP.renderSurfaceMask = function (this: any, ks: any, moving: any) {
+    MP.renderSurfaceMask = function (this: any, ks: number[], moving: boolean) {
         const cv = this.surfaceCanvas || (this.surfaceCanvas = document.createElement('canvas'));
         if (cv.width !== this.cv.width || cv.height !== this.cv.height) {
             cv.width = this.cv.width;
             cv.height = this.cv.height;
         }
-        const c: any = cv.getContext('2d'), v = this.view, dpr = this.dpr;
+        const c = cv.getContext('2d'), v = this.view, dpr = this.dpr;
+        if (!c) return;
         c.setTransform(1, 0, 0, 1, 0, 0);
         c.clearRect(0, 0, cv.width, cv.height);
         c.imageSmoothingEnabled = true;
@@ -1526,6 +1584,7 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
             this.renderSurfaceMask(ks, moving);
         if (this.app.drawHistory)
             this.app.drawHistory(c, this, this.lineCopies()); // 历史时间线：区块着色（在河流、海岸等矢量层之下）
+        const app = this.app;
         // 风格滤镜：矢量层先画到离屏图层，最后整体套一次滤镜合成（避免逐个绘制调用加滤镜）
         let styled = VS.filter !== 'none';
         if (styled) {
@@ -1546,8 +1605,40 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
                 styled = false;
             }
         }
+        // 瓦片到达与同矢量层专题切换只更新底层栅格，直接复用离屏矢量+注记层缓存，省去重复描边与注记碰撞布局。
+        const canUseOverlayCache = !styled && appTopic !== 'compo' && !this.surfaceEnabled &&
+            (!app.tool || app.tool === 'info') &&
+            !G.Studio?.isOpen && !G.Studio?.terrainDraft && !G.Studio?.politicalDraft && !G.Studio?.roadDraft && !G.Studio?.replacesMapRivers &&
+            !G.Timeline?.on && !G.DeepMap?.layer && this.cv.width > 0 && this.cv.height > 0;
+        const ovKey = canUseOverlayCache ? this.overlayKey() : '';
+        const overlayCacheHit = canUseOverlayCache && !!this.overlayCacheCanvas &&
+            this.overlayCacheKey === ovKey && this.overlayCachePaths === this.paths && this.overlayCacheData === this.d;
+        let cachingOverlay = false;
+        if (overlayCacheHit) {
+            mainCtx.setTransform(1, 0, 0, 1, 0, 0);
+            mainCtx.drawImage(this.overlayCacheCanvas, 0, 0);
+            mainCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            app.drawTools && app.drawTools(mainCtx, this, ks);
+        } else {
+            if (canUseOverlayCache) {
+                const ovCv: HTMLCanvasElement = this.overlayCacheCanvas || (this.overlayCacheCanvas = document.createElement('canvas'));
+                if (ovCv.width !== this.cv.width || ovCv.height !== this.cv.height) {
+                    ovCv.width = this.cv.width;
+                    ovCv.height = this.cv.height;
+                }
+                const ovCtx = ovCv.getContext('2d');
+                if (ovCtx) {
+                    ovCtx.setTransform(1, 0, 0, 1, 0, 0);
+                    ovCtx.clearRect(0, 0, ovCv.width, ovCv.height);
+                    c = ovCtx;
+                    this.ctx = ovCtx;
+                    cachingOverlay = true;
+                }
+            } else {
+                this.overlayCacheKey = '';
+            }
         try {
-        const app = this.app, aux = app.aux, tab = app.tab, zr = this.zoomRel(), lv = levelOf(zr), topic = app.topic(), px = 1 / s, d = this.d, terrainDraft = G.Studio?.terrainDraft;
+        const aux = app.aux, tab = app.tab, zr = this.zoomRel(), lv = levelOf(zr), topic = app.topic(), px = 1 / s, d = this.d, terrainDraft = G.Studio?.terrainDraft;
         let curK: any = 0; // 当前世界副本：V(path) 取该副本视口附近的子路径
         const V = (P: any) => P && P._view ? P._view(-v.x / s - curK * W, -v.y / s, (this.vw - v.x) / s - curK * W, (this.vh - v.y) / s) : P;
         const lineCopies = this.lineCopies();
@@ -1833,10 +1924,22 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
             this.drawPolar();
         if (aux.landform && tab !== 'plates')
             this.drawSymbols(ks, zr);
-        app.drawTools && app.drawTools(c, this, ks);
+        if (!cachingOverlay) app.drawTools && app.drawTools(c, this, ks);
         if (!this.detail.active || !this.detail.regionFade) this.drawLabels(ks, zr, lv);
+        if (cachingOverlay) {
+            this.overlayCacheKey = ovKey;
+            this.overlayCachePaths = this.paths;
+            this.overlayCacheData = this.d;
+        }
         } finally {
             this.ctx = mainCtx;
+        }
+        if (cachingOverlay) {
+            mainCtx.setTransform(1, 0, 0, 1, 0, 0);
+            mainCtx.drawImage(this.overlayCacheCanvas, 0, 0);
+            mainCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            app.drawTools && app.drawTools(mainCtx, this, ks);
+        }
         }
         // A moving camera invalidates its snapshot before it can ever be reused.
         // Build the full-resolution cache only once the same static view is drawn again.

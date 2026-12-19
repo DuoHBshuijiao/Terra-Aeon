@@ -40,52 +40,102 @@ declare const edit: any;
                 HLRen = new Int32Array(w * hRen).fill(-9);
             }
             const detail = !req.preview && s < 0.9; // preview：跳过缩放细节（渐进瓦片的预览帧）
-            const fastCoast = req.sharpOverview && s < 0.9 && !faithful ? G.Noise.coastProx(marine, WRen, HRen) : null;
+            const fastCoast: Float32Array | null = req.sharpOverview && s < 0.9 && !faithful ? G.Noise.coastProx(marine, WRen, HRen) : null;
             const octs = detail && !faithful ? Math.min(5, Math.ceil(Math.log2(1 / s)) + 1) : 0;
-            // Consecutive topics share the same projection and physical shore. Retain only one screen of
-            // fast terrain bands. The detailed pass and brush surfaces keep their original sampling.
-            let terrainBand: any, bandKey = '';
-            const firstFrame = !edit && req.sharpOverview && req.firstFrame;
-            if (firstFrame) {
-                const g = firstFrame, key = [g.x0, g.y0, g.s, g.w, g.h, pad, aux.lakes !== false].join('/');
-                if (firstFrameTerrain?.key !== key) firstFrameTerrain = { key, bands: new Map(), bytes: 0 };
-                bandKey = y0 + '/' + hRen;
-                terrainBand = firstFrameTerrain.bands.get(bandKey);
-            }
-            // 设色、晕渲、等高线和导出共用完成河谷下切后的地表。
-            const er: Float32Array = terrainBand?.er || new Float32Array(w * hRen);
-            const cs = terrainBand?.cs || new Float32Array(w * hRen), lb = terrainBand?.lb || new Float32Array(w * hRen);
-            const physicalLakes = terrainBand?.physicalLakes || (inputLakeField && aux.lakes !== false ? new Uint8Array(w * hRen) : null);
+            const octsProx: Float32Array | null = octs && !surveyedRen && !wind ? (fastCoast || G.Noise.coastProx(marine, WRen, HRen)) : null;
             // 湖泊分级显示：全图只画大湖（≥ 40 格），区域级 ≥ 8 格，再放大全部
             const zr0 = WRen / (s * 1400), minLake = zr0 < 2.5 ? 40 : zr0 < 7 ? 8 : 0;
             const lakeVis = waterRen?.view || (LREL ? LAKE_VIEW : minLake ? ((lakeMasks as any)[minLake] || ((lakeMasks as any)[minLake] = hideLakes(minLake))) : LAKE_VIEW);
             const LR = aux.lakes !== false ? waterRen?.rel || (LREL && minLake ? ((lakeRels as any)[minLake] || ((lakeRels as any)[minLake] = hideRel(minLake))) : LREL) : null;
             if (LR && waterRen?.rel && waterRen.lakeNear)
                 G.Noise.setLakeNear(LR, waterRen.lakeNear);
+            const hasPhysicalLakes = !!(inputLakeField && aux.lakes !== false);
+            const lakeGrid = magic && !octs && !edit && !surveyedRen && !hasPhysicalLakes && !PRen.surveyedLake && LR && LNR;
+            // Consecutive topics share the same projection and physical shore. Retain one screen of
+            // fast terrain bands for firstFrame, and a renderer-scoped LRU cache for zoomed-in tiles.
+            let terrainBand: SurfaceTileEntry | undefined, bandKey = '', tileKey = '';
+            const firstFrame = !edit && req.sharpOverview && req.firstFrame;
+            const cacheableTile = !edit && !wind && !firstFrame && detail && w <= 264 && hRen <= 264;
+            if (firstFrame) {
+                const g = firstFrame, key = [g.x0, g.y0, g.s, g.w, g.h, pad, aux.lakes !== false].join('/');
+                if (firstFrameTerrain?.key !== key) firstFrameTerrain = { key, bands: new Map(), bytes: 0 };
+                bandKey = y0 + '/' + hRen;
+                terrainBand = firstFrameTerrain.bands.get(bandKey);
+            } else if (cacheableTile) {
+                tileKey = [
+                    x0, y0, s, w, hRen,
+                    aux.elev !== false ? 1 : 0,
+                    aux.lakes !== false ? 1 : 0,
+                    aux.detail || 1,
+                    minLake,
+                    PRen.surveyedRelief ? 1 : 0,
+                    PRen.surveyedLake ? 1 : 0,
+                    lakeGrid ? 1 : 0
+                ].join('/');
+                terrainBand = getSurfaceTile(tileKey);
+            }
+            // 设色、晕渲、等高线和导出共用完成河谷下切后的地表。
+            const er: Float32Array = terrainBand?.er || new Float32Array(w * hRen);
+            const cs = terrainBand?.cs || new Float32Array(w * hRen), lb = terrainBand?.lb || new Float32Array(w * hRen);
+            const physicalLakes = terrainBand ? terrainBand.physicalLakes : (hasPhysicalLakes ? new Uint8Array(w * hRen) : null);
             const gyA = new Float32Array(hRen);
             const canSkipShore = octs && !edit && !authoredLakes && !PRen.surveyedLake && !PRen.surveyedRelief && s < 0.05;
             const LV = lakeVis; // 湖泊场在整趟渲染中不变，提出循环
-            const lakeGrid = magic && !octs && !edit && !surveyedRen && !physicalLakes && !PRen.surveyedLake && LR && LNR;
             // 1) 高程（双线性 + 缩放细节）与湖泊连续场
             for (let py = 0; py < hRen; py++) {
                 const gy = y0 + (py + 0.5) * s;
                 gyA[py] = gy;
                 if (terrainBand) continue;
                 let lastCol = -1, inland = false;
+                let lastProxCol = -1, proxZone = 0, proxDeepInland = false;
+                const rowInBounds = gy >= 0.001 && gy <= HRen - 0.001;
+                const rowCosLat = octsProx ? Math.cos((0.5 - gy / HRen) * Math.PI) : 0;
                 const sy = Math.min(HRen - 1.001, Math.max(0, gy - 0.5)), yi = sy | 0, ty = sy - yi, r0 = yi * WRen, r1 = Math.min(HRen - 1, yi + 1) * WRen;
+                const canDeepInlandRow = !!octsProx && rowInBounds && yi >= 4 && yi + 5 < HRen && rowCosLat >= 0.7;
+                const rTop = canDeepInlandRow ? (yi - 2) * WRen : 0;
+                const rBot = canDeepInlandRow ? (yi + 3) * WRen : 0;
                 for (let px = 0; px < w; px++) {
                     const gx = x0 + (px + 0.5) * s;
                     const sx = wind ? wind.surfaceX[px] : (((gx - 0.5) % WRen) + WRen) % WRen;
                     const xi = sx | 0, tx = sx - xi, xj = xi + 1 === WRen ? 0 : xi + 1;
+                    if (octsProx && lastProxCol !== xi) {
+                        lastProxCol = xi;
+                        proxZone = 0;
+                        proxDeepInland = false;
+                        if (rowInBounds) {
+                            const p00 = octsProx[r0 + xi], p01 = octsProx[r0 + xj], p10 = octsProx[r1 + xi], p11 = octsProx[r1 + xj];
+                            if (p00 <= -1 && p01 <= -1 && p10 <= -1 && p11 <= -1) {
+                                const xl = xi === 0 ? WRen - 1 : xi - 1, xr = xj + 1 === WRen ? 0 : xj + 1;
+                                if (octsProx[r0 + xl] <= -1 && octsProx[r0 + xr] <= -1 && octsProx[r1 + xl] <= -1 && octsProx[r1 + xr] <= -1)
+                                    proxZone = -1;
+                            } else if (p00 >= 1 && p01 >= 1 && p10 >= 1 && p11 >= 1) {
+                                const xl = xi === 0 ? WRen - 1 : xi - 1, xr = xj + 1 === WRen ? 0 : xj + 1;
+                                if (octsProx[r0 + xl] >= 1 && octsProx[r0 + xr] >= 1 && octsProx[r1 + xl] >= 1 && octsProx[r1 + xr] >= 1) {
+                                    proxZone = 1;
+                                    if (canDeepInlandRow) {
+                                        const xl3 = (xi - 3 + WRen) % WRen, xr3 = (xj + 3) % WRen;
+                                        if (octsProx[rTop + xl3] >= 1 && octsProx[rTop + xi] >= 1 && octsProx[rTop + xr3] >= 1
+                                            && octsProx[rBot + xl3] >= 1 && octsProx[rBot + xi] >= 1 && octsProx[rBot + xr3] >= 1)
+                                            proxDeepInland = true;
+                                    }
+                                }
+                            }
+                        }
+                    }
                     let e: number, lv: number;
                     if (octs) {
-                        const e2 = G.Noise.surfaceRaw2(elevDRenB, LV, WRen, HRen, gx, gy);
-                        e = e2[0];
-                        lv = e2[1];
-                        // 近岸陆地随显示岸线一起弯曲（地形 v2）：高程在岸线弯曲后的同一位置取样
-                        const wq = faithful ? null : G.Noise.elevPos(marine, WRen, HRen, gx, gy);
-                        if (wq)
+                        const wq = (faithful || (proxZone < 0 && !edit)) ? null : G.Noise.elevPos(marine, WRen, HRen, gx, gy);
+                        if (wq) {
                             e = G.Noise.surfaceRaw(elevDRenB, WRen, HRen, wq[0], wq[1]);
+                            lv = LR ? 0 : G.Noise.surfaceRaw(LV, WRen, HRen, gx, gy);
+                        } else if (LR) {
+                            e = G.Noise.surfaceRaw(elevDRenB, WRen, HRen, gx, gy);
+                            lv = 0;
+                        } else {
+                            const e2 = G.Noise.surfaceRaw2(elevDRenB, LV, WRen, HRen, gx, gy);
+                            e = e2[0];
+                            lv = e2[1];
+                        }
                     }
                     else {
                         e = (elevDRenB[r0 + xi] * (1 - tx) + elevDRenB[r0 + xj] * tx) * (1 - ty) + (elevDRenB[r1 + xi] * (1 - tx) + elevDRenB[r1 + xj] * tx) * ty;
@@ -101,7 +151,7 @@ declare const edit: any;
                     }
                     const atShore = fastCoast && (Math.abs(fastCoast[r0 + xi]) < 1 || Math.abs(fastCoast[r0 + xj]) < 1
                       || Math.abs(fastCoast[r1 + xi]) < 1 || Math.abs(fastCoast[r1 + xj]) < 1);
-                    let cv = inland ? 100 : surveyedRen || octs || atShore ? G.Noise.coastSurface(marine, WRen, HRen, gx, gy, true) : e; // 海陆判断
+                    let cv = inland || proxZone > 0 ? 100 : proxZone < 0 ? -100 : surveyedRen || octs || atShore ? G.Noise.coastSurface(marine, WRen, HRen, gx, gy, true) : e; // 海陆判断
                     const o = py * w + px;
                     // 平面专题远离海湖时无需再定位湖岸、校正岸坡；仍保留原有的连续湖面场。
                     if (lakeGrid && !atShore && lakeGrid[r0 + xi] > 4 && lakeGrid[r0 + xj] > 4
@@ -131,8 +181,14 @@ declare const edit: any;
                     if (!minLake && !edit && !waterRen && !physicalLake && lakePorts.size && aux.lakes !== false)
                         lkv = portBank(gx,gy,lkv);
                     cs[py * w + px] = cv;
-                    if (octs && !inland)
-                        e = G.Noise.coastElev(e, cv, marine, WRen, HRen, gx, gy); // 近岸高程收口：海岸线处归零、向内沿岸坡平滑回升（不再按海陆硬裁）
+                    if (octs && !inland) {
+                        if (proxZone < 0 && cv <= 0)
+                            e = e > -0.5 ? -0.5 : e;
+                        else if (proxDeepInland && cv > 0)
+                            e = e > 1 ? e : 1;
+                        else
+                            e = G.Noise.coastElev(e, cv, marine, WRen, HRen, gx, gy); // 近岸高程收口：海岸线处归零、向内沿岸坡平滑回升（不再按海陆硬裁）
+                    }
                     else if (cv > 0 && e <= 0)
                         e = 0.5;
                     else if (cv <= 0 && e > 0)
@@ -186,9 +242,12 @@ declare const edit: any;
             if (firstFrame && !terrainBand) {
                 const bytes = er.byteLength + cs.byteLength + lb.byteLength + (physicalLakes?.byteLength || 0);
                 if (firstFrameTerrain.bytes + bytes <= req.terrainBudget) {
-                    firstFrameTerrain.bands.set(bandKey, { er, cs, lb, physicalLakes });
+                    firstFrameTerrain.bands.set(bandKey, { er, cs, lb, physicalLakes, bytes });
                     firstFrameTerrain.bytes += bytes;
                 }
+            } else if (cacheableTile && !terrainBand) {
+                const bytes = er.byteLength + cs.byteLength + lb.byteLength + (physicalLakes?.byteLength || 0);
+                putSurfaceTile(tileKey, { er, cs, lb, physicalLakes, bytes });
             }
             // 导出：直接交出同一张连续地表（缩放细节、海岸与湖岸收口都已算入）的高程与湖面，不设色
             // 海底取地图海色所用的同一张平滑水深（陆架渐变、外海去斑驳），不沿网格走出台阶
