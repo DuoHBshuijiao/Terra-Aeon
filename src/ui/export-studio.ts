@@ -150,7 +150,7 @@
             central.push(ch, name);
             offset += 30 + name.length + f.size;
         }
-        const cdSize = central.reduce((s: number, p: any) => s + p.byteLength, 0), end = new DataView(new ArrayBuffer(22));
+        const cdSize = central.reduce((s: number, p: { byteLength: number }) => s + p.byteLength, 0), end = new DataView(new ArrayBuffer(22));
         end.setUint32(0, 0x06054b50, true);
         end.setUint16(8, files.length, true);
         end.setUint16(10, files.length, true);
@@ -167,6 +167,46 @@
         a.remove();
         setTimeout(() => URL.revokeObjectURL(a.href), 120000);
     }
+    // 直接编码当前帧，保留跨经线的拼接、矢量标注与设备像素比。
+    let encodingViewport = false;
+    function saveViewport(): void {
+        const a = app();
+        const canvas = document.getElementById('map');
+        const report = (message: string) => dlg?.open ? status(message) : a?.toast?.(message);
+        if (!a?.data || !(canvas instanceof HTMLCanvasElement) || !canvas.width || !canvas.height)
+            return report('请先打开地图');
+        if (a.map?.waitingOverview) return report('正在切换专题，请稍后再导出');
+        if (encodingViewport || job) return report('正在导出，请稍候');
+        const name = String(document.getElementById('worldName')?.textContent || a.data.stats?.worldName || '世界')
+            .replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').slice(0, 100);
+        const topic = a.topic();
+        const label = TOPIC_NAME[topic + ':' + a.season] || TOPIC_NAME[topic] || '地图';
+        const size = canvas.width + ' × ' + canvas.height;
+        encodingViewport = true;
+        try {
+            let frame = canvas;
+            const deep = document.getElementById('deep-map');
+            if (deep instanceof HTMLCanvasElement && !deep.hidden && deep.width && deep.height) {
+                frame = document.createElement('canvas');
+                frame.width = canvas.width;
+                frame.height = canvas.height;
+                const ctx = frame.getContext('2d');
+                if (!ctx) throw new Error('无法合成地图');
+                ctx.drawImage(canvas, 0, 0);
+                ctx.drawImage(deep, 0, 0);
+            }
+            frame.toBlob(blob => {
+                encodingViewport = false;
+                if (!blob) return report('无法生成当前视野图片');
+                save(blob, name + '-' + (frame === canvas ? label : '深层地图') + '-当前视野.png');
+                report('已导出当前视野 · ' + size + ' 像素');
+            }, 'image/png');
+        } catch {
+            encodingViewport = false;
+            report('无法读取地图画布');
+        }
+    }
+    if (typeof document !== 'undefined') document.getElementById('saveViewport')?.addEventListener('click', saveViewport);
     // ---------- 世界信息 ----------
     const app = (): any => G.app;
     const imageExport = G.MapImageExport;
@@ -577,7 +617,7 @@
         dlg = document.createElement('dialog');
         dlg.className = 'xp';
         dlg.innerHTML = `<form method="dialog" class="xp-shell">
-  <header class="xp-head"><div><h2>导出地图</h2><p class="xp-sub"></p></div><button type="button" class="xp-x" data-xp="close" aria-label="关闭">×</button></header>
+  <header class="xp-head"><div><h2>导出地图</h2><p class="xp-sub"></p></div><button type="button" class="btn ghost" data-xp="viewport" title="按地图画布原始像素保存当前范围与标注">当前视野 PNG</button><button type="button" class="xp-x" data-xp="close" aria-label="关闭">×</button></header>
   <nav class="xp-tabs" role="tablist">
     <button type="button" role="tab" data-tab="svg"><b>高程图</b><small>SVG 矢量 · 分层设色</small></button>
     <button type="button" role="tab" data-tab="gray"><b>灰度地形</b><small>晕渲底图 / 高程数据</small></button>
@@ -611,6 +651,7 @@
                 return run();
             if (job)
                 return;
+            if (t.dataset.xp === 'viewport') return saveViewport();
             if (t.dataset.xp === 'poiDoc')
                 return exportPoiGazetteer();
             if (t.dataset.xp === 'reset') {
@@ -681,7 +722,7 @@
         dlg.addEventListener('cancel', (e: any) => { if (job)
             e.preventDefault(); });
     }
-    function status(text: string, p?: any): void {
+    function status(text: string, p?: number | null): void {
         const st = $('.xp-status', dlg);
         if (st) st.innerHTML = text;
         const bar = $('.xp-prog', dlg);
@@ -828,7 +869,7 @@
             rivers: o.rivers && d.rivers ? { pts: d.rivers.pts, offs: d.rivers.offs, tiers: d.rivers.tiers, widths: d.rivers.widths, measuredStrokes, qth: d.qth, maxTier: m > 1 ? 3 : 2 } : null,
             riverW: Math.max(0.5, ow / 2600)
         };
-        const worker = new Worker('app/export-worker.js?build=1711r6');
+        const worker = new Worker('app/export-worker.js?build=1711r9');
         const blob = await new Promise<Blob>((resolve, reject) => {
             j.cancel = function () { this.cancelled = true; reject(CANCEL); };
             worker.onmessage = ({ data }: MessageEvent) => {
