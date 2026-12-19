@@ -3,10 +3,10 @@
 (function (G: any) {
     'use strict';
     const SEASONS = ['春分', '夏至', '秋分', '冬至'];
-    const TOPICS: any[] = [
+    const TOPICS: [string, string, [string, string][]][] = [
         ['geo', '地理专题', [['terrain', '地形与水系'], ['compo', '综合地图'], ['koppen', '柯本气候分类'], ['biome', '生物群系'], ['soil', '土壤分析'], ['basin', '水文流域'], ['agri', '农业潜力'], ['habit', '宜居度'], ['veg', '植被覆盖'], ['magic', '魔法之风']]],
         ['human', '人文专题', [['pop', '人口分布'], ['species', '种族分布'], ['culture', '文明影响范围'], ['language', '语言影响范围'], ['religion', '宗教影响范围'], ['country', '国家疆域'], ['govern', '实际治理'], ['system', '行政制度'], ['province', '省份疆域'], ['dejure', '法理疆域'], ['poi', '兴趣点地图']]],
-        ['season', '季节与板块', [...[0, 1, 2, 3].map(s => ['sprecip:' + s, '降水 · ' + SEASONS[s]]), ...[0, 1, 2, 3].map(s => ['stemp:' + s, '气温 · ' + SEASONS[s]]), ...[0, 1, 2, 3].map(s => ['smonsoon:' + s, '季风风场 · ' + SEASONS[s]]), ['scurrent', '洋流与沿岸气温 · 全年'], ['plates', '板块构造']]]
+        ['season', '季节与板块', [...[0, 1, 2, 3].map((s): [string, string] => ['sprecip:' + s, '降水 · ' + SEASONS[s]]), ...[0, 1, 2, 3].map((s): [string, string] => ['stemp:' + s, '气温 · ' + SEASONS[s]]), ...[0, 1, 2, 3].map((s): [string, string] => ['smonsoon:' + s, '季风风场 · ' + SEASONS[s]]), ['scurrent', '洋流与沿岸气温 · 全年'], ['plates', '板块构造']]]
     ];
     const available = ([key]: [string, ...unknown[]]) => key !== 'magic' || !!app().data?.magic;
     const TOPIC_NAME: Record<string, string> = Object.fromEntries(TOPICS.flatMap((g: [string, string, Array<[string, string]>]) => g[2]));
@@ -674,7 +674,7 @@
                 return draw();
             }
             if (t.dataset.all) {
-                const list = TOPICS.find((g: any) => g[0] === t.dataset.all)[2].filter(available).map((x: any) => x[0]), all = list.every((k: string) => S.topics.picked.has(k));
+                const list = (TOPICS.find(g => g[0] === t.dataset.all)?.[2] || []).filter(available).map(x => x[0]), all = list.every((k: string) => S.topics.picked.has(k));
                 list.forEach((k: string) => all ? S.topics.picked.delete(k) : S.topics.picked.add(k));
                 return draw();
             }
@@ -869,7 +869,7 @@
             rivers: o.rivers && d.rivers ? { pts: d.rivers.pts, offs: d.rivers.offs, tiers: d.rivers.tiers, widths: d.rivers.widths, measuredStrokes, qth: d.qth, maxTier: m > 1 ? 3 : 2 } : null,
             riverW: Math.max(0.5, ow / 2600)
         };
-        const worker = new Worker('app/export-worker.js?build=1711r10');
+        const worker = new Worker('app/export-worker.js?build=1711r11');
         const blob = await new Promise<Blob>((resolve, reject) => {
             j.cancel = function () { this.cancelled = true; reject(CANCEL); };
             worker.onmessage = ({ data }: MessageEvent) => {

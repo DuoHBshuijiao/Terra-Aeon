@@ -1273,8 +1273,8 @@
                 analyzeNow(st);
                 renderAnalysis();
             }
-            catch (err: any) {
-                toast('地形分析失败：' + err.message);
+            catch (err: unknown) {
+                toast('地形分析失败：' + (err instanceof Error ? err.message : String(err)));
             }
         };
         try {
@@ -1420,7 +1420,7 @@
     }
     function buildCoast(box?: number[] | null) {
         const st = S, d = doc(), rev = d.terrainRev, job = st.coastJob, B = terrainBase().T;
-        const worker = st.coastWorker = new Worker('app/creation-coast-worker.js?build=1711r10');
+        const worker = st.coastWorker = new Worker('app/creation-coast-worker.js?build=1711r11');
         worker.onmessage = (e: MessageEvent) => {
             worker.terminate();
             if (st.coastWorker === worker)

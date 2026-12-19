@@ -263,7 +263,7 @@
       const a=this.fine?.ancient;
       return a?.forest ? this.fbil(a.ridge,x,y) : 0;
     }
-    rootFree(poly: any[]) {
+    rootFree(poly: number[]) {
       if(!this.fine?.ancient?.forest)return true;
       const [x0,y0,x1,y1]=bboxOf(poly),step=Math.min(5,this.fine.cf);
       for(let j=poly.length-2,i=0;i<poly.length;j=i,i+=2) {
@@ -351,7 +351,7 @@
   function ensureTownPathKernel() {
     townPathReady ??= (async () => {
       try {
-        const wasmUrl = new URL('../app/terrain-analysis.wasm?build=1711r10', self.location.href);
+        const wasmUrl = new URL('../app/terrain-analysis.wasm?build=1711r11', self.location.href);
         const res = await fetch(wasmUrl);
         if (!res.ok) throw new Error('WASM HTTP ' + res.status);
         let loaded: WebAssembly.WebAssemblyInstantiatedSource | undefined;
