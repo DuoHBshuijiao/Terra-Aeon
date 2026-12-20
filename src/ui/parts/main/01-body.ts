@@ -365,7 +365,7 @@
             toastMain(error.message, 9000);
     }
     function startWorker() {
-        worker = new Worker('core/worker.js?build=1711r21');
+        worker = new Worker('core/worker.js?build=1711r23');
         worker.onmessage = (e: MessageEvent) => onMsg(e.data);
         worker.onerror = (e: ErrorEvent) => failWorkerPending(new Error('推演线程失败：' + (e.message || '未知错误')));
         worker.onmessageerror = () => failWorkerPending(new Error('推演线程消息反序列化失败'));
@@ -527,7 +527,7 @@
             if (request && (m.requestType === 'personGenerate' || m.requestType === 'creationMagicPreview'
                 || m.requestType === 'exportWorldPack' || m.requestType === 'decodeWorldPack'
                 || m.requestType === 'commitWorldPack' || m.requestType === 'discardWorldPack'
-                || m.requestType === 'estimateWorldPack'))
+                || m.requestType === 'flushMeso' || m.requestType === 'estimateWorldPack'))
                 return;
             console.error(m.stack || m.message);
             if (request && m.requestType?.startsWith('creation'))
@@ -602,7 +602,7 @@
         [/命名|文化库/, ['正在给山河城邑起名字', '正在翻阅古老的地名册']],
         [/等高线|气象场|渲染|图/, ['正在给地图上色', '正在描绘等高线']]
     ];
-    let funKey: any = '';
+    let funKey = '';
     let genCfg: any = null, pendingGeneration: any = null, spinT: any = 0, progMax: any = 0;
     function generationFailed(error: any, restartWorker: any = false) {
         const failed = pendingGeneration;

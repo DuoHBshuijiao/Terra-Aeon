@@ -198,3 +198,81 @@ test("M3: 等距线覆盖超出宏观上限的局部高峰，湖岸权重归零�
     const remote = G.Render.create(w).render({ ...req, field: "height" });
     assert.deepEqual(height, remote.height);
 });
+
+function mountainRenderer(shape, snow = 2, depth = 20) {
+    const G = loadContext();
+    const world = makeWorld(2);
+    world.cfg.radius = 32 * 32 / (2 * Math.PI);
+    world.P.elev.fill(6500);
+    world.P.maxE = 7200;
+    world.Hy.lakeNear.fill(10);
+    world.Hy.lakeView.fill(0);
+    world.Hy.lakeRel.fill(6000);
+    if (typeof snow === "function") world.Cl.snow = Uint8Array.from(world.Cl.snow, (_, i) => snow(i % 32));
+    else world.Cl.snow.fill(snow);
+    world.Cl.snowLine = new Float32Array(512).fill(5500);
+    world.soloSoil = { depth: new Uint16Array(512).fill(depth) };
+    G.GeomorphFields = { build: () => ({}), sampleFields() {}, sampleFanDelta() {} };
+    G.MesoTerrain = {
+        createCache: () => ({}),
+        sampleMeso(cache, x, y, out) {
+            out.deltaH = shape((x - 10.5) * 32000, (y - 8) * 32000);
+        }
+    };
+    return G.Render.create(world);
+}
+
+test("M4: slope light, valley shelter and lit snow retain separate tones at equal height", () => {
+    const s = 1 / 640;
+    const req = { x0: 10.5 - s / 2, y0: 8 - s / 2, s, w: 1, h: 1, topic: "terrain" };
+    function tone(shape) {
+        const R = mountainRenderer(shape);
+        const read = snow => R.render({ ...req, aux: { snow, coast: false } })[1];
+        return { rock: read(false), snow: read(true) };
+    }
+    const flat = tone(() => 0);
+    const lit = tone(x => 0.018 * x);
+    const bright = tone(x => 0.07 * x);
+    const shade = tone(x => -0.07 * x);
+    const valley = tone(x => 0.00006 * x * x);
+    const ridge = tone(x => -0.00006 * x * x);
+    for (const key of ["rock", "snow"]) {
+        assert.ok(shade[key] < flat[key] && flat[key] < lit[key]);
+        assert.ok(lit[key] < bright[key] && bright[key] < 255);
+        assert.ok(valley[key] < flat[key] && flat[key] < ridge[key]);
+    }
+});
+
+test("M4: soil and snow modulate only shading, padded tiles and point heights match", () => {
+    const shape = (x, y) => 0.22 * x + 17 * Math.sin(x / 130 + y / 115);
+    const thin = mountainRenderer(shape, 2, 8), deep = mountainRenderer(shape, 2, 110);
+    const s = 1 / 1024, req = { x0: 10.45, y0: 7.96, w: 96, h: 64, s, pad: 2, topic: "terrain" };
+    const aux = { coast: false, snow: true }, bare = { coast: false, snow: false };
+    const full = thin.render({ ...req, aux });
+    const raw = thin.render({ ...req, aux: bare });
+    assert.notDeepEqual(full, raw);
+    const thickRock = deep.render({ ...req, aux: bare });
+    assert.ok(raw.some((value, i) => value !== thickRock[i]));
+    assert.deepEqual(Array.from(thin.render({ ...req, aux: { ...bare, landform: false } })), Array.from(thickRock));
+    const { height } = thin.render({ ...req, aux, field: "height" });
+    assert.deepEqual(Array.from(height), Array.from(deep.render({ ...req, aux: { coast: true }, field: "height" }).height));
+    for (let y = 0; y < req.h; y += 32) for (let x = 0; x < req.w; x += 48) {
+        const tile = thin.render({ ...req, aux, w: 48, h: 32, x0: req.x0 + s*x, y0: req.y0 + s*y });
+        for (let row = 0; row < 32; row++) {
+            const i = (req.w * (y + row) + x) * 4;
+            assert.deepEqual(tile.subarray(row * 192, (row + 1) * 192), full.subarray(i, i + 192));
+            const z = thin.sampleElev(req.x0 + (x + 0.5)*s, req.y0 + (y + row + 0.5)*s, s, 1);
+            assert.ok(Math.abs(z - height[i / 4]) < 0.01);
+        }
+    }
+});
+
+test("M4: interpolated snow cover has no step at the old seasonal/permanent threshold", () => {
+    const R = mountainRenderer(() => 0, x => x <= 10 ? 2 : 0);
+    const req = { x0: 10.5, y0: 8, s: 1 / 128, w: 128, h: 1, topic: "terrain", aux: { snow: true, coast: false } };
+    const image = R.render(req);
+    for (let i = 4; i < image.length; i += 4) {
+        assert.ok(image[i] > 190, "wet high peak stays snow covered");
+        assert.ok(Math.abs(image[i] - image[i - 4]) <= 2, "coarse snow classes must not create a cliff");
+    }
+});

@@ -1,6 +1,6 @@
 /* L2 中尺度分水岭侵蚀内核（FastScape 河流水力下切）+ 世界对齐分块 LRU 缓存。
  * 优先调用 Rust WASM meso_* 内核，缺失导出或运行时 trap 时自动降级到等价 JS 实现。 */
-(function (G: { MesoTerrain?: unknown; console?: Console }) {
+(function (G: { WorldSnapshot?: { markMeso?(owner: object): void }; MesoTerrain?: unknown; console?: Console }) {
     'use strict';
 
     const CHUNK_CELLS = 16;
@@ -63,7 +63,25 @@
         receiver: Int32Array;
     }
 
+    interface RiverBlock {
+        // Per link: global start/end node, rank, depth (cm), radius and five xy pairs (1/256 subcell).
+        lines: Int32Array;
+        // Local index, signed half metres relative to the cubic base, erosion order.
+        ground: Int32Array;
+    }
+    interface RiverLayer {
+        version: 1;
+        base: 'r21-cubic';
+        grid: number;
+        width: number;
+        height: number;
+        cellKm: number;
+        units: 'subcell/256,cm,0.5m';
+        blocks: Record<number, RiverBlock>;
+    }
     interface MesoWorldInput {
+        owner?: { meso?: RiverLayer };
+        meso?: RiverLayer;
         W: number;
         H: number;
         elev: Float32Array;
@@ -100,7 +118,11 @@
         baseElevAt?: (gx: number, gy: number) => number;
     }
 
+    const STORED_STRIDE = 15;
+    const STRIDE = 5 + 2 * 17;
     interface MesoChunk {
+        lines: Float32Array;
+        bins: Map<number, number[]>;
         cx: number;
         cy: number;
         deltaH: Int16Array;
@@ -110,6 +132,7 @@
     }
 
     interface MesoCache {
+        readonly layer: RiverLayer;
         readonly world: MesoWorldInput;
         readonly geomorphPack: MesoGeomorphPack | null;
         readonly valleyKit: MesoValleyKit | null;
@@ -670,8 +693,12 @@
     }
 
     // Limit the cubic reconstruction to the range of the two bracketing samples.
+    function catmullRom(a: number, b: number, c: number, d: number, t: number): number {
+        return b + t * 0.5 * (c - a + t * (2 * a - 5 * b + 4 * c - d + t * (3 * (b - c) + d - a)));
+    }
+
     function cubic(a: number, b: number, c: number, d: number, t: number): number {
-        const z = b + t * 0.5 * (c - a + t * (2 * a - 5 * b + 4 * c - d + t * (3 * (b - c) + d - a)));
+        const z = catmullRom(a, b, c, d, t);
         return Math.max(Math.min(b, c), Math.min(Math.max(b, c), z));
     }
 
@@ -907,7 +934,17 @@
         const padCells = PAD_SIZE * PAD_SIZE;
         const padWorldSpan = CHUNK_CELLS + HALO_CELLS * 2;
 
+        const owner = world.owner ?? world;
+        const layer = owner.meso ??= {
+            version: 1, base: 'r21-cubic', grid: SUB, width: W, height: H,
+            cellKm: world.cellKm || 36, units: 'subcell/256,cm,0.5m', blocks: {}
+        };
+        if (layer.version !== 1 || layer.base !== 'r21-cubic' || layer.grid !== SUB ||
+            layer.width !== W || layer.height !== H || layer.cellKm !== (world.cellKm || 36) ||
+            layer.units !== 'subcell/256,cm,0.5m' || !isRecord(layer.blocks))
+            throw Error('局部河床格网或规则版本不匹配');
         return {
+            layer,
             world,
             geomorphPack: geomorphPack ?? null,
             valleyKit: valleyKit ?? null,
@@ -1149,7 +1186,191 @@
             }
         }
 
-        return { cx, cy, deltaH, order, step, channel };
+        const chunk: MesoChunk = { cx, cy, deltaH, order, step, channel, lines: new Float32Array(), bins: new Map() };
+        const key = cy * cache.chunksX + cx;
+        let saved = cache.layer.blocks[key];
+        if (!saved) {
+            saved = freezeRivers(cache, chunk, receiver, network.channel);
+            cache.layer.blocks[key] = saved;
+            G.WorldSnapshot?.markMeso?.(world.owner ?? world);
+        }
+        restoreRivers(cache, chunk, saved);
+        return chunk;
+    }
+
+    // Split at junctions and faces. A node is the row-major world subcell, including
+    // at the dateline. Only the source block owns a link. Endpoints never depend on LRU state.
+    function freezeRivers(cache: MesoCache, chunk: MesoChunk, receiver: Int32Array, rank: Uint8Array): RiverBlock {
+        const { totalSubX: W, totalSubY: H, seed } = cache;
+        const left = chunk.cx * CORE_SIZE, top = chunk.cy * CORE_SIZE;
+        const w = Math.min(CORE_SIZE, W - left), h = Math.min(CORE_SIZE, H - top);
+        const lines: number[] = [], ground: number[] = [];
+        const support = new Uint8Array(CORE_SIZE ** 2);
+        const starts: number[] = [];
+        const junction = new Uint8Array(rank.length);
+        const xAt = (p: number) => p % PAD_SIZE - HALO_SUB;
+        const yAt = (p: number) => Math.floor(p / PAD_SIZE) - HALO_SUB;
+        const node = (p: number) => (top + yAt(p)) * W + wrapCoord(left + xAt(p), W);
+        const inside = (p: number) => xAt(p) >= 0 && xAt(p) < w && yAt(p) >= 0 && yAt(p) < h;
+        const edge = (p: number) => xAt(p) <= 0 || xAt(p) >= w - 1 || yAt(p) <= 0 || yAt(p) >= h - 1;
+        for (let y = -4; y < h + 4; y++) for (let x = -4; x < w + 4; x++) {
+            const p = (y + HALO_SUB) * PAD_SIZE + x + HALO_SUB;
+            if (!rank[p] || receiver[p] < 0) continue;
+            // Preserve the cubic interpolation stencil on both banks, including halo inflows.
+            for (let row = Math.max(0, y - 4); row <= Math.min(h - 1, y + 4); row++)
+                support.fill(1, row * CORE_SIZE + Math.max(0, x - 4), row * CORE_SIZE + Math.min(w, x + 5));
+            if (!inside(p)) continue;
+            let incoming = 0;
+            for (let k = 0; k < 8; k++) {
+                const q = p + DX[k] + DY[k] * PAD_SIZE;
+                if (rank[q] && receiver[q] === p) incoming++;
+            }
+            if (incoming !== 1 || edge(p)) {
+                starts.push(p);
+                junction[p] = 1;
+            }
+        }
+        for (let i = 0; i < support.length; i++)
+            if (support[i]) ground.push(i, chunk.deltaH[i], chunk.order[i]);
+
+        for (const start of starts) {
+            const path = [start];
+            let p = start;
+            while (rank[p] && receiver[p] >= 0) {
+                p = receiver[p];
+                if (top + yAt(p) < 0 || top + yAt(p) >= H) break;
+                path.push(p);
+                if (!inside(p) || junction[p]) break;
+            }
+            const last = path.length - 1;
+            if (!last) continue;
+            const phase = hash2i(node(start), node(p), seed) * 2 * Math.PI;
+            const points = path.map((q, k) => {
+                let x = left + xAt(q) + 0.5, y = top + yAt(q) + 0.5;
+                if (k && k < last) {
+                    const a = path[k - 1], b = path[k + 1];
+                    const dx = xAt(b) - xAt(a), dy = yAt(b) - yAt(a);
+                    const bend = 0.24 * Math.sin(phase + k * 0.72) / Math.max(1, Math.hypot(dx, dy));
+                    x += 0.28 * (xAt(a) + xAt(b) - 2 * xAt(q)) - bend * dy;
+                    y += 0.28 * (yAt(a) + yAt(b) - 2 * yAt(q)) + bend * dx;
+                } else if (k === last && receiver[q] < 0) {
+                    const offset = [0, 0];
+                    if (cache.valleyKit?.bed?.(wrapCoord(x, W) / SUB, y / SUB, offset)) {
+                        const scale = Math.min(SUB, 1 / (Math.hypot(offset[0], offset[1]) || 1));
+                        x += offset[0] * scale;
+                        y += offset[1] * scale;
+                    }
+                }
+                return [x, y];
+            });
+            // Continue the tangent through the halo. Clamping x/y independently
+            // would flatten axis-aligned links and reintroduce D8 corners at faces.
+            let prior = start;
+            for (let k = 0; k < 8; k++) {
+                const q = start + DX[k] + DY[k] * PAD_SIZE;
+                if (receiver[q] === start && rank[q] && (prior === start || rank[q] > rank[prior])) prior = q;
+            }
+            const after = receiver[path[last]];
+            const beforePoint = [left + xAt(prior) + 0.5, top + yAt(prior) + 0.5];
+            const afterPoint = after < 0 ? points[last] : [left + xAt(after) + 0.5, top + yAt(after) + 0.5];
+            for (let k = 0; k < last; k++) {
+                const r = rank[path[k]];
+                lines.push(node(path[k]), node(path[k + 1]), r, 200 + r * 4, 60 + (r >> 2));
+                const a = points[k - 1] ?? beforePoint, b = points[k], c = points[k + 1], d = points[k + 2] ?? afterPoint;
+                for (let t = 0; t <= 4; t++) {
+                    for (let axis = 0; axis < 2; axis++)
+                        lines.push(Math.round(256 * catmullRom(a[axis], b[axis], c[axis], d[axis], t / 4)));
+                }
+            }
+        }
+        return { lines: Int32Array.from(lines), ground: Int32Array.from(ground) };
+    }
+
+    function restoreRivers(cache: MesoCache, chunk: MesoChunk, block: RiverBlock): void {
+        const { lines: knots, ground } = block;
+        const n = CORE_SIZE ** 2;
+        if (!(knots instanceof Int32Array) || !(ground instanceof Int32Array) ||
+            knots.length % STORED_STRIDE || knots.length > n * STORED_STRIDE || ground.length % 3 || ground.length > n * 3)
+            throw Error('局部河床分块损坏');
+        for (let j = 0; j < ground.length; j += 3) {
+            const i = ground[j];
+            if (i < 0 || i >= n || Math.abs(ground[j + 1]) > 32767 || ground[j + 2] >>> 8)
+                throw Error('局部河床高程越界');
+            chunk.deltaH[i] = ground[j + 1];
+            chunk.order[i] = ground[j + 2];
+        }
+        // Resolve the five stored knots once at a fixed resolution. Both the distance
+        // queries and the rasterizer use these same segments even at maximum zoom.
+        const lines = chunk.lines = new Float32Array(knots.length / STORED_STRIDE * STRIDE);
+        const left = chunk.cx * CORE_SIZE, top = chunk.cy * CORE_SIZE;
+        const seen = new Set<number>();
+        for (let j = 0, src = 0; j < lines.length; j += STRIDE, src += STORED_STRIDE) {
+            const id = knots[src];
+            const x = id % cache.totalSubX - left, y = Math.floor(id / cache.totalSubX) - top;
+            lines.set(knots.subarray(src + 2, src + 5), j + 2);
+            if (x < 0 || y < 0 || x >= CORE_SIZE || y >= CORE_SIZE || lines[j + 2] >>> 8 ||
+                seen.has(id) || knots[src + 1] < 0 || knots[src + 1] >= cache.totalSubX * cache.totalSubY ||
+                lines[j + 3] < 0 || lines[j + 3] > 2000 || lines[j + 4] < 1 || lines[j + 4] > 256)
+                throw Error('河段参数越界');
+            seen.add(id);
+            for (let axis = 0; axis < 2; axis++) {
+                const first = src + 5 + axis;
+                for (let step = 0; step < 4; step++) {
+                    const k = first + step * 2;
+                    const b = knots[k], c = knots[k + 2];
+                    const a = step ? knots[k - 2] : 3 * (b - c) + knots[k + 4];
+                    const d = step < 3 ? knots[k + 4] : 3 * (c - b) + knots[k - 2];
+                    for (let t = 0; t < 4; t++)
+                        lines[j + 5 + axis + step * 8 + t * 2] = catmullRom(a, b, c, d, t / 4);
+                }
+                lines[j + STRIDE - 2 + axis] = knots[first + 8];
+            }
+            let xmin = Infinity, xmax = -Infinity, ymin = Infinity, ymax = -Infinity;
+            for (let k = j + 5; k < j + STRIDE; k += 2) {
+                const u = lines[k] / 256 - left, v = lines[k + 1] / 256 - top;
+                if (Math.abs(u - x) > 4 || Math.abs(v - y) > 4) throw Error('河段坐标越界');
+                xmin = Math.min(xmin, u); xmax = Math.max(xmax, u);
+                ymin = Math.min(ymin, v); ymax = Math.max(ymax, v);
+            }
+            const radius = lines[j + 4] / 256;
+            for (let row = Math.floor(ymin - radius); row <= ymax + radius; row++)
+                for (let col = Math.floor(xmin - radius); col <= xmax + radius; col++) {
+                    const key = row * (CORE_SIZE + 16) + col;
+                    const bin = chunk.bins.get(key);
+                    if (bin) bin.push(j);
+                    else chunk.bins.set(key, [j]);
+                }
+        }
+    }
+
+    // Evaluate the frozen cross-section once. Overlapping tributaries take the
+    // deepest profile, never the sum. Adjacent owners cover banks across a face.
+    function bedDepth(cache: MesoCache, x: number, y: number): number {
+        const cx = Math.floor(x / CORE_SIZE), cy = Math.floor(y / CORE_SIZE);
+        let depth = 0;
+        const x0 = x - cx * CORE_SIZE < 3 ? cx - 1 : cx;
+        const x1 = Math.min(cache.totalSubX, (cx + 1) * CORE_SIZE) - x < 3 ? cx + 1 : cx;
+        const y0 = cy && y - cy * CORE_SIZE < 3 ? cy - 1 : cy;
+        const y1 = cy + 1 < cache.chunksY && (cy + 1) * CORE_SIZE - y < 3 ? cy + 1 : cy;
+        for (let b = y0; b <= y1; b++) for (let a = x0; a <= x1; a++) {
+            const col = wrapCoord(a, cache.chunksX);
+            const chunk = getChunk(cache, col, b);
+            const u = x + (a < 0 ? cache.totalSubX : a >= cache.chunksX ? -cache.totalSubX : 0);
+            const bin = chunk.bins.get((Math.floor(y) - b * CORE_SIZE) * (CORE_SIZE + 16) + Math.floor(u) - col * CORE_SIZE);
+            if (!bin) continue;
+            const l = chunk.lines;
+            for (const j of bin) {
+                const radius = l[j + 4];
+                for (let k = j + 5; k < j + STRIDE - 2; k += 2) {
+                    const dx = l[k + 2] - l[k], dy = l[k + 3] - l[k + 1];
+                    const px = u * 256 - l[k], py = y * 256 - l[k + 1];
+                    const t = Math.max(0, Math.min(1, (dx * px + dy * py) / (dx * dx + dy * dy || 1)));
+                    const f = Math.max(0, 1 - ((px - t * dx) ** 2 + (py - t * dy) ** 2) / (radius * radius));
+                    depth = Math.max(depth, f * f * l[j + 3] / 100);
+                }
+            }
+        }
+        return depth;
     }
 
     function getChunk(cache: MesoCache, cx: number, cy: number): MesoChunk {
@@ -1277,7 +1498,9 @@
             rows[j] = cubic(heights[k], heights[k + 1], heights[k + 2], heights[k + 3], fx);
         }
         for (let i = 0; i < 4; i++) cols[i] = cubic(heights[i], heights[i + 4], heights[i + 8], heights[i + 12], fy);
-        res.deltaH = cubic(rows[0], rows[1], rows[2], rows[3], fy);
+        const cell = Math.floor(wy) * cache.W + Math.floor(wx);
+        const cut = cache.world.lake?.[cell] || cache.world.elev[cell] <= 0 ? 0 : bedDepth(cache, wx * SUB, wy * SUB);
+        res.deltaH = cubic(rows[0], rows[1], rows[2], rows[3], fy) - cut;
         res.order = (orders[5] * (1 - fx) + orders[6] * fx) * (1 - fy) + (orders[9] * (1 - fx) + orders[10] * fx) * fy;
         res.gradX = SUB * 0.5 * ((cols[2] - cols[0]) * (1 - fx) + (cols[3] - cols[1]) * fx);
         res.gradY = SUB * 0.5 * ((rows[2] - rows[0]) * (1 - fy) + (rows[3] - rows[1]) * fy);
@@ -1292,57 +1515,27 @@
         const fade = Math.min(1, (0.7 - km) / 0.25);
         const threshold = 36 + 23 * Math.log2(Math.max(1, km / 0.05));
         const unit = 1 / (s * SUB);
-        const offset = [0, 0];
-        const left = Math.floor((x0 - 2 * s) * SUB) - 4,
-            right = Math.ceil((x0 + (w + 2) * s) * SUB) + 4;
-        const top = Math.max(0, Math.floor((y0 - 2 * s) * SUB) - 4);
-        const bottom = Math.min(cache.totalSubY, Math.ceil((y0 + (h + 2) * s) * SUB) + 4);
-        for (let y = top; y < bottom; y++)
-            for (let x = left; x < right; x++) {
+        const left = Math.floor((x0 - 2 * s) * SUB) - 5, right = Math.ceil((x0 + (w + 2) * s) * SUB) + 5;
+        const top = Math.max(0, Math.floor((y0 - 2 * s) * SUB) - 5);
+        const bottom = Math.min(cache.totalSubY, Math.ceil((y0 + (h + 2) * s) * SUB) + 5);
+        for (let y = Math.floor(top / CORE_SIZE); y * CORE_SIZE < bottom; y++) {
+            for (let x = left; x < right;) {
                 const ix = wrapCoord(x, cache.totalSubX);
-                const chunk = getChunk(cache, Math.floor(ix / CORE_SIZE), Math.floor(y / CORE_SIZE));
-                const i = (y % CORE_SIZE) * CORE_SIZE + (ix % CORE_SIZE),
-                    step = chunk.step[i];
-                const excess = chunk.channel[i] - threshold;
-                if (!step || excess <= 0) continue;
-                const dy = Math.round(step / PAD_SIZE),
-                    dx = step - dy * PAD_SIZE;
-                const destX = wrapCoord(ix + dx, cache.totalSubX);
-                // Keep the line within the valley pixel, with one shared anchor per node.
-                const jx = (hash2i(ix, y, cache.seed) - 0.5) * 0.3,
-                    jy = (hash2i(ix, y, cache.seed ^ 937) - 0.5) * 0.3;
-                const destY = y + dy;
-                if (destY < 0 || destY >= cache.totalSubY) continue;
-                const next = getChunk(cache, Math.floor(destX / CORE_SIZE), Math.floor(destY / CORE_SIZE));
-                const link = next.step[(destY % CORE_SIZE) * CORE_SIZE + (destX % CORE_SIZE)];
-                let vx = (dx + (hash2i(destX, y + dy, cache.seed) - 0.5) * 0.3 - jx) * unit;
-                let vy = (dy + (hash2i(destX, y + dy, cache.seed ^ 937) - 0.5) * 0.3 - jy) * unit;
-                // Snap a terminal bed cell onto the same polyline used by the trunk overlay.
-                if (!link && cache.valleyKit?.bed?.((destX + 0.5) / SUB, (destY + 0.5) / SUB, offset)) {
-                    vx = (dx + offset[0] * SUB - jx) * unit;
-                    vy = (dy + offset[1] * SUB - jy) * unit;
+                const l = getChunk(cache, Math.floor(ix / CORE_SIZE), y).lines;
+                const shift = (x - ix) * unit - x0 / s - 0.5;
+                for (let j = 0; j < l.length; j += STRIDE) {
+                    const excess = l[j + 2] - threshold;
+                    if (excess <= 0) continue;
+                    const t = Math.min(1, excess / 36), alpha = fade * t * t * (3 - 2 * t);
+                    const width = 0.8 + Math.min(0.68, excess * 0.005);
+                    for (let k = j + 5; k < j + STRIDE - 2; k += 2) {
+                        stroke(l[k] / 256 * unit + shift, l[k + 1] / 256 * unit - y0 / s - 0.5,
+                            (l[k + 2] - l[k]) / 256 * unit, (l[k + 3] - l[k + 1]) / 256 * unit, width, alpha);
+                    }
                 }
-                const ax = (x + 0.5 + jx) * unit - x0 / s - 0.5,
-                    ay = (y + 0.5 + jy) * unit - y0 / s - 0.5;
-                const t = Math.min(1, excess / 36),
-                    alpha = fade * t * t * (3 - 2 * t);
-                const width = 0.8 + Math.min(0.68, excess * 0.005);
-                const ny = Math.round(link / PAD_SIZE),
-                    nx = link - ny * PAD_SIZE;
-                const segments = Math.min(12, Math.max(2, Math.ceil(unit / 3)));
-                let px0 = ax,
-                    py0 = ay;
-                for (let k = 1; k <= segments; k++) {
-                    const f = k / segments,
-                        a = f * (1 - f) * (1 - f),
-                        b = f * f * (f - 1);
-                    const px1 = ax + vx * f + 0.55 * (a * (dx * unit - vx) + b * (link ? nx * unit - vx : 0));
-                    const py1 = ay + vy * f + 0.55 * (a * (dy * unit - vy) + b * (link ? ny * unit - vy : 0));
-                    stroke(px0, py0, px1 - px0, py1 - py0, width, alpha);
-                    px0 = px1;
-                    py0 = py1;
-                }
+                x += Math.min(CORE_SIZE - ix % CORE_SIZE, cache.totalSubX - ix);
             }
+        }
         function stroke(ax: number, ay: number, vx: number, vy: number, width: number, alpha: number): void {
             if (vx === 0 && vy === 0) return;
             const xMin = Math.max(0, Math.ceil(ax + Math.min(0, vx) - width));

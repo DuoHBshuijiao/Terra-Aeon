@@ -237,7 +237,7 @@
             if (m > out[out.length - 1].m)
                 out.push({ m, w: W * m, h: H * m, long: true });
         }
-        if (Number.isInteger(selected) && selected >= 1 && selected <= max && !out.some((o: any) => o.m === selected)) {
+        if (Number.isInteger(selected) && selected >= 1 && selected <= max && !out.some((o: { m: number }) => o.m === selected)) {
             out.push({ m: selected, w: W * selected, h: H * selected });
             out.sort((a: { m: number }, b: { m: number }) => a.m - b.m);
         }
@@ -968,7 +968,7 @@
             rivers: o.rivers && d.rivers ? { pts: d.rivers.pts, offs: d.rivers.offs, tiers: d.rivers.tiers, widths: d.rivers.widths, measuredStrokes, qth: d.qth, maxTier: m > 1 ? 3 : 2 } : null,
             riverW: Math.max(0.5, ow / 2600)
         };
-        const worker = new Worker('app/export-worker.js?build=1711r21');
+        const worker = new Worker('app/export-worker.js?build=1711r23');
         const blob = await new Promise<Blob>((resolve, reject) => {
             j.cancel = function () { this.cancelled = true; reject(CANCEL); };
             worker.onmessage = ({ data }: MessageEvent) => {

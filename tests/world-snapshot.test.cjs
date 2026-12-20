@@ -239,3 +239,33 @@ test("快照往返完整保留 Date、RegExp、BigInt 与 DataView（原生模�
     assert.equal(Object.prototype.toString.call(back.K.view), "[object DataView]");
     assert.equal(back.K.view.getUint32(0, false), 0x12345678);
 });
+
+test("M3.2: cold snapshot reopens lazy river blocks, flushes pending edits and removes the layer", async () => {
+    const db = fakeIndexedDB();
+    const load = () => loadSnapshot({ indexedDB: db, Int32Array });
+    const snap = load(), world = sampleWorld();
+    const key = "river-world";
+    await snap.save(key, world);
+    const layer = { blocks: { 0: { lines: new Int32Array(11000).fill(3) } } };
+    world.Hy.meso = layer;
+    snap.markMeso(world.Hy);
+    const first = snap.flushMeso(world.Hy);
+    layer.blocks[2] = { lines: Int32Array.of(1, 2, 3) };
+    snap.markMeso(world.Hy);
+    await Promise.all([first, snap.flushMeso(world.Hy)]);
+    const cold = load();
+    const vacant = {};
+    await cold.restoreMeso(key, vacant);
+    assert.deepEqual(vacant.meso.blocks[2].lines, layer.blocks[2].lines);
+    const restored = await cold.readGenerated(key, 32, 16);
+    assert.deepEqual(restored.Hy.meso.blocks[0].lines, layer.blocks[0].lines);
+    assert.deepEqual(restored.Hy.meso.blocks[2].lines, layer.blocks[2].lines);
+    restored.Hy.meso.blocks[3] = { lines: Int32Array.of(4) };
+    cold.markMeso(restored.Hy);
+    await cold.flushMeso(restored.Hy);
+    await cold.flushMeso(restored.Hy);
+    assert.equal((await load().readGenerated(key, 32, 16)).Hy.meso.blocks[3].lines[0], 4);
+    cold.markMeso(restored.Hy);
+    await cold.remove(key);
+    assert.equal(await load().read(key + "|meso-v1"), null);
+});

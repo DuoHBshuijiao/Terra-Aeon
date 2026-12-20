@@ -130,10 +130,10 @@
         const cfgAt = (k: string) => stageConfig(cfg, k);
         const authored = !earthReference && creation?.buildMode === 'authored';
         const vacant=!authored&&!GWor.HumanRules.species(cfg).length;
-        if(vacant)checkpoint=null;
+        if (vacant && !checkpoint?.snapshot) checkpoint = null;
         if (authored || vacant)
             cfg = { ...cfg, authoredPresent: true };
-        const cached = checkpoint?.base;
+        const cached = vacant ? null : checkpoint?.base;
         const terrain = checkpoint?.snapshot && cached?.P;
         // 过程地形的两个采样函数不参与序列化，读取后绑定当前内核。
         let P = terrain ? Object.assign(terrain, { upsample: GWor.Planet.upsample, downsample: GWor.Planet.downsample })
@@ -232,7 +232,7 @@
                 baseWorld: terrainBase }, progress);
             P = nextWorld.P;
         }
-        let { Cl, Hy } = nextWorld, provincePlan: any;
+        let { Cl, Hy } = nextWorld, provincePlan: unknown;
         // 工程选址与导航必须使用和地图完全相同的河段编号、顶点序列。
         Hy.riversView = earthReference ? Hy.rivers : riversForView(P, Hy);
         if (terrainBase)
@@ -272,6 +272,9 @@
             nextWorld = GWor.CreationFinalize.apply(nextWorld, creation, creationFull, !!creation.recomputeAutoHuman, provincePlan);
         if (checkpoint) {
             const cp = checkpoint;
+            // 无居民世界没有人文快照，单独恢复已探索河段，再发布渲染器。
+            if (vacant && cp.snapshot)
+                return publishAfterSave(nextWorld, GWor.WorldSnapshot.restoreMeso(cp.key, nextWorld.Hy));
             if (cp.snapshot) {
                 if (hasSoloRolls(cfg) || current || (!authored && !vacant && creation && creationFull)) {
                     progress('世界 · 保存本机快照', 0.985);

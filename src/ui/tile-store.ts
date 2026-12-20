@@ -59,7 +59,7 @@ interface TileStoreScope {
         if (!worldKey || !G.crypto?.subtle || !G.indexedDB) return null;
         if (!opening) opening = openStore();
         // Include the renderer revision, imported assets and applied edit hash.
-        const source = JSON.stringify(['1705', width, height, worldKey]);
+        const source = JSON.stringify(['1711r23', width, height, worldKey]);
         const digest = await G.crypto.subtle.digest('SHA-256', new TextEncoder().encode(source));
         const prefix = Array.from(new Uint8Array(digest), n => n.toString(16).padStart(2, '0')).join('');
         const store = await opening;

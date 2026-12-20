@@ -408,3 +408,29 @@ test("M3.1: physical catchment and discharge respect latitude, tributaries raise
     assert.equal(net.discharge[60],4.5);
     assert.equal(net.strahler[60],2);
 });
+
+test("M3.2: stored cross-section follows the drawn bend and never stacks at a confluence", () => {
+    const mt = loadMesoTerrain(true);
+    const W = 16, H = 16, elev = new Float32Array(W * H).fill(500);
+    const owner = {}, world = { owner, W, H, elev, cellKm: 16 };
+    const cache = mt.createCache(world);
+    const id = 128 * 256 + 128;
+    const line = (from, y) => [from, id + 1, 180, 800, 100,
+        128 * 256 + 128, y * 256 + 128, 128 * 256 + 192, y * 256 + 155,
+        129 * 256, 128 * 256 + 192, 129 * 256 + 64, 128 * 256 + 155, 129 * 256 + 128, 128 * 256 + 128];
+    const ground = [];
+    for (let y = 124; y < 133; y++)
+        for (let x = 124; x < 133; x++) ground.push(y * 256 + x, 12, 0);
+    owner.meso.blocks[0] = {
+        lines: Int32Array.from([...line(id, 128), ...line(id - 256, 127)]),
+        ground: Int32Array.from(ground)
+    };
+    const sample = dy => mt.sampleMeso(cache, 129 / 16, (128.75 + dy) / 16).deltaH;
+    assert.equal(sample(0), -2);
+    assert.ok(sample(0.2) > -2 && sample(0.2) < 6);
+    assert.equal(sample(0.8), 6);
+    const mask = mt.streamMask(cache, 129 / 16 - 0.0105, 128.75 / 16 - 0.0105, 0.001, 21, 21);
+    assert.equal(mask[10 * 21 + 10], 255);
+    assert.equal(sample(0), -2);
+    assert.ok(elev.every(value => value === 500));
+});

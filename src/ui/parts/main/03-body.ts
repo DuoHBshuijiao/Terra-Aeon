@@ -120,7 +120,7 @@ interface Window {
         const line = (pts: any, color: any, width: any, dash?: any) => {
             if (pts.length < 2)
                 return;
-            const path: any = new Path2D();
+            const path = new Path2D() as Path2D & { west: number; east: number };
             G.MapView.traceLine(path, pts.flat(), W);
             c.save();
             for (const k of mv.lineCopies(path.west, path.east)) {
@@ -1014,6 +1014,13 @@ interface Window {
         if (appMain.isBuiltinEarth()) rec['builtin'] = true;
         const next = [rec, ...list.filter((w: { key?: string; engineVersion?: string; rulesVersion?: string | number }) => (w.key !== key && w.key !== replacesKey) || !currentRecord(w))];
         appMain._lastSaveSucceeded = rec['builtin'] ? await G.WorldStore.saveEarth(rec, earthArchive).catch((error: Error) => { toastMain('地球存档保存失败：' + error.message, 9000); return false; }) : await storeSaved(next);
+        if (appMain._lastSaveSucceeded && worker) {
+            try { await call('flushMeso', {}); }
+            catch (error) {
+                appMain._lastSaveSucceeded = false;
+                toastMain('局部河床保存失败：' + String(error), 9000);
+            }
+        }
         if (appMain._lastSaveSucceeded && G.WorldRepository) {
             try {
                 await G.WorldRepository.mirrorRecords(loadSaved(), 'save');
@@ -1452,9 +1459,9 @@ interface Window {
         const cur = appMain.state ? G.Config.encode(appMain.state) : null, mi = mainDollar('menuFile');
         if (mi) {
             if (!cur)
-                mi.textContent = '设置 + 改名 + 标记，打开时重新推演';
+                mi.textContent = '设置 + 改名 + 标记，重新推演局部河床';
             else
-                fileInfo(cur).then((n: any) => { mi.textContent = n ? `更新「${n}」` : canPick() ? '首次保存时选择位置' : '设置 + 改名 + 标记，打开时重新推演'; });
+                fileInfo(cur).then((n: any) => { mi.textContent = n ? `更新「${n}」` : canPick() ? '首次保存时选择位置' : '设置 + 改名 + 标记，重新推演局部河床'; });
         }
     }
     appMain.renderFileInfo = renderFileInfo;

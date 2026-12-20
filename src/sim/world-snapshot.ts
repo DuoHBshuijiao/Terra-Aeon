@@ -10,6 +10,8 @@ interface SnapshotMilitary {
 }
 
 interface SnapshotRoot {
+    meso?: unknown;
+    fromWorldPack?: boolean;
     P?: object;
     cacheWarning?: string;
     terrain?: unknown;
@@ -77,6 +79,10 @@ interface EncodedGraphPayload {
 }
 
 interface WorldSnapshotApi {
+    restoreMeso(signature: string, owner: object): Promise<void>;
+    bindMeso(signature: string, owner: object): void;
+    markMeso(owner: object): void;
+    flushMeso(owner: object): Promise<void>;
     readGenerated(signature: string, width: number, height: number, soloRolls?: Record<string, number>): Promise<SnapshotRoot | null>;
     saveTerrain(signature: string, terrain: object, projectedDisplay?: unknown): Promise<void>;
     save(signature: string, world: SnapshotRoot): Promise<void>;
@@ -445,7 +451,7 @@ type SnapshotArrayCtor = new (buffer: ArrayBuffer) => ArrayBufferView;
         async function process(lane: number, blob: Blob): Promise<Blob | ArrayBuffer> {
             if (!parallel || pool[lane] === null) return local(blob);
             try {
-                const worker = pool[lane] ??= new Worker('/engine/core/snapshot-codec.js?build=1711r21');
+                const worker = pool[lane] ??= new Worker('/engine/core/snapshot-codec.js?build=1711r23');
                 return await new Promise<Blob | ArrayBuffer>((resolve, reject) => {
                     const timer = setTimeout(reject, 30000);
                     worker.onmessage = (event: MessageEvent<unknown>) => {
@@ -653,9 +659,12 @@ type SnapshotArrayCtor = new (buffer: ArrayBuffer) => ArrayBufferView;
         return world;
     }
 
+    // River arrays are immutable after publication. Reuse compressed blocks on later local saves.
+    const compressedRivers = new WeakMap<ArrayBufferView, Blob>();
     async function buildParts(world: SnapshotRoot, mode: 'local' | 'portable', options?: SnapshotSerializeOptions): Promise<SnapshotParts> {
         const mil = world.Hc?.Pol?.military;
         const root: Record<string, unknown> = { K: world.K, Cl: world.Cl, Hy: world.Hy, Cv: world.Cv, historyCv: world.historyCv, Hc: world.Hc, generationMs: world.generationMs };
+        if (world.meso !== undefined) root['meso'] = world.meso;
         if (world.M !== undefined) root['M'] = world.M;
         if (world.terrain !== undefined) root['terrain'] = world.terrain;
         if (world.projectedDisplay !== undefined) root['projectedDisplay'] = world.projectedDisplay;
@@ -723,7 +732,11 @@ type SnapshotArrayCtor = new (buffer: ArrayBuffer) => ArrayBufferView;
         for (let i = 0; i < Math.max(arrays.length, archiveTasks.length); i++) {
             const value = arrays[i], task = archiveTasks[i];
             if (value) jobs.push(async gzip => {
-                packed[i] = { type: value.constructor.name, bytes: await gzip(new Blob([value as BlobPart])) };
+                const reusable = mode === 'local' && !!world.meso;
+                const cached = reusable ? compressedRivers.get(value) : undefined;
+                const bytes = cached ?? await gzip(new Blob([value as BlobPart]));
+                if (reusable && !cached) compressedRivers.set(value, bytes);
+                packed[i] = { type: value.constructor.name, bytes };
             });
             if (task) jobs.push(async gzip => {
                 task.chunks[task.index] = await gzip(new Blob([JSON.stringify(task.slice)]));
@@ -764,7 +777,63 @@ type SnapshotArrayCtor = new (buffer: ArrayBuffer) => ArrayBufferView;
         return materialize(decodeGraph(parts.bodyEncoded), parts.packed, parts.archives);
     }
 
+    // 近景通常在基础快照提交之后才生成。按水文对象绑定，切换世界后旧任务仍只写原签名。
+    const mesoSuffix = '|meso-v1';
+    interface MesoWrite {
+        key: string;
+        dirty: boolean;
+        pending?: Promise<void>;
+        timer?: ReturnType<typeof setTimeout>;
+    }
+    const mesoWrites = new WeakMap<object, MesoWrite>();
+    const dirtyOwners = new Map<string, object>();
+    const mesoQueues = new Map<string, Promise<void>>();
+    function bindMeso(signature: string, owner: object): void {
+        if (mesoWrites.get(owner)?.key !== signature + mesoSuffix)
+            mesoWrites.set(owner, { key: signature + mesoSuffix, dirty: false });
+    }
+    function markMeso(owner: object): void {
+        const state = mesoWrites.get(owner);
+        if (!state) return;
+        const previous = dirtyOwners.get(state.key);
+        if (previous && previous !== owner) {
+            const old = mesoWrites.get(previous);
+            if (old?.timer) clearTimeout(old.timer);
+            mesoWrites.delete(previous);
+        }
+        dirtyOwners.set(state.key, owner);
+        state.dirty = true;
+        if (!state.timer) state.timer = setTimeout(() => {
+            void flushMeso(owner).catch(error => console.warn('河床快照写入失败', error));
+        }, 350);
+    }
+    async function flushMeso(owner: object): Promise<void> {
+        const state = mesoWrites.get(owner);
+        if (!state) return;
+        if (state.timer) clearTimeout(state.timer);
+        delete state.timer;
+        if (!state.dirty) return state.pending;
+        dirtyOwners.delete(state.key);
+        state.dirty = false;
+        const key = state.key;
+        const write = (mesoQueues.get(key) ?? Promise.resolve()).catch(() => undefined)
+            .then(() => save(key, { meso: 'meso' in owner ? owner.meso : null }));
+        state.pending = write;
+        mesoQueues.set(key, write);
+        try { await write; }
+        catch (error) { state.dirty = true; throw error; }
+        finally {
+            if (mesoQueues.get(key) === write) mesoQueues.delete(key);
+            if (state.pending === write) delete state.pending;
+        }
+    }
+
     async function save(signature: string, world: SnapshotRoot): Promise<void> {
+        if (world.Hy && typeof world.Hy === 'object') {
+            bindMeso(signature, world.Hy);
+            if ('meso' in world.Hy || world.fromWorldPack) markMeso(world.Hy);
+            await flushMeso(world.Hy);
+        }
         const { body, packed, archives, compressedBody } = await buildParts(world, 'local');
         if (compressedBody) {
             const ok = await saveNative(signature, compressedBody, packed, archives).catch(() => false);
@@ -797,12 +866,23 @@ type SnapshotArrayCtor = new (buffer: ArrayBuffer) => ArrayBufferView;
         return save(signature + terrainSuffix, payload);
     }
 
+    async function restoreMeso(signature: string, owner: object): Promise<void> {
+        bindMeso(signature, owner);
+        const key = signature + mesoSuffix;
+        const previous = dirtyOwners.get(key);
+        if (previous) await flushMeso(previous);
+        await mesoQueues.get(key)?.catch(() => undefined);
+        const layer = await read(key).catch(() => null);
+        if (layer?.meso) Object.assign(owner, { meso: layer.meso });
+    }
+
     async function readGenerated(signature: string, width: number, height: number, soloRolls?: Record<string, number>): Promise<SnapshotRoot | null> {
         const lookup = (key: string) => read(key).catch(() => null);
         // 早期构建额外附加单专题重摇计数。只接受与当前配置精确匹配的旧键。
         const [current, extra] = await Promise.all([lookup(signature), lookup(signature + terrainSuffix)]);
         const base = current ?? await lookup(signature + '|' + JSON.stringify(soloRolls || {}));
         if (!base) return null;
+        if (base.Hy && typeof base.Hy === 'object') await restoreMeso(signature, base.Hy);
         const p = extra?.terrain;
         if (p && typeof p === 'object' && 'W' in p && p.W === width && 'H' in p && p.H === height &&
             'elev' in p && p.elev instanceof Float32Array && p.elev.length === width * height &&
@@ -817,7 +897,16 @@ type SnapshotArrayCtor = new (buffer: ArrayBuffer) => ArrayBufferView;
     }
 
     async function remove(signature: string): Promise<void> {
-        await Promise.all([removeOne(signature), removeOne(signature + terrainSuffix)]);
+        const key = signature + mesoSuffix;
+        const owner = dirtyOwners.get(key);
+        if (owner) {
+            const state = mesoWrites.get(owner);
+            if (state?.timer) clearTimeout(state.timer);
+            mesoWrites.delete(owner);
+            dirtyOwners.delete(key);
+        }
+        await mesoQueues.get(key)?.catch(() => undefined);
+        await Promise.all([removeOne(signature), removeOne(signature + terrainSuffix), removeOne(signature + mesoSuffix)]);
     }
 
     async function removeOne(signature: string): Promise<void> {
@@ -896,7 +985,7 @@ type SnapshotArrayCtor = new (buffer: ArrayBuffer) => ArrayBufferView;
     }
 
     const api: WorldSnapshotApi = {
-        save, read, readGenerated, saveTerrain, remove, history, registerHistory, archiveStats, fingerprint, serialize, deserialize,
+        restoreMeso, bindMeso, markMeso, flushMeso, save, read, readGenerated, saveTerrain, remove, history, registerHistory, archiveStats, fingerprint, serialize, deserialize,
         _internal: { eachLimit, hydrateArraysInPlace }
     };
     G.WorldSnapshot = api;

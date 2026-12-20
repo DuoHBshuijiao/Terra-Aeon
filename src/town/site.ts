@@ -351,7 +351,7 @@
   function ensureTownPathKernel() {
     townPathReady ??= (async () => {
       try {
-        const wasmUrl = new URL('../app/terrain-analysis.wasm?build=1711r21', self.location.href);
+        const wasmUrl = new URL('../app/terrain-analysis.wasm?build=1711r23', self.location.href);
         const res = await fetch(wasmUrl);
         if (!res.ok) throw new Error('WASM HTTP ' + res.status);
         let loaded: WebAssembly.WebAssemblyInstantiatedSource | undefined;
@@ -418,7 +418,7 @@
   if (typeof self !== 'undefined') (self as any).TownPathKernel = { astar, dijkstra, buildCost, terrainPrep, bindTerrainPrep, bindTerrainPrepFallback, bindTownPaths, bindTownPathsFallback, bindCostKernel, bindCostKernelFallback, ensureTownPathKernel };
   function astarJs(n: number, cost: any, start: number, goal: number, hScale: number, maxExpand: number = 4e5, canTraverse?: any) {
     const N = n * n, g = new Float32Array(N).fill(Infinity), from = new Int32Array(N).fill(-1), closed = new Uint8Array(N);
-    const heap: any[] = [], hf: any[] = [];
+    const heap: number[] = [], hf: number[] = [];
     const gi = goal % n, gj = goal / n | 0;
     const h = (k2: number) => {
       const i = k2 % n, j = k2 / n | 0, dx = Math.abs(i - gi), dy = Math.abs(j - gj);

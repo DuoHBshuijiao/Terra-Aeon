@@ -9,8 +9,8 @@ declare const edit: any;
             const inputLakeField = waterRen?.inputLakes || inputLakesRen;
             const s = req.s, lightKm = s * cellKmRen;
             const lightRadius = req.topic === 'terrain' && !req.preview && !edit && !faithful && !surveyedRen &&
-                !PRen.surveyedRelief && req.aux?.elev !== false && lightKm < 0.45 && s < 0.9 && ensureMeso()
-                ? Math.min(18, Math.ceil(0.55 / lightKm)) : 0;
+                !PRen.surveyedRelief && req.aux?.elev !== false && lightKm < 2.5 && s < 0.9 && ensureMeso()
+                ? Math.min(18, Math.max(2, Math.round(1.35 / lightKm))) : 0;
             const pad = Math.max(req.pad || 0, lightRadius ? 2*lightRadius+1 : 0), w = req.w + 2 * pad, hRen = req.h + 2 * pad, x0 = req.x0 - pad * s, y0 = req.y0 - pad * s;
             const { topic, season = 0, aux = {}, transparentWater } = req;
             const transparentSea = transparentWater?.sea === true, transparentLakes = transparentWater?.lakes === true;
@@ -49,8 +49,8 @@ declare const edit: any;
             const octsProx: Float32Array | null = octs && !surveyedRen && !wind ? (fastCoast || G.Noise.coastProx(marine, WRen, HRen)) : null;
             // 湖泊分级显示：全图只画大湖（≥ 40 格），区域级 ≥ 8 格，再放大全部
             const zr0 = WRen / (s * 1400), minLake = zr0 < 2.5 ? 40 : zr0 < 7 ? 8 : 0;
-            const lakeVis = waterRen?.view || (LREL ? LAKE_VIEW : minLake ? ((lakeMasks as any)[minLake] || ((lakeMasks as any)[minLake] = hideLakes(minLake))) : LAKE_VIEW);
-            const LR = aux.lakes !== false ? waterRen?.rel || (LREL && minLake ? ((lakeRels as any)[minLake] || ((lakeRels as any)[minLake] = hideRel(minLake))) : LREL) : null;
+            const lakeVis = waterRen?.view || (LREL ? LAKE_VIEW : minLake ? (lakeMasks[minLake] || (lakeMasks[minLake] = hideLakes(minLake))) : LAKE_VIEW);
+            const LR = aux.lakes !== false ? waterRen?.rel || (LREL && minLake ? (lakeRels[minLake] || (lakeRels[minLake] = hideRel(minLake))) : LREL) : null;
             if (LR && waterRen?.rel && waterRen.lakeNear)
                 G.Noise.setLakeNear(LR, waterRen.lakeNear);
             const hasPhysicalLakes = !!(inputLakeField && aux.lakes !== false);
@@ -59,7 +59,7 @@ declare const edit: any;
             // fast terrain bands for firstFrame, and a renderer-scoped LRU cache for zoomed-in tiles.
             let terrainBand: SurfaceTileEntry | undefined, bandKey = '', tileKey = '';
             const firstFrame = !edit && req.sharpOverview && req.firstFrame;
-            const cacheableTile = !edit && !wind && !firstFrame && detail && w <= 264 && hRen <= 264;
+            const cacheableTile = !edit && !wind && !firstFrame && detail && req.w <= 256 && req.h <= 256 && pad <= 37;
             if (firstFrame) {
                 const g = firstFrame, key = [g.x0, g.y0, g.s, g.w, g.h, pad, aux.lakes !== false].join('/');
                 if (firstFrameTerrain?.key !== key) firstFrameTerrain = { key, bands: new Map(), bytes: 0 };
@@ -281,8 +281,19 @@ declare const edit: any;
             const lx = -0.5, ly = -0.5, lz = 0.7071, lx2 = 0.34, ly2 = -0.68, lz2 = 0.6495, Z = 12 * Math.pow(Math.min(1, Math.max(0.04, s)), 0.6) * (aux.relief || 1);
             const snowLineField: Float32Array | undefined = ClRen.snowLine;
             const pannField: Float32Array | undefined = ClRen.Pann;
+            // 只从最终显示高程取光照。外扩 2R+1 覆盖宽滤波及差分，也覆盖窄滤波和谷壁采样。
+            const nearRadius = Math.max(1, Math.floor(lightRadius / 4));
             const broadLight = lightRadius ? terrainLightField(er, w, hRen, lightRadius) : null;
-            const nearLight = lightRadius ? terrainLightField(er, w, hRen, Math.max(1, Math.round(lightRadius/4))) : null;
+            const nearLight = lightRadius ? terrainLightField(er, w, hRen, nearRadius) : null;
+            const reach = 2 * (lightRadius - nearRadius);
+            const lightBlend = reliefFade((2.5 - lightKm) / 2);
+            // 中景每像素已接近侵蚀子格，逐渐减弱局部反差，避免强化网格走向。
+            const closeLight = reliefFade((0.55 - lightKm) / 0.48);
+            const broadWeight = 0.46 + 0.11 * closeLight;
+            const fineBlend = reliefFade((0.10 - lightKm) / 0.075);
+            const soilDepth: Uint16Array | undefined = nearLight && fineBlend && aux.landform !== false &&
+                (world.soloSoil || (ClRen.koppen && ClRen.dryStress && ClRen.wetStress))
+                ? G.Soil.of(world).depth : undefined;
             const snowSlopeRetention = (deg: number): number => {
                 if (deg <= 15) return 1;
                 if (deg <= 30) return 1 - 0.10 * reliefFade((deg - 15) / 15);
@@ -423,7 +434,7 @@ declare const edit: any;
                         }
                         else if (topic === 'agri' || topic === 'habit' || topic === 'pop' || topic === 'veg') {
                             let v: number;
-                            const L = (RAMPS as any)[topic];
+                            const L = RAMPS[topic as keyof typeof RAMPS];
                             if (topic === 'veg')
                                 v = bilinR(ClRen.veg, gx, rpW, WRen) / 255;
                             else if (topic === 'pop') {
@@ -444,7 +455,7 @@ declare const edit: any;
                         }
                         else if (seasonal) {
                             const v = flowField ? bilinR(flowField, gx, rpC, cWRen) : topic === 'sprecip' ? bilinR(KRen.Ps[season], gx, rpC, cWRen) : temp;
-                            const L = (RAMPS as any)[topic];
+                            const L = RAMPS[topic as keyof typeof RAMPS];
                             const color = rampColor(L, v, acc);
                             r = color[0];
                             g = color[1];
@@ -487,6 +498,26 @@ declare const edit: any;
                             const curvM = e0 - 0.25 * (el + erR + eu + ed);
                             curv = Math.max(-1, Math.min(1, curvM / Math.max(35, cellM * 0.14)));
                         }
+                        // 对向的两侧高差相加，匀坡相消。四个方向分别取正凹度，避免斜谷被脊线抵消。
+                        let faceX = dzdx, faceY = dzdy, cavity = 0, ridge = 0, blend = 0;
+                        if (nearLight && broadLight && !polT && px >= reach && px < w-reach && py >= reach && py < hRen-reach) {
+                            blend = lightBlend * reliefFade(e / 160);
+                            const ax = (nearLight[o+1] - nearLight[o-1]) / (2000 * pxKmX);
+                            const ay = (nearLight[o+w] - nearLight[o-w]) / (2000 * pxKmY);
+                            const bx = (broadLight[o+1] - broadLight[o-1]) / (2000 * pxKmX);
+                            const by = (broadLight[o+w] - broadLight[o-w]) / (2000 * pxKmY);
+                            faceX += blend * (broadWeight * (bx - dzdx) + 0.28 * (ax - dzdx));
+                            faceY += blend * (broadWeight * (by - dzdy) + 0.28 * (ay - dzdy));
+                            const z = nearLight[o], v = reach * w, d = reach * pxKmY * 1000;
+                            const across = Math.max(0, nearLight[o-reach] + nearLight[o+reach] - 2*z) / cl;
+                            const along = Math.max(0, nearLight[o-v] + nearLight[o+v] - 2*z);
+                            const diagonal = (Math.max(0, nearLight[o-v-reach] + nearLight[o+v+reach] - 2*z) +
+                                Math.max(0, nearLight[o-v+reach] + nearLight[o+v-reach] - 2*z)) / Math.sqrt(1 + cl*cl);
+                            cavity = Math.tanh((across + along + diagonal) / (0.52 * d));
+                            ridge = Math.tanh((z - broadLight[o]) / Math.max(6, lightKm * lightRadius * 38));
+                            curv += blend * (ridge - curv);
+                            warmAspect += blend * (-faceY * sinLat / Math.sqrt(1 + faceX*faceX + faceY*faceY) - warmAspect);
+                        }
                         // L1 气流与沉积调制（若已初始化地貌控制场）
                         let windSnowShift = 0, plainCalm = 1;
                         const gp08 = ensureGeomorph();
@@ -512,18 +543,19 @@ declare const edit: any;
                                 if (Number.isFinite(sl)) {
                                     const effSL = sl + warmAspect * 750 + curv * 180 + windSnowShift;
                                     const relH = Math.max(0, e) - effSL;
-                                    if (amt > 0.34) {
-                                        // 终年积雪/冰川按最终高程相对有效雪线调制：深切河谷露出暗谷底，山脊保留清晰雪线
-                                        const cap = reliefFade((relH + 220) / 520);
-                                        amt = amt * (0.12 + 0.88 * cap) * (relH < -280 ? reliefFade((relH + 520) / 240) : 1);
-                                    } else if (relH > 0) {
-                                        // 湿润山区中局部抬升超过有效雪线的新峰顶可形成清晰雪帽；干旱裸岩高原不强行覆雪
-                                        const wetEnough = amt > 0.02 || (!pannField || bilinR(pannField, gx, rpW, WRen) > 120);
-                                        if (wetEnough) {
-                                            const localCap = 0.86 * reliefFade(relH / 320);
-                                            if (localCap > amt) amt = localCap;
-                                        }
-                                    }
+                                    const cap = reliefFade((relH + 220) / 520);
+                                    const persistent = amt * (0.12 + 0.88 * cap) * reliefFade((relH + 520) / 240);
+                                    const localCap = 0.86 * reliefFade(relH / 320);
+                                    const rain = localCap && pannField ? bilinR(pannField, gx, rpW, WRen) : 240;
+                                    const legacy = amt > 0.34 ? persistent
+                                        : amt > 0.02 || rain > 120 ? Math.max(amt, localCap) : amt;
+                                    if (blend) {
+                                        // 雪线两侧连续过渡，避免粗格雪量刚好越过分类阈值时切出直边。
+                                        const supply = Math.max(reliefFade(amt / 0.12), reliefFade((rain - 60) / 180));
+                                        const permanent = reliefFade((amt - 0.16) / 0.42);
+                                        const cover = Math.max(localCap * supply, amt + permanent * (persistent - amt));
+                                        amt = legacy + blend * (cover - legacy);
+                                    } else amt = legacy;
                                 }
                             }
                             if (amt > 0.01) {
@@ -548,22 +580,31 @@ declare const edit: any;
                             const mountainBoost = topic === 'terrain' && octs && !edit && pxKmY < 3 && ensureMeso()
                                 ? 1.5 * reliefFade(1-pxKmY/3) * reliefFade((e-1200)/2000) : 0;
                             const vertical = Z + (boost+mountainBoost) * (aux.relief || 1);
-                            let sx = dzdx * vertical, sy = dzdy * vertical, reliefShade = 0;
-                            if (broadLight && nearLight && px > 0 && px+1 < w && py > 0 && py+1 < hRen) {
-                                const mix = reliefFade(1-lightKm/0.45) * reliefFade(e/120);
-                                const gx = (0.39*(nearLight[o+1]-nearLight[o-1]) + 1.12*(broadLight[o+1]-broadLight[o-1]))/(2000*pxKmX);
-                                const gy = (0.39*(nearLight[o+w]-nearLight[o-w]) + 1.12*(broadLight[o+w]-broadLight[o-w]))/(2000*pxKmY);
-                                const gain = vertical * (1 + 1.75 / (1 + 150 * (gx*gx + gy*gy)));
-                                sx += mix * (gain*gx - 0.84*sx);
-                                sy += mix * (gain*gy - 0.84*sy);
-                                reliefShade = mix * 0.19 * Math.tanh((nearLight[o]-broadLight[o])/Math.max(18,lightKm*lightRadius*65));
+                            // 低坡度保留大坡面方向，陡坡限制垂直夸张，避免背光面整片触底。
+                            const slope = Math.sqrt(faceX*faceX + faceY*faceY);
+                            const strength = 0.32 + 0.68 * Math.max(plainCalm, reliefFade((e-500)/1800));
+                            const gain = vertical + blend * ((aux.relief || 1) * strength * (8 + 14 * closeLight) / (1 + (8 + 10 * closeLight) * slope) - vertical);
+                            const sx = faceX * gain, sy = faceY * gain;
+                            let reliefShade = blend * strength * (0.52 + 0.48 * closeLight) * (0.14 * ridge - 0.30 * cavity);
+                            // 裸岩只增强已有高程中的短波残差，深土、植被、积雪、沉积区共同抑制。
+                            if (soilDepth && nearLight && blend && slope > 0.035 && snowMix < 0.9) {
+                                const thin = 1 - reliefFade(bilinR(soilDepth, gx, rpW, WRen) / 65);
+                                const cover = ClRen.veg ? bilinR(ClRen.veg, gx, rpW, WRen) / 255 : 0;
+                                const bare = thin * (1-cover) * (1-snowMix) * plainCalm * reliefFade((slope-0.035)/0.15);
+                                reliefShade += blend * fineBlend * bare * 0.11 *
+                                    Math.tanh((e-nearLight[o]) / Math.max(0.6, cellM * nearRadius * 0.025));
                             }
-                            const nl = Math.sqrt(sx * sx + sy * sy + 1);
+                            // 近景降低光源仰角并同步缩小法线夸张，避免缓坡尚未过渡到陡坡就越过受光峰值。
+                            const nl = Math.sqrt((1 - 0.5 * blend) * (sx * sx + sy * sy) + 1);
                             const sh1 = ((-sx) * lx + (-sy) * ly + lz) / nl / lz;
                             const sh2 = ((-sx) * lx2 + (-sy) * ly2 + lz2) / nl / lz2;
                             const ao = curv < 0 ? 1 + curv * 0.12 : 1 + curv * 0.04;
                             let sh = (sh1 * 0.80 + sh2 * 0.20) * ao + reliefShade;
                             sh = 1 + (sh - 1) * (topic === 'terrain' ? SHK : compo ? 0.78 : 0.4 * SHK / 0.62);
+                            if (blend) {
+                                const range = sh > 1 ? SHMAX - 1 : 1 - SHMIN;
+                                if (range > 0) sh += blend * (1 + range * Math.tanh((sh-1)/range) - sh);
+                            }
                             if (sh < SHMIN)
                                 sh = SHMIN;
                             if (sh > SHMAX)
@@ -588,17 +629,28 @@ declare const edit: any;
                                 if (topic === 'terrain' && !polT && (edit || PRen.terrainImport?.editor || PRen.editedLakes))
                                     sh = reliefLight(sh, Math.max(r, g, b), e);
                                 if (snowMix > 0.01) {
-                                    if (sh < 1) {
-                                        const coolSh = (1 - sh) * snowMix;
-                                        r *= sh * (1 - 0.16 * coolSh);
-                                        g *= sh * (1 - 0.04 * coolSh);
-                                        b *= sh * (1 + 0.14 * coolSh);
+                                    const cool = Math.max(0, 1 - sh) * snowMix;
+                                    const warm = Math.max(0, sh - 1) * snowMix;
+                                    const rockSh = sh < 1 ? sh : 1 + (sh - 1) * (1 - snowMix);
+                                    const lit = Math.min(0.06, warm * 0.35);
+                                    const baseR = sh < 1 ? r * sh * (1 - 0.16 * cool) : Math.min(255, r * rockSh * (1 + lit * 1.15));
+                                    const baseG = sh < 1 ? g * sh * (1 - 0.04 * cool) : Math.min(254, g * rockSh * (1 + lit * 0.95));
+                                    const baseB = sh < 1 ? b * sh * (1 + 0.14 * cool) : Math.min(250, b * rockSh * (1 + lit * 0.45));
+                                    // 给雪面预留高光余量。按最亮通道压缩，保持三通道比例与受光坡折。
+                                    if (blend) {
+                                        const exposure = sh * (1 - 0.075 * snowMix);
+                                        const red = r * exposure * (1 - 0.14 * cool + 0.08 * warm);
+                                        const green = g * exposure * (1 - 0.03 * cool);
+                                        const blue = b * exposure * (1 + 0.13 * cool - 0.10 * warm);
+                                        const peak = Math.max(red, green, blue);
+                                        const scale = peak > 221 ? (221 - 34 * Math.expm1((221 - peak) / 34)) / peak : 1;
+                                        r = baseR + blend * (red * scale - baseR);
+                                        g = baseG + blend * (green * scale - baseG);
+                                        b = baseB + blend * (blue * scale - baseB);
                                     } else {
-                                        const rockSh = 1 + (sh - 1) * (1 - snowMix);
-                                        const litB = Math.min(0.06, (sh - 1) * snowMix * 0.35);
-                                        r = Math.min(255, r * rockSh * (1 + litB * 1.15));
-                                        g = Math.min(254, g * rockSh * (1 + litB * 0.95));
-                                        b = Math.min(250, b * rockSh * (1 + litB * 0.45));
+                                        r = baseR;
+                                        g = baseG;
+                                        b = baseB;
                                     }
                                 } else {
                                     r *= sh;
@@ -678,7 +730,7 @@ declare const edit: any;
                     else {
                         if (seasonal) {
                             const v = flowField ? bilinR(flowField, gx, rpC, cWRen) : topic === 'sprecip' ? bilinR(KRen.Ps[season], gx, rpC, cWRen) : temp;
-                            const L = (RAMPS as any)[topic];
+                            const L = RAMPS[topic as keyof typeof RAMPS];
                             const color = rampColor(L, v, acc);
                             r = color[0];
                             g = color[1];

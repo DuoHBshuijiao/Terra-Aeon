@@ -280,3 +280,74 @@ test("回归：大条目数（3000 分块）数据包采用零递归迭代解包
     assert.equal(out.world.Hc.Pol.military.campaigns.length, 192000);
     assert.equal(out.world.Hc.Pol.military.campaigns[191999], 191999);
 });
+
+test("M3.2: independently loaded full pack preserves curved channels, confluences and bank profiles", async () => {
+    const W = 32, H = 16, n = W * H;
+    const elev = Float32Array.from({ length: n }, (_, i) =>
+        8000 - 150 * (i % W) + 95 * Math.abs(Math.floor(i / W) - 8));
+    const down = new Int32Array(n).fill(-1), q = new Float32Array(n);
+    const port = 8 * W + 15;
+    down[port] = port + 1;
+    q[port] = 120;
+    const gp = { localRunoff: new Uint8Array(n).fill(190), aggradation: new Uint8Array(n).fill(180) };
+    function runtime() {
+        const sb = loadPack();
+        new Function("self", fs.readFileSync(path.join(root, "site/engine/core/meso-terrain.js"), "utf8"))(sb);
+        return sb;
+    }
+    const first = runtime(), second = runtime(), world = sampleWorld();
+    const encode = () => first.WorldPackage.encodeFull(world, META, CITIES, first.WorldSnapshot, OVERLAYS);
+    const before = await encode();
+    function explore(sb, owner, reverse, seed = 17) {
+        const mt = sb.MesoTerrain;
+        const cache = mt.createCache({ owner, W, H, elev, down, q, cellKm: 32, seed }, gp);
+        for (const x of reverse ? [22, 9] : [9, 22]) mt.sampleMeso(cache, x, 8);
+        const edges = new Map(), incoming = new Map();
+        let crossing = 0, curved = 0, joined = 0;
+        const profiles = [];
+        for (const { lines } of Object.values(owner.meso.blocks)) {
+            for (let j = 0; j < lines.length; j += 15) {
+                const [a, b] = lines.subarray(j, j + 2);
+                assert.ok(!edges.has(a));
+                edges.set(a, lines.slice(j, j + 15));
+                incoming.set(b, (incoming.get(b) || 0) + 1);
+                if (lines[j + 5] + lines[j + 13] !== 2 * lines[j + 9]) curved++;
+                for (const offset of [-0.65, -0.18, 0, 0.18, 0.65]) {
+                    profiles.push(mt.sampleMeso(cache, lines[j + 9] / 4096, (lines[j + 10] / 256 + offset) / 16).deltaH);
+                }
+            }
+        }
+        for (const line of edges.values()) {
+            const next = edges.get(line[1]);
+            if (!next) continue;
+            assert.equal((line[13] + W * 4096) % (W * 4096), next[5] % (W * 4096));
+            assert.equal(line[14], next[6]);
+            if (line[0] % 512 === 255 && line[1] % 512 === 256) {
+                crossing++;
+                if (incoming.get(line[1]) > 1) joined++;
+            }
+        }
+        console.log({ crossing, joined, curved, links: edges.size, merges: [...incoming.values()].filter(v => v > 1).length });
+        assert.ok(crossing && curved && joined);
+        assert.ok(profiles.some(value => value !== 0));
+        return { profiles, mask: mt.streamMask(cache, 15, 7, 0.005, 400, 500) };
+    }
+    const expected = explore(first, world.Hy, false);
+    const blob = await encode();
+    console.log('M3.2 package bytes', before.size, blob.size, blob.size - before.size);
+    assert.ok(expected.mask.some(Boolean));
+    const reversed = {};
+    assert.deepEqual(explore(second, reversed, true), expected);
+    for (const [id, block] of Object.entries(world.Hy.meso.blocks)) {
+        assert.deepEqual(reversed.meso.blocks[id].lines, block.lines);
+        assert.deepEqual(reversed.meso.blocks[id].ground, block.ground);
+    }
+    const imported = await second.WorldPackage.decodeFull(blob, second.WorldSnapshot);
+    for (const [id, block] of Object.entries(world.Hy.meso.blocks)) {
+        assert.deepEqual(imported.world.Hy.meso.blocks[id].lines, block.lines);
+        assert.deepEqual(imported.world.Hy.meso.blocks[id].ground, block.ground);
+    }
+    assert.deepEqual(explore(second, imported.world.Hy, true, 999), expected);
+    assert.deepEqual(explore(first, world.Hy, true), expected);
+    assert.equal((await encode()).size, blob.size);
+});

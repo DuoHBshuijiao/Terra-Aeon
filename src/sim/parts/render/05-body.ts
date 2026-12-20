@@ -121,14 +121,14 @@
             const gp = ensureGeomorph();
             const mt = G.MesoTerrain as {
                 createCache?: (
-                    w: { W: number; H: number; elev: Float32Array; seed?: number; cellKm?: number;
+                    w: { W: number; H: number; owner: object; elev: Float32Array; seed?: number; cellKm?: number;
                         qth?: number; erodibility?: Float32Array; lake?: Uint8Array; lakeLv?: Float32Array; down?: Int32Array; q?: Float32Array },
                     gp?: GeomorphFieldPack | null,
                     vk?: { near?: (gx: number, gy: number) => boolean; apply?: (gx: number, gy: number, e: number) => number } | null
                 ) => { readonly W: number; readonly H: number };
             } | undefined;
             mesoCache = gp && mt?.createCache
-                ? mt.createCache({ W: WRen, H: HRen, elev: elevDRen, seed: world.cfg.seed, cellKm: cellKmRen,
+                ? mt.createCache({ owner: HyRen, W: WRen, H: HRen, elev: elevDRen, seed: world.cfg.seed, cellKm: cellKmRen,
                     qth: HyRen.qth, erodibility: PRen.erodibility, lake: HyRen.lake, lakeLv: HyRen.lakeLv, down: HyRen.down, q: HyRen.q }, gp, valleys)
                 : null;
             return mesoCache;
@@ -752,7 +752,7 @@
             else if (name === 'dejureRoot' && Cv.dejureRootF && gw === WRen)
                 t.lab = Cv.dejureRootF;
             else if (FULL[name] && Cv.countryF && gw === WRen) { // 标签：省份图按省，其余按国；无国家的陆地区分名义宣称与荒野
-                const M = political().MF, toLab = name === 'province' ? ((m: any) => m) : topicOf;
+                const M = political().MF, toLab = name === 'province' ? ((m: number) => m) : topicOf;
                 t.lab = name === 'province' ? M : Int32Array.from(M, topicOf);
                 t.map = toLab;
             }

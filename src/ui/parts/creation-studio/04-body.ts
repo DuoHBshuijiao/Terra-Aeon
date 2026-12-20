@@ -396,7 +396,7 @@
             c = Math.min(c, P[k + 1]);
             e = Math.max(e, P[k + 1]);
         }
-        const inside = (x: any, y: any) => { let ins = false; for (let i = 0, j = P.length - 2; i < P.length; j = i, i += 2) {
+        const inside = (x: number, y: number) => { let ins = false; for (let i = 0, j = P.length - 2; i < P.length; j = i, i += 2) {
             const xi = P[i], yi = P[i + 1], xj = P[j], yj = P[j + 1];
             if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi)
                 ins = !ins;
@@ -1420,7 +1420,7 @@
     }
     function buildCoast(box?: number[] | null) {
         const st = S, d = doc(), rev = d.terrainRev, job = st.coastJob, B = terrainBase().T;
-        const worker = st.coastWorker = new Worker('app/creation-coast-worker.js?build=1711r21');
+        const worker = st.coastWorker = new Worker('app/creation-coast-worker.js?build=1711r23');
         worker.onmessage = (e: MessageEvent) => {
             worker.terminate();
             if (st.coastWorker === worker)

@@ -67,6 +67,12 @@
                     generateWor(m.cfg, post, m.terrainRaster, m.creation, m.current, m.creationFull, m.earthReference);
                 }
             }
+            else if (m.type === 'flushMeso') {
+                GWor.WorldSnapshot.flushMeso(world?.Hy).then(
+                    () => post({ type: m.type, id: m.id }),
+                    (error: unknown) => post({ type: 'error', requestType: m.type, id: m.id, message: String(error) })
+                );
+            }
             else if (m.type === 'soloReroll') {
                 if (!world)
                     throw Error('当前没有打开的世界');
@@ -77,7 +83,7 @@
                     world.cfg = m.cfg;
                     applySoloTopic(world, m.topic, m.count | 0, progress);
                 }
-                catch (err: any) {
+                catch (err: unknown) {
                     // 没算完就放回这张图原来的那一版，世界保持原样
                     world.cfg = prevCfg;
                     restoreSoloBackup(world, m.topic);
@@ -392,6 +398,11 @@
                     } else if (snapshotSignature && GWor.WorldSnapshot?.save) {
                         const magicCfg = cfg['magic'] as { enabled?: boolean; terrain?: boolean } | undefined;
                         if (!(magicCfg?.enabled && magicCfg.terrain) && !cfg['terrainInput'] && !cfg['creation'] && !cfg['humanEdit']) {
+                            const owner = nextWorld['Hy'];
+                            if (owner && typeof owner === 'object') {
+                                GWor.WorldSnapshot.bindMeso?.(snapshotSignature, owner);
+                                GWor.WorldSnapshot.markMeso?.(owner);
+                            }
                             pendingSave = () => GWor.WorldSnapshot.save(snapshotSignature, nextWorld);
                         }
                     }
