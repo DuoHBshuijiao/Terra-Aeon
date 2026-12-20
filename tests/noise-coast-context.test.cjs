@@ -80,3 +80,33 @@ test("setCoastScale in a private ctx also reaches the default ctx", () => {
     Noise.setCoastScale(24);
     assert.notEqual(at(), viaPrivateSet);
 });
+
+test('M4.1 steep coasts track the curved sea boundary without losing isolated land or straits', () => {
+    const N = loadNoise();
+    N.setCoastVersion(2);
+    const W = 48, H = 24;
+    const a = Float32Array.from({ length: W * H }, (_, i) => (i % W < 24 ? 800 : -800));
+    a[12 * W + 33] = 800;
+    a[12 * W + 10] = -800;
+    const shore = (x, y, view) => N.coastSurface(a, W, H, x, y, view);
+    const crossing = (y, view) => {
+        let lo = 23, hi = 25;
+        for (let k = 0; k < 16; k++) {
+            const x = (lo + hi) / 2;
+            if (shore(x, y, view) > 0) lo = x;
+            else hi = x;
+        }
+        return lo;
+    };
+    let spread = 0, error = 0;
+    for (let i = 0; i < 180; i++) {
+        const y = 3 + i / 10;
+        const x = crossing(y, true);
+        spread += Math.abs(x - 24);
+        error += Math.abs(x - crossing(y, false));
+        assert.ok(Math.abs(shore(-0.1, y, true) - shore(W - 0.1, y, true)) < 1e-6);
+    }
+    assert.ok(spread > 10 && error < spread * 0.6, JSON.stringify({ spread, error }));
+    assert.ok(shore(33.5, 12.5, true) > 0);
+    assert.ok(shore(10.5, 12.5, true) < 0);
+});

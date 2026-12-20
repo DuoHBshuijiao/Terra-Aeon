@@ -240,6 +240,55 @@
                     if (!(marineElev[y * WRen + (x + WRen) % WRen] > 0)) return false;
             return true;
         }
+        const naturalRelief = world.cfg.terrainV >= 2 && !world.cfg.earthReference && !world.cfg.terrainInput &&
+            !PRen.terrainImport && !PRen.editedLakes && !faithful && !surveyedRen && !PRen.surveyedRelief;
+        const ridgeWarp = naturalRelief ? G.Noise.simplex3(world.cfg.seed + 4751) : null;
+        // 沿等高线方向扩散两步，抹掉多格台阶的拐角。峰顶、谷底和无坡度处不扩散。
+        let ridgeField: Float32Array | undefined;
+        function roundedRidges(): Float32Array {
+            if (ridgeField) return ridgeField;
+            let src: Float32Array = elevDRen;
+            for (let pass = 0; pass < 2; pass++) {
+                const dst = src.slice();
+                for (let y = 1; y < HRen - 1; y++) for (let x = 0; x < WRen; x++) {
+                    const i = y * WRen + x, z = src[i];
+                    if (z <= 450 || HyRen.lake?.[i]) continue;
+                    const l = x ? i - 1 : i + WRen - 1, r = x + 1 < WRen ? i + 1 : i + 1 - WRen;
+                    const w = src[l], east = src[r], n = src[i - WRen], s = src[i + WRen];
+                    if (z > Math.max(w, east, n, s) || z < Math.min(w, east, n, s)) continue;
+                    // 对角邻格也参与估计法线，避免阶梯边缘的梯度只指向横轴或纵轴。
+                    const dx = (2*(east-w) + src[r-WRen] + src[r+WRen] - src[l-WRen] - src[l+WRen]) / 8;
+                    const dy = (2*(s-n) + src[l+WRen] + src[r+WRen] - src[l-WRen] - src[r-WRen]) / 8;
+                    const cross = (src[r + WRen] - src[r - WRen] - src[l + WRen] + src[l - WRen]) / 4;
+                    // 沿单位切向 (-dy, dx) 的二阶导数。正则项使近水平地表保持稳定。
+                    const bend = (dy * dy * (w + east - 2*z) + dx * dx * (n + s - 2*z) - 2*dx*dy*cross)
+                        / (dx * dx + dy * dy + 250 * 250);
+                    dst[i] = Math.max(Math.min(w, east, n, s), Math.min(Math.max(w, east, n, s), z + 0.23 * bend));
+                }
+                src = dst;
+            }
+            ridgeField = src;
+            return src;
+        }
+        // 在球面上扰动粗格高程的取样位置。只叠加差值，保留岸坡收口、湖面与后续河槽下切。
+        function ridgeOffset(gx: number, gy: number, km: number, e: number): number {
+            if (!ridgeWarp || e <= 450) return 0;
+            const r = WRen / (2 * Math.PI), lon = gx / r, lat = Math.PI * (0.5 - gy / HRen);
+            const c = Math.cos(lat), x = r * c * Math.cos(lon), y = r * c * Math.sin(lon), z = r * Math.sin(lat);
+            const dx = 0.95 * ridgeWarp(x * .12, y * .12, z * .12) + 0.34 * ridgeWarp(x * .36, y * .36, z * .36);
+            const dy = 0.95 * ridgeWarp(x * .12 + 19, y * .12, z * .12) + 0.34 * ridgeWarp(x * .36, y * .36 + 7, z * .36);
+            // 沿原方向柔和限幅，避免窄脊跨过半格后改变相邻山谷的位置。
+            const distance = Math.sqrt(dx * dx + dy * dy);
+            const scale = distance > 0.25 ? (0.25 + 0.13 * Math.tanh((distance - 0.25) / 0.13)) / distance : 1;
+            const u = gx + dx * scale, v = gy + dy * scale * Math.min(1, 4 * c);
+            const raw = G.Noise.surfaceRaw(elevDRen, WRen, HRen, u, v);
+            const round = G.Noise.bspline(roundedRidges(), WRen, HRen, u, v);
+            const base = G.Noise.surfaceRaw(elevDRen, WRen, HRen, gx, gy);
+            // 陡坡上固定的米数上限会把等高线钉回格边。随高程放宽上限，保留低山的保护。
+            const limit = 520 + 0.6 * Math.max(0, e - 1000);
+            return limit * Math.tanh((raw + 0.88 * (round - raw) - base) / limit) *
+                reliefFade((e - 450) / 1200) * reliefFade((12 - km) / 6);
+        }
         function uplandHeight(gx: number, gy: number, km: number, e: number, floor: number, strength: number): number {
             if (km >= 12 || e <= floor + 2 || faithful || surveyedRen || PRen.surveyedRelief) return e;
             const x = (gx - Math.floor(gx / WRen) * WRen) * cellKmRen, y = gy * cellKmRen;
@@ -352,7 +401,7 @@
                 }
             }
             const headroom = e - floor;
-            let delta = ((d * scale + fanDelta) * (1 - serial) + mesoDelta + duneDelta) * strength * reliefFade(headroom / 130);
+            let delta = (ridgeOffset(gx, gy, km, e) * bedrockMask + (d * scale + fanDelta) * (1 - serial) + mesoDelta + duneDelta) * strength * reliefFade(headroom / 130);
             if (delta > 0) {
                 const capBlend = reliefFade((e - 4600) / 1200);
                 if (capBlend > 0) {
@@ -792,7 +841,7 @@
                 }
             }
             {
-                const qq: any[] = [], nb4 = (f: number, fn: any) => { const y = (f / WRen) | 0, x = f - y * WRen; if (y > 0)
+                const qq: number[] = [], nb4 = (f: number, fn: any) => { const y = (f / WRen) | 0, x = f - y * WRen; if (y > 0)
                     fn(f - WRen); if (y < HRen - 1)
                     fn(f + WRen); fn(y * WRen + (x + 1) % WRen); fn(y * WRen + (x - 1 + WRen) % WRen); };
                 const ok = (m: number) => m !== -2 && m !== -4 && m !== NEED;
@@ -819,7 +868,7 @@
             // 填色用的标签：湖面格也带上最近的陆上政区（低缩放时小湖隐去、显示为陆地，也不会露出空白）；界线仍用 M
             const MF = Int32Array.from(M);
             {
-                const qq: any[] = [];
+                const qq: number[] = [];
                 for (let f = 0; f < WRen * HRen; f++)
                     if (MF[f] === -2 && HyRen.lake[f]) {
                         const y = (f / WRen) | 0, x = f - y * WRen;

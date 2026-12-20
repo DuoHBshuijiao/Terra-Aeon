@@ -51,7 +51,7 @@ interface MapImportScope {
     }
     function html(st: any) {
         const d = state(st), m = d.input, accept = 'image/png,image/jpeg,image/webp,image/bmp,.png,.jpg,.jpeg,.webp,.bmp';
-        const slider = (key: string, label: any, min: any, max: any, step: any, value: any, out: any, note: any, outAttr: any) => `<div class="mi-slider"><label><span>${label}</span><input data-map-key="${key}" type="range" min="${min}" max="${max}" step="${step}" value="${value}"><b ${outAttr}>${out}</b></label><small${key === 'intervention' ? ' data-map-level' : ''}>${note}</small></div>`;
+        const slider = (key: string, label: string, min: number, max: number, step: number, value: any, out: any, note: any, outAttr: any) => `<div class="mi-slider"><label><span>${label}</span><input data-map-key="${key}" type="range" min="${min}" max="${max}" step="${step}" value="${value}"><b ${outAttr}>${out}</b></label><small${key === 'intervention' ? ' data-map-level' : ''}>${note}</small></div>`;
         return `<div class="q mi-wrap" data-map-import aria-busy="${d.pending}">
       <label class="mi-drop${m ? ' has' : ''}${d.pending ? ' busy' : ''}"><input data-map-file type="file" accept="${accept}" aria-label="${m || d.pending ? '更换世界地图图片' : '上传世界地图图片'}">
         <svg viewBox="0 0 48 48"><rect x="6" y="10" width="36" height="28" rx="4"/><path d="M6 32l10-10 8 7 6-5 12 9"/><circle cx="33" cy="18" r="3"/></svg>
@@ -78,7 +78,7 @@ interface MapImportScope {
         if (!(file instanceof Blob) || !file.size || file.size > 128 * 1024 * 1024)
             return Promise.reject(new Error('请选择 128 MB 以内的图片。'));
         return new Promise<any>((resolve, reject) => {
-            const worker = new Worker('app/image-import-worker.js?build=1711r23');
+            const worker = new Worker('app/image-import-worker.js?build=1711r25');
             let finished = false;
             const done = (error?: unknown, value?: unknown) => { if (finished)
                 return; finished = true; worker.terminate(); signal?.removeEventListener('abort', abort); error ? reject(error) : resolve(value); };

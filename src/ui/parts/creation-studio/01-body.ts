@@ -57,7 +57,7 @@
         return bytes; const s = new Blob([bytes]).stream().pipeThrough(new CompressionStream('gzip')); return new Uint8Array(await new Response(s).arrayBuffer()); }
     function gzipDraft(doc: { [key: string]: unknown }): Promise<{ bytes: Uint8Array<ArrayBuffer>; land: number }> {
         return new Promise((resolve, reject) => {
-            const worker = new Worker('app/creation-save-worker.js?build=1711r23');
+            const worker = new Worker('app/creation-save-worker.js?build=1711r25');
             const done = <T>(fn: (v: T) => void, value: T) => { worker.terminate(); fn(value); };
             worker.onmessage = e => e.data?.error ? done(reject, new Error(e.data.error)) : done(resolve, { bytes: new Uint8Array(e.data.bytes), land: e.data.land });
             worker.onerror = e => done(reject, new Error(e.message || '草稿压缩失败'));
@@ -402,7 +402,7 @@
             return found;
         }
         const settled = !S.stroke && S.lakePreviewRev === doc().terrainRev;
-        function cellDepth(i: any, h: any) {
+        function cellDepth(i: number, h: number) {
             const d = live?.depth.get(i);
             if (d !== undefined) return d;
             if (water && settled) return water.lake[i] ? water.depth[i] : -1;

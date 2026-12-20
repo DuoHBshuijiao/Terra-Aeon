@@ -1,4 +1,11 @@
-declare const edit: any;
+declare const edit: {
+    physical?: Float32Array; display?: Float32Array; marine?: Float32Array; sea?: Float32Array; open?: Float32Array;
+    water?: {
+        outlineLakes?: Uint8Array; lake?: Uint8Array; wetSoft?: Float32Array; deltaSoft?: Float32Array;
+        inputLakes?: Uint8Array; lakeLv?: Float32Array; depth?: Float32Array; view?: Float32Array;
+        rel?: Float32Array; lakeNear?: Uint8Array;
+    };
+} | undefined;
             G.Noise.setCoastVersion(coastV);
             const elevRenB = edit?.physical || PRen.elev, elevDRenB = edit?.display || HyRen.dispElev || PRen.elev;
             const marine = edit?.marine || (edit ? elevRenB : marineElev);
@@ -279,6 +286,7 @@ declare const edit: any;
             }
             const outRen = new Uint8ClampedArray(w * hRen * 4), surfaceRen = req.surfaceMask ? new Uint8ClampedArray(w * hRen * 4) : null;
             const lx = -0.5, ly = -0.5, lz = 0.7071, lx2 = 0.34, ly2 = -0.68, lz2 = 0.6495, Z = 12 * Math.pow(Math.min(1, Math.max(0.04, s)), 0.6) * (aux.relief || 1);
+            const smoothSnow = naturalRelief && !edit;
             const snowLineField: Float32Array | undefined = ClRen.snowLine;
             const pannField: Float32Array | undefined = ClRen.Pann;
             // 只从最终显示高程取光照。外扩 2R+1 覆盖宽滤波及差分，也覆盖窄滤波和谷壁采样。
@@ -533,13 +541,16 @@ declare const edit: any;
                         if (aux.snow) {
                             let amt: number;
                             if (seasonal) {
-                                amt = Math.max(bilinR(ClRen.snow, gx, rpW, WRen) >= 1.5 ? 0.86 : 0, 0.34 * Math.min(1, Math.max(0, (-1 - temp) / 4)));
+                                const winter = smoothSnow
+                                    ? reliefFade(G.Noise.bspline(ClRen.snow, WRen, HRen, gx, gy) - 1)
+                                    : Number(bilinR(ClRen.snow, gx, rpW, WRen) >= 1.5);
+                                amt = Math.max(0.86 * winter, 0.34 * Math.min(1, Math.max(0, (-1 - temp) / 4)));
                             }
                             else {
-                                amt = bilinR(snowField, gx, rpW, WRen);
+                                amt = smoothSnow ? G.Noise.bspline(snowField, WRen, HRen, gx, gy) : bilinR(snowField, gx, rpW, WRen);
                             }
                             if (snowLineField) {
-                                const sl = bilinR(snowLineField, gx, rpW, WRen);
+                                const sl = smoothSnow ? G.Noise.bspline(snowLineField, WRen, HRen, gx, gy) : bilinR(snowLineField, gx, rpW, WRen);
                                 if (Number.isFinite(sl)) {
                                     const effSL = sl + warmAspect * 750 + curv * 180 + windSnowShift;
                                     const relH = Math.max(0, e) - effSL;
@@ -549,12 +560,12 @@ declare const edit: any;
                                     const rain = localCap && pannField ? bilinR(pannField, gx, rpW, WRen) : 240;
                                     const legacy = amt > 0.34 ? persistent
                                         : amt > 0.02 || rain > 120 ? Math.max(amt, localCap) : amt;
-                                    if (blend) {
+                                    if (smoothSnow || blend) {
                                         // 雪线两侧连续过渡，避免粗格雪量刚好越过分类阈值时切出直边。
                                         const supply = Math.max(reliefFade(amt / 0.12), reliefFade((rain - 60) / 180));
                                         const permanent = reliefFade((amt - 0.16) / 0.42);
                                         const cover = Math.max(localCap * supply, amt + permanent * (persistent - amt));
-                                        amt = legacy + blend * (cover - legacy);
+                                        amt = smoothSnow ? cover : legacy + blend * (cover - legacy);
                                     } else amt = legacy;
                                 }
                             }
@@ -801,7 +812,7 @@ declare const edit: any;
                                 amt = 0.4 * Math.min(1, Math.max(0, (-1.5 - temp) / 3));
                             }
                             else
-                                amt = bilinR(snowField, gx, rpW, WRen);
+                                amt = smoothSnow ? G.Noise.bspline(snowField, WRen, HRen, gx, gy) : bilinR(snowField, gx, rpW, WRen);
                             if (amt > 0.01) {
                                 const a = Math.min(0.8, amt);
                                 r += (244 - r) * a;

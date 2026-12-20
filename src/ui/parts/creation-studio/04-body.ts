@@ -547,7 +547,7 @@
         push({ type: 'roadEdit', layer, before, after: C.snapshotRoadEdit(d, ids, layer) });
         changed('objects');
     }
-    function hoverInfo(x: any, y: any) {
+    function hoverInfo(x: number, y: number) {
         const el = document.getElementById('stHover');
         if (!el)
             return;
@@ -1420,7 +1420,7 @@
     }
     function buildCoast(box?: number[] | null) {
         const st = S, d = doc(), rev = d.terrainRev, job = st.coastJob, B = terrainBase().T;
-        const worker = st.coastWorker = new Worker('app/creation-coast-worker.js?build=1711r23');
+        const worker = st.coastWorker = new Worker('app/creation-coast-worker.js?build=1711r25');
         worker.onmessage = (e: MessageEvent) => {
             worker.terminate();
             if (st.coastWorker === worker)

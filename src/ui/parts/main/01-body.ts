@@ -210,7 +210,7 @@
         const d = appMain.data;
         if (!d || !d.countries)
             return;
-        d.countries.forEach((k: any, i: any) => {
+        d.countries.forEach((k: any, i: number) => {
             if (k._s0 === undefined) {
                 k._s0 = k.short;
                 k._n0 = k._orig !== undefined ? k._orig : k.name;
@@ -365,7 +365,7 @@
             toastMain(error.message, 9000);
     }
     function startWorker() {
-        worker = new Worker('core/worker.js?build=1711r23');
+        worker = new Worker('core/worker.js?build=1711r25');
         worker.onmessage = (e: MessageEvent) => onMsg(e.data);
         worker.onerror = (e: ErrorEvent) => failWorkerPending(new Error('推演线程失败：' + (e.message || '未知错误')));
         worker.onmessageerror = () => failWorkerPending(new Error('推演线程消息反序列化失败'));

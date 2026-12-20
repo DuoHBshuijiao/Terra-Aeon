@@ -276,3 +276,59 @@ test("M4: interpolated snow cover has no step at the old seasonal/permanent thre
         assert.ok(Math.abs(image[i] - image[i - 4]) <= 2, "coarse snow classes must not create a cliff");
     }
 });
+
+test('M4.1 breaks straight plateau edges and preserves point sampling across the longitude seam', () => {
+    const G = loadContext();
+    const world = makeWorld(2);
+    world.cfg.radius = 200;
+    const { W, elev } = world.P;
+    for (let i = 0; i < elev.length; i++) elev[i] = i % W < W / 2 ? 6200 : 3600;
+    world.Hy.lakeNear.fill(10);
+    world.Hy.lakeView.fill(0);
+    world.Hy.lakeRel.set(elev);
+    const before = elev.slice();
+    const R = G.Render.create(world);
+    const req = { x0: -0.5, y0: 4, s: 1 / 16, w: 16, h: 128, pad: 2, topic: 'terrain', field: 'height' };
+    const { height } = R.render(req);
+    const crossings = [];
+    for (let j = 0; j < req.h; j++) {
+        const row = height.subarray(j * req.w, (j + 1) * req.w);
+        crossings.push(row.findIndex(z => z > 4900));
+        const i = 7;
+        const point = R.sampleElev(W + req.x0 + (i + 0.5) * req.s, req.y0 + (j + 0.5) * req.s, req.s, 1);
+        assert.ok(Math.abs(row[i] - point) < 0.01);
+    }
+    assert.ok(Math.min(...crossings) > 0);
+    assert.ok(Math.max(...crossings) - Math.min(...crossings) >= 4, crossings.join(','));
+    assert.deepEqual(elev, before);
+});
+
+test('M4.1: a diagonal escarpment avoids repeated near-vertical and near-horizontal contour runs', () => {
+    const G = loadContext(), world = makeWorld(2);
+    world.cfg.radius = 200;
+    const { W, elev } = world.P;
+    for (let i = 0; i < elev.length; i++) elev[i] = i % W + 2 * Math.floor(i / W / 2) >= 22 ? 6700 : 1800;
+    world.Hy.lakeNear.fill(10);
+    world.Hy.lakeView.fill(0);
+    world.Hy.lakeRel.set(elev);
+    const R = G.Render.create(world);
+    const rows = [];
+    for (let j = 0; j < 320; j++) {
+        const y = 3 + j / 32;
+        let l = 23 - y - 3, r = 23 - y + 3;
+        for (let k = 0; k < 14; k++) {
+            const x = (l + r) / 2;
+            if (R.sampleElev(x, y, 1 / 32, 1) < 5300) l = x;
+            else r = x;
+        }
+        rows.push(l);
+    }
+    let flat = 0, jump = 0;
+    for (let i = 8; i < rows.length; i++) {
+        const slope = Math.abs(rows[i] - rows[i - 8]) * 4;
+        if (slope < 0.12) flat++;
+        if (slope > 3) jump++;
+    }
+    // 每隔四分之一格测一次等高线的水平位移，限制两类近轴向线段。
+    assert.ok(flat + jump < 65, JSON.stringify({ flat, jump }));
+});

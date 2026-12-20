@@ -74,7 +74,7 @@ interface CityMapCreateOptions {
         if (!workerFailed && typeof Worker === 'function') {
             try {
                 if (!worker) {
-                    worker = new Worker(new URL('assets/city-worker.js?build=1711r23', document.baseURI));
+                    worker = new Worker(new URL('assets/city-worker.js?build=1711r25', document.baseURI));
                     worker.onmessage = event => {
                         if (!event.data || typeof event.data !== 'object') return;
                         workerCrashCount = 0;
@@ -1189,7 +1189,7 @@ interface CityMapCreateOptions {
                 throw new Error('请先打开城市');
             if (typeof name !== 'string' || !name.trim())
                 throw new Error('名称不能为空');
-            const value = exportSnapshot(), matches = value.cityPlan.annotations.filter((feature: any) => String(feature.id) === String(id));
+            const value = exportSnapshot(), matches = value.cityPlan.annotations.filter((feature: { id: string | number }) => String(feature.id) === String(id));
             if (id === 'harbor' && value.recipe.harbor)
                 value.recipe.harbor.name = name.trim();
             else if (!matches.length)

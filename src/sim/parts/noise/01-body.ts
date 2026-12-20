@@ -495,7 +495,7 @@
         return v;
     }
     function coastClearance(A: any, W: number, H: number, x: number, y: number) { return shoreValue(A, W, H, x, y, true); }
-    function coastSurface(A: any, W: number, H: number, x: number, y: number, view: any) {
+    function coastSurface(A: ArrayLike<number>, W: number, H: number, x: number, y: number, view?: boolean) {
         const surveyed = CTX.surveyedShore.get(A);
         if (surveyed) {
             const coast = surveyed(x, y);
@@ -504,6 +504,13 @@
         const bank = shoreValue(A, W, H, x, y, view, view);
         if (!view || CTX.terrainBindings.has(A) || Math.abs(bank) >= 100)
             return bank;
+        // v2 陡岸校正和海陆符号共用同一弯曲坐标，避免原格网把岬角拉回直角。
+        const naturalCoast = sea2(A);
+        if (naturalCoast) {
+            const q = coastWarp2(A, W, H, x, y, SEA_WARP);
+            x = q[0];
+            y = q[1];
+        }
         const grade = terrainSurface(shoreGrade(A, W, H), W, H, x, y);
         if (grade <= 25)
             return bank;
@@ -511,8 +518,18 @@
         // 加入先插值再压缩的原高程；两者给出相同海陆判断处，显示与通行判定一致。
         const z = terrainSurface(A, W, H, x, y);
         const support = Math.min(1, (100 - Math.abs(bank)) / 20);
-        const mix = .85 * (1 - 25 / grade) * support * support * (3 - 2 * support);
-        return bank + (100 * Math.tanh(z / grade) - bank) * mix;
+        const mix = (naturalCoast ? .95 : .85) * (1 - 25 / grade) * support * support * (3 - 2 * support);
+        let target = 100 * Math.tanh(z / grade);
+        if (naturalCoast) {
+            // 宽岸用海陆占比消解粗格折角，低地不受相邻深海量级支配。
+            // 孤岛、狭湾周围同一侧占优，逐渐退出宽尺度平滑，保留局部岸线。
+            const p = bspline(coastProx(A, W, H), W, H, x, y);
+            const local = bspline(coastT(A), W, H, x, y);
+            const wide = Math.max(0, 1 - 3 * p * p);
+            const rounded = local + wide * (1.65 * p - local);
+            target += .89 * (100 * rounded - target);
+        }
+        return bank + (target - bank) * mix;
     }
     // 内陆低地（湖底、填平的海平面以下洼地，高程仅 1–2 m）：不夹值三次插值在两侧高地之间会下冲到 0 以下，
     // 冒出一块块“海水”（湖里的浅色斑、平原上带一圈等高线的小坑）。离真正的海超过 1.6 格的地方不可能是海：按到海格的距离抬回陆面（连续，不留接缝）

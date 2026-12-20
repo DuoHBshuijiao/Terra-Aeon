@@ -451,7 +451,7 @@ type SnapshotArrayCtor = new (buffer: ArrayBuffer) => ArrayBufferView;
         async function process(lane: number, blob: Blob): Promise<Blob | ArrayBuffer> {
             if (!parallel || pool[lane] === null) return local(blob);
             try {
-                const worker = pool[lane] ??= new Worker('/engine/core/snapshot-codec.js?build=1711r23');
+                const worker = pool[lane] ??= new Worker('/engine/core/snapshot-codec.js?build=1711r25');
                 return await new Promise<Blob | ArrayBuffer>((resolve, reject) => {
                     const timer = setTimeout(reject, 30000);
                     worker.onmessage = (event: MessageEvent<unknown>) => {
