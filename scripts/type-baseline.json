@@ -236,7 +236,7 @@
       "arrayAny": 1
     },
     "src/sim/parts/noise/02-body.ts": {
-      "colonAny": 15,
+      "colonAny": 14,
       "unionAny": 1,
       "genericAny": 2,
       "asAny": 6

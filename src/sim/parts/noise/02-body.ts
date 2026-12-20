@@ -1,14 +1,19 @@
-    function gridSD(S: any, W: number, H: number, x: number, y: number) {
+    function gridSD(S: ArrayLike<number>, W: number, H: number, x: number, y: number) {
         const sx0 = x - 0.5, sy0 = Math.min(H - 1.001, Math.max(0, y - 0.5)), sx = ((sx0 % W) + W) % W, xi = sx | 0, tx = sx - xi, xj = xi + 1 === W ? 0 : xi + 1, yi = sy0 | 0, ty = sy0 - yi, yj = Math.min(H - 1, yi + 1);
         return (S[yi * W + xi] * (1 - tx) + S[yi * W + xj] * tx) * (1 - ty) + (S[yj * W + xi] * (1 - tx) + S[yj * W + xj] * tx) * ty;
     }
     function buildCoastDT(A: any, W: number, H: number, tx: number, ty: number) {
-        const S = coastSD(A, W, H), cx0 = tx * DT_TILE - DT_MARGIN, cy0 = ty * DT_TILE - DT_MARGIN, span = DT_TILE + 2 * DT_MARGIN;
+        // EDT uses cos(latitude) for horizontal distances. Retain the full
+        // physical search radius even at the poleward edge of this tile.
+        const pole = Math.max(0, Math.min(ty*DT_TILE,H-(ty+1)*DT_TILE)-DT_MARGIN);
+        const cos = Math.max(0.15,Math.sin(Math.PI*pole/H));
+        const margin = Math.max(DT_MARGIN,Math.ceil(DT_MAX/cos)+0.5);
+        const S = coastSD(A, W, H), cx0 = tx * DT_TILE - margin, cy0 = ty * DT_TILE - margin, span = DT_TILE + 2 * margin;
         // 远离海岸的块不算（格网距离与显示岸线的差不超过一格半）
         let near = false;
         for (let y = Math.max(0, Math.floor(cy0) - 2); y < Math.min(H, cy0 + span + 2) && !near; y++)
             for (let x = Math.floor(cx0) - 2; x < cx0 + span + 2; x++)
-                if (Math.abs(S[y * W + ((x % W) + W) % W]) < DT_MARGIN + 2) {
+                if (Math.abs(S[y * W + ((x % W) + W) % W]) < margin + 2) {
                     near = true;
                     break;
                 }
@@ -39,9 +44,16 @@
             out.fill(any ? -DT_MAX : DT_MAX);
             return out;
         }
-        const rustOut = buildCoastDTRust(cv, n, m, cy0, H);
-        if (rustOut)
-            return rustOut;
+        const extra = (margin-DT_MARGIN)*DT_RES, full = m+2*extra;
+        const rustOut = buildCoastDTRust(cv, n, full, cy0, H);
+        if (rustOut) {
+            if (!extra) return rustOut;
+            for (let j=0;j<m;j++) {
+                const start = (j+extra)*full+extra;
+                out.set(rustOut.subarray(start,start+m),j*m);
+            }
+            return out;
+        }
         // 亚采样精度：紧挨岸线的采样点按与邻点的线性插值给出到零线的距离，再做两遍（陆→海、海→陆）得带符号距离
         // land=true：源为“紧挨岸线的陆地采样点”，各自带上到零线的亚采样距离（与邻点线性插值）；land=false 同理为海侧
         const seed = (land: boolean) => {
@@ -86,7 +98,7 @@
             }
             return f;
         };
-        const toSea = pass(seed(true)), toLand = pass(seed(false)), off = DT_MARGIN * DT_RES - 1;
+        const toSea = pass(seed(true)), toLand = pass(seed(false)), off = margin * DT_RES - 1;
         for (let j = 0; j < m; j++)
             for (let i = 0; i < m; i++) {
                 const k = (j + off) * n + i + off;
