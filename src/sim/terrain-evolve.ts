@@ -18,7 +18,9 @@
         OutElev: 7,
         OutSediment: 8,
         OutErosionRate: 9,
-        OutGlacialErosion: 10
+        OutGlacialErosion: 10,
+        Duration: 11,
+        Budget: 12
     } as const;
 
     interface GlobalErodeWasmExports {
@@ -44,6 +46,7 @@
 
     interface GlobalErodeOptions {
         steps?: number;
+        duration?: number;
         cellKm?: number;
         kBase?: number;
         mExp?: number;
@@ -62,6 +65,7 @@
         outSediment: Float32Array;
         outErosionRate: Float32Array;
         outGlacialErosion: Float32Array;
+        budget: Float64Array; // 河流剥蚀、沉积、出海、内流截留 (m·km²)
     }
 
     interface DrivingFields {
@@ -69,6 +73,7 @@
         vegProtect: Float32Array;
         paleoGlacial: Float32Array;
         evap: Float32Array;
+        aeolian: Float32Array;
     }
 
     interface EvolvePlanetInput {
@@ -79,6 +84,7 @@
         erodibility?: Float32Array;
         maxE?: number;
         minE?: number;
+        aeolian?: Float32Array;
         sedimentDepth?: Float32Array;
         erosionRate?: Float32Array;
         glacialErosion?: Float32Array;
@@ -86,6 +92,8 @@
 
     interface EvolveClimateInput {
         Pann: ArrayLike<number>;
+        Ts?: ReadonlyArray<ArrayLike<number>>;
+        weather?: { cW: number; cH: number; U: ReadonlyArray<ArrayLike<number>>; V: ReadonlyArray<ArrayLike<number>> };
         Ps?: ReadonlyArray<ArrayLike<number>>;
         veg?: ArrayLike<number>;
         biome?: ArrayLike<number>;
@@ -212,21 +220,21 @@
         if (radius <= 0 || passes <= 0 || w <= 0 || h <= 0) return;
         const rx = Math.min(radius, Math.floor(Math.max(0, w - 1) / 2));
         const ry = Math.min(radius, Math.max(0, h - 1));
-        const invX = 1 / (2 * rx + 1);
-        const invY = 1 / (2 * ry + 1);
+        const invX = Math.fround(1 / (2 * rx + 1));
+        const invY = Math.fround(1 / (2 * ry + 1));
 
         for (let p = 0; p < passes; p++) {
             for (let y = 0; y < h; y++) {
                 const row = y * w;
                 let sum = 0;
                 for (let dx = -rx; dx <= rx; dx++) {
-                    sum += dst[row + wrapX(dx, w)];
+                    sum = Math.fround(sum + Math.fround(dst[row + wrapX(dx, w)]));
                 }
                 tmp[row] = sum * invX;
                 for (let x = 1; x < w; x++) {
                     const rem = wrapX(x - 1 - rx, w);
                     const add = wrapX(x + rx, w);
-                    sum += dst[row + add] - dst[row + rem];
+                    sum = Math.fround(sum + Math.fround(dst[row + add] - dst[row + rem]));
                     tmp[row + x] = sum * invX;
                 }
             }
@@ -234,13 +242,13 @@
                 let sum = 0;
                 for (let dy = -ry; dy <= ry; dy++) {
                     const yy = dy < 0 ? 0 : dy >= h ? h - 1 : dy;
-                    sum += tmp[yy * w + x];
+                    sum = Math.fround(sum + Math.fround(tmp[yy * w + x]));
                 }
                 dst[x] = sum * invY;
                 for (let y = 1; y < h; y++) {
                     const rem = y - 1 - ry < 0 ? 0 : y - 1 - ry >= h ? h - 1 : y - 1 - ry;
                     const add = y + ry < 0 ? 0 : y + ry >= h ? h - 1 : y + ry;
-                    sum += tmp[add * w + x] - tmp[rem * w + x];
+                    sum = Math.fround(sum + Math.fround(tmp[add * w + x] - tmp[rem * w + x]));
                     dst[y * w + x] = sum * invY;
                 }
             }
@@ -254,7 +262,7 @@
         return dst;
     }
 
-    /** 将气候与粗植被场统一映射为 4 张有界平滑的外营力驱动场（解耦 Climate 与侵蚀内核）。 */
+    /** 将气候与粗植被场统一映射为 5 张有界平滑的外营力驱动场（解耦 Climate 与侵蚀内核）。 */
     function buildDrivingFields(P: EvolvePlanetInput, Cl: EvolveClimateInput): DrivingFields {
         const W = P.W;
         const H = P.H;
@@ -270,6 +278,7 @@
         const runoffRaw = new Float32Array(N);
         const vegRaw = new Float32Array(N);
         const glacialRaw = new Float32Array(N);
+        const windRaw = new Float32Array(N);
         const evapRaw = new Float32Array(N);
 
         const nSeasons = Ps ? Ps.length : 0;
@@ -280,10 +289,18 @@
 
             // 1. runoff: 年降水 + 季风暴雨集中度合成有效侵蚀径流
             let peakSeason = 0;
+            let driest = Infinity, drySeason = 0, snowfall = 0;
             if (Ps && nSeasons > 0) {
                 for (let s = 0; s < nSeasons; s++) {
                     const v = Math.max(0, sanitize(Ps[s][i]));
                     if (v > peakSeason) peakSeason = v;
+                    if (v < driest) {
+                        driest = v;
+                        drySeason = s;
+                    }
+                    // Ts 为海平面季温，恢复高程递减并施加约 1 km 的冰期雪线偏置。
+                    const temp = Cl.Ts?.[s]?.[i];
+                    if (temp !== undefined) snowfall += v * clamp((8.5 - temp + 0.0065 * Math.max(0, z)) / 4, 0, 1);
                 }
             }
             const stormFactor = pa > 20 ? clamp((peakSeason * 4) / pa, 0.85, 2.2) : 1.0;
@@ -299,18 +316,27 @@
             const paleoSnowLine = Math.max(100, sl - 1000);
             const abovePaleo = z > 0 ? clamp((z - paleoSnowLine + 350) / 1400, 0, 1) : 0;
             const coldBonus = ta < 4 ? clamp((4 - ta) / 14, 0, 1) : 0;
-            const precipSupply = clamp(pa / 450, 0.12, 1.0);
+            const precipSupply = Ps && Cl.Ts ? clamp(snowfall / 225, 0, 1) : clamp(pa / 450, 0, 1);
             glacialRaw[i] = clamp(Math.max(abovePaleo, coldBonus * 0.85) * precipSupply, 0, 1);
 
             // 4. evap ∈ [0, 1.5]: 干旱胁迫与低植被决定内流盆地蒸发截留
             const dry = dryStress ? clamp(sanitize(dryStress[i]) / 255, 0, 1) : clamp(1 - pa / 400, 0, 1);
             evapRaw[i] = clamp(dry * (1.35 - 0.5 * vNorm), 0, 1.5);
+            const weather = Cl.weather;
+            if (weather && z > 0) {
+                const col = Math.floor(((i % W) + 0.5) * weather.cW / W);
+                const row = Math.floor((Math.floor(i / W) + 0.5) * weather.cH / H);
+                const j = row * weather.cW + col;
+                const speed = Math.hypot(weather.U[drySeason]?.[j] ?? 0, weather.V[drySeason]?.[j] ?? 0);
+                windRaw[i] = clamp((speed - 2) / 10, 0, 1) * dry * (1 - vNorm);
+            }
         }
 
         const r = W >= 360 ? 1 : 0;
         const runoff = r > 0 ? smoothField(runoffRaw, W, H, r) : runoffRaw;
         const vegProtect = r > 0 ? smoothField(vegRaw, W, H, r) : vegRaw;
         const paleoGlacial = r > 0 ? smoothField(glacialRaw, W, H, r) : glacialRaw;
+        const aeolian = r > 0 ? smoothField(windRaw, W, H, r) : windRaw;
         const evap = r > 0 ? smoothField(evapRaw, W, H, r) : evapRaw;
 
         for (let i = 0; i < N; i++) {
@@ -319,7 +345,7 @@
             paleoGlacial[i] = clamp(paleoGlacial[i], 0.0, 1.0);
             evap[i] = clamp(evap[i], 0.0, 1.5);
         }
-        return { runoff, vegProtect, paleoGlacial, evap };
+        return { runoff, vegProtect, paleoGlacial, evap, aeolian };
     }
 
     function runGlobalErodeJs(
@@ -342,9 +368,11 @@
         maxSlopeTan: number,
         glacialK: number,
         flexuralR: number,
-        finalGlacialPass: number
+        finalGlacialPass: number,
+        duration: number
     ): GlobalErodeResult {
         const cells = w * h;
+        const budget = new Float64Array(4);
         const outElev = new Float32Array(cells);
         const outSediment = new Float32Array(cells);
         const outErosionRate = new Float32Array(cells);
@@ -353,8 +381,8 @@
         for (let i = 0; i < cells; i++) {
             outElev[i] = sanitize(elev[i]);
         }
-        if (steps <= 0 || cells === 0) {
-            return { outElev, outSediment, outErosionRate, outGlacialErosion };
+        if (steps <= 0 || cells === 0 || duration === 0) {
+            return { outElev, outSediment, outErosionRate, outGlacialErosion, budget };
         }
 
         const cosLat = new Float64Array(h);
@@ -379,18 +407,17 @@
         const maxSlopeMPerKm = clamp(maxSlopeTan, 0.02, 2) * 1000;
         const glacialKF = clamp(glacialK, 0, 2);
         const flexR = Math.min(12, Math.max(0, flexuralR | 0));
-        const dt = 1 / steps;
-        const scaleNorm = 30 / cellKmF;
+        const dt = duration / steps;
+        const areaScale = (cellKmF / 30) ** 2;
 
         const filled = new Float32Array(cells);
         const visited = new Uint8Array(cells);
-        const isSink = new Uint8Array(cells);
         const receiver = new Int32Array(cells);
         const receiverDist = new Float32Array(cells);
         const stack = new Uint32Array(cells);
         const q = new Float64Array(cells);
         const sedFlux = new Float64Array(cells);
-        const stepErosion = new Float64Array(cells);
+        const alpha = new Float64Array(cells);
         const loadDelta = new Float32Array(cells);
         const blurTmp = new Float32Array(cells);
         const blurOut = new Float32Array(cells);
@@ -451,7 +478,6 @@
         for (let step = 0; step < steps; step++) {
             loadDelta.fill(0);
             visited.fill(0);
-            isSink.fill(0);
             receiver.fill(-1);
             receiverDist.fill(cellKmF);
             heapLen = 0;
@@ -472,10 +498,16 @@
                     const i = row + x;
                     const z = outElev[i];
                     if (z <= 0) {
-                        isSink[i] = 1;
                         visited[i] = 1;
                         filled[i] = z;
-                        heapPush(i, z);
+                        // 仅沿岸海格需要入堆，深海不会接收陆地输沙。
+                        for (let d = 0; d < 8; d++) {
+                            const ny = y + DY[d];
+                            if (ny >= 0 && ny < h && outElev[ny * w + wrapX(x + DX[d], w)] > 0) {
+                                heapPush(i, z);
+                                break;
+                            }
+                        }
                     } else {
                         const ev = sanitize(evap[i]);
                         const ro = sanitize(runoff[i]);
@@ -491,7 +523,6 @@
                                 }
                             }
                             if (isMin) {
-                                isSink[i] = 1;
                                 visited[i] = 1;
                                 filled[i] = z;
                                 heapPush(i, z);
@@ -501,6 +532,14 @@
                 }
             }
 
+            // 全陆地且无干旱内流点时，以最低格为封闭出口。
+            if (!heapLen) {
+                let low = 0;
+                for (let i = 1; i < cells; i++) if (outElev[i] < outElev[low]) low = i;
+                visited[low] = 1;
+                filled[low] = outElev[low];
+                heapPush(low, filled[low]);
+            }
             while (heapLen > 0) {
                 const i = heapPop();
                 stack[stackLen++] = i;
@@ -521,7 +560,7 @@
                     receiver[nb] = i;
                     receiverDist[nb] = DX[d] === 0 ? dyKm : DY[d] === 0 ? dxKm : diagKm;
                     const zNb = outElev[nb];
-                    const fNb = zNb > zCur + 1e-3 ? zNb : Math.fround(zCur + 1e-3);
+                    const fNb = Math.max(zNb, Math.fround(zCur + Math.fround(1e-3)));
                     filled[nb] = fNb;
                     heapPush(nb, fNb);
                 }
@@ -529,7 +568,7 @@
 
             for (let y = 0; y < h; y++) {
                 const row = y * w;
-                const area = cosLat[y];
+                const area = cosLat[y] * areaScale;
                 for (let x = 0; x < w; x++) {
                     const i = row + x;
                     q[i] = outElev[i] > 0 ? clamp(runoff[i], 0.02, 4.0) * area : 0;
@@ -542,62 +581,57 @@
                 const rec = receiver[i];
                 if (rec < 0) continue;
                 const y = (i / w) | 0;
-                const area = cosLat[y];
+                const area = cosLat[y] * areaScale;
                 const ev = clamp(evap[i], 0, 2);
                 const qEff = Math.max(0, q[i] - ev * 0.16 * area);
                 q[i] = qEff;
                 if (outElev[rec] > 0) q[rec] += qEff;
-                sedFlux[rec] += sedFlux[i] + stepErosion[i] * area;
+                const erod = clamp(erodibility[i], 0.25, 1.85);
+                const veg = clamp(vegProtect[i], 0.25, 1.0);
+                const dist = Math.max(1, receiverDist[i]);
+                alpha[i] = Math.min(4, kBaseF * erod * (1.18 - 0.58 * veg) * polarDamp[y] * dt * qEff ** mExpF * 30 / dist);
             }
 
-            const isLast = step + 1 === steps;
-            for (let k = 0; k < stackLen; k++) {
-                const i = stack[k];
-                const zOld = outElev[i];
-                if (zOld <= 0) {
-                    stepErosion[i] = 0;
-                    continue;
-                }
-                const y = (i / w) | 0;
-                const rec = receiver[i];
-                if (rec < 0) {
-                    if (isSink[i] !== 0 && sedFlux[i] > 0 && gDepF > 0) {
-                        const area = Math.max(0.08, cosLat[y]);
-                        const fillDz = Math.min(120 * dt, (sedFlux[i] * gDepF * 0.18) / area);
-                        outElev[i] = Math.fround(zOld + fillDz);
-                        outSediment[i] = Math.fround(outSediment[i] + fillDz);
-                        loadDelta[i] = Math.fround(loadDelta[i] + fillDz);
+            // 与 Rust 共用相同扫掠顺序。填洼高程在完成路由后复用为当步试算值。
+            filled.set(outElev);
+            for (let sweep = 0; sweep < 5; sweep++) {
+                const upstreamFirst = sweep % 2 === 0;
+                const commit = sweep === 4;
+                if (upstreamFirst) sedFlux.fill(0);
+                for (let k = 0; k < stackLen; k++) {
+                    const i = stack[upstreamFirst ? stackLen - 1 - k : k];
+                    const z = outElev[i];
+                    const incoming = sedFlux[i];
+                    if (z <= 0) {
+                        if (commit) budget[2] += incoming * 900;
+                        continue;
                     }
-                    stepErosion[i] = 0;
-                    continue;
-                }
-
-                const zRec = Math.max(0, outElev[rec]);
-                const distKm = Math.max(1, receiverDist[i]);
-                const erodK = clamp(erodibility[i], 0.25, 1.85);
-                const veg = clamp(vegProtect[i], 0.25, 1.0);
-                const damp = polarDamp[y];
-                const vegErodeFactor = 1.18 - 0.58 * veg;
-                const kEff = kBaseF * erodK * vegErodeFactor * damp * scaleNorm;
-                const qVal = Math.max(0, q[i]);
-                const alpha = qVal > 1e-6 ? Math.min(4.0, (kEff * dt * Math.pow(qVal, mExpF)) / (distKm / 30)) : 0;
-                const depDz =
-                    gDepF > 0 && sedFlux[i] > 0 ? Math.min(180 * dt, (gDepF * sedFlux[i]) / (qVal + 0.8)) : 0;
-
-                const zSolved = (zOld + depDz + alpha * zRec) / (1 + alpha);
-                const dz = clamp(zSolved - zOld, -650 * dt, 180 * dt);
-                const zNew = Math.max(0.5, zOld + dz);
-                const actualDz = zNew - zOld;
-                outElev[i] = Math.fround(zNew);
-                loadDelta[i] = Math.fround(loadDelta[i] + actualDz);
-
-                if (actualDz > 0) {
-                    outSediment[i] = Math.fround(outSediment[i] + actualDz);
-                    stepErosion[i] = 0;
-                } else {
-                    const er = -actualDz;
-                    stepErosion[i] = er;
-                    if (isLast) outErosionRate[i] = Math.fround(er);
+                    const area = cosLat[(i / w) | 0] * areaScale;
+                    const rec = receiver[i];
+                    let dz: number;
+                    if (rec < 0) {
+                        dz = gDepF > 0 ? Math.min(incoming / area, 120 * dt) : 0;
+                    } else {
+                        const a = alpha[i];
+                        const drop = z - Math.max(0, filled[rec]);
+                        const dep = gDepF > 0 ? Math.min(incoming * gDepF / (q[i] + gDepF * area), 180 * dt) : 0;
+                        dz = Math.max(dep - a / (1 + a) * Math.max(0, drop + dep), -650 * dt, -0.999 * z);
+                    }
+                    filled[i] = z + dz;
+                    const outgoing = Math.max(0, incoming - dz * area);
+                    if (upstreamFirst && rec >= 0) sedFlux[rec] += outgoing;
+                    if (commit) {
+                        outElev[i] = filled[i];
+                        loadDelta[i] += Math.fround(dz);
+                        if (rec < 0) budget[3] += outgoing * 900;
+                        if (dz > 0) {
+                            budget[1] += dz * area * 900;
+                            outSediment[i] += Math.fround(dz);
+                        } else {
+                            budget[0] -= dz * area * 900;
+                            if (step + 1 === steps) outErosionRate[i] = -dz / dt;
+                        }
+                    }
                 }
             }
 
@@ -610,8 +644,8 @@
                     const damp = polarDamp[y];
                     const dxKm = cellKmF * cosLat[y];
                     const dyKm = cellKmF;
-                    const wxBase = Math.min(4, (30 / dxKm) * (30 / dxKm));
-                    const wyBase = Math.min(4, (30 / dyKm) * (30 / dyKm));
+                    const wxBase = (30 / dxKm) ** 2;
+                    const wyBase = (30 / dyKm) ** 2;
                     const wNorm = 2 * (wxBase + wyBase);
                     const yUp = y > 0 ? y - 1 : 0;
                     const yDn = y + 1 < h ? y + 1 : h - 1;
@@ -628,10 +662,19 @@
 
                         const veg = clamp(vegProtect[i], 0.25, 1.0);
                         const gl = clamp(paleoGlacial[i], 0, 1);
-                        const dEff = (diffBaseF * (0.35 + 0.65 * veg) + glacialKF * gl * 0.45) * damp;
-                        const lap = (wxBase * (zl + zr - 2 * z) + wyBase * (zu + zd - 2 * z)) / wNorm;
-                        const cflCoeff = Math.min(0.18, dEff * subDt * 1.4);
-                        let dz = cflCoeff * lap;
+                        const dEff = diffBaseF * (0.35 + 0.65 * veg) * damp;
+                        const lap = wxBase * (zl + zr - 2 * z) + wyBase * (zu + zd - 2 * z);
+                        const diffusion = Math.min(dEff * subDt * 0.35, 0.18 / wNorm) * lap;
+                        const j = receiver[i];
+                        let ice = 0;
+                        if (gl > 0.12 && j >= 0 && glacialKF > 0) {
+                            const crossX = ((j / w) | 0) === y ? 0 : j % w === x ? 1 : 1 / (1 + cosLat[y] ** 2);
+                            const wall = crossX * Math.max(0, z - Math.min(zl, zr)) * wxBase
+                                + (1 - crossX) * Math.max(0, z - Math.min(zu, zd)) * wyBase;
+                            const channel = Math.min(1, Math.log1p(q[i]) / 4);
+                            ice = Math.min(glacialKF * gl * damp * subDt * (0.35 * wall + 60 * channel), 240 * subDt, 0.15 * z);
+                        }
+                        let dz = diffusion - ice;
 
                         const maxDx = maxSlopeMPerKm * dxKm;
                         const maxDy = maxSlopeMPerKm * dyKm;
@@ -640,28 +683,26 @@
                         if (z - zr > maxDx) talus -= (z - zr - maxDx) * 0.12;
                         if (z - zu > maxDy) talus -= (z - zu - maxDy) * 0.12;
                         if (z - zd > maxDy) talus -= (z - zd - maxDy) * 0.12;
-                        dz += talus;
+                        dz += talus * Math.min(1, subDt * 40);
 
-                        const zNext = Math.max(0.2, z + dz);
+                        const zNext = Math.max(Math.min(z, 0.2), z + dz);
                         const dActual = Math.fround(zNext - z);
                         outElev[i] = Math.fround(zNext);
                         loadDelta[i] = Math.fround(loadDelta[i] + dActual);
-                        if (gl > 0.12 && dActual < 0) {
-                            outGlacialErosion[i] = Math.fround(outGlacialErosion[i] + -dActual * gl);
-                        }
+                        outGlacialErosion[i] += Math.fround(Math.min(ice, Math.max(0, -dActual)));
                     }
                 }
             }
 
             if (flexR > 0) {
                 boxBlurInPlace(loadDelta, blurTmp, blurOut, w, h, flexR, 2);
-                const maxFlex = 180 * dt;
+                const maxFlex = Math.fround(180 * Math.fround(dt));
                 for (let i = 0; i < cells; i++) {
                     const z = outElev[i];
                     if (z > -300) {
-                        const flexDz = clamp(-0.42 * blurOut[i], -maxFlex, maxFlex);
+                        const flexDz = clamp(Math.fround(Math.fround(-0.42) * blurOut[i]), -maxFlex, maxFlex);
                         const zn = z + flexDz;
-                        outElev[i] = z > 0 ? Math.max(0.5, zn) : Math.min(-0.5, zn);
+                        outElev[i] = z > 0 ? Math.max(Math.min(z, 0.5), zn) : Math.min(Math.max(z, -0.5), zn);
                     }
                 }
             }
@@ -694,7 +735,7 @@
             }
         }
 
-        return { outElev, outSediment, outErosionRate, outGlacialErosion };
+        return { outElev, outSediment, outErosionRate, outGlacialErosion, budget };
     }
 
     function runGlobalErode(
@@ -709,15 +750,16 @@
         evap: Float32Array,
         options?: GlobalErodeOptions
     ): GlobalErodeResult {
+        const duration = Math.fround(clamp(options?.duration ?? 1, 0, 1));
         const steps = Math.max(0, Math.floor(options?.steps ?? 6));
-        const cellKm = options?.cellKm ?? 30;
-        const kBase = options?.kBase ?? 0.36;
-        const mExp = options?.mExp ?? 0.48;
-        const nExp = options?.nExp ?? 1.0;
-        const gDep = options?.gDep ?? 0.85;
-        const diffBase = options?.diffBase ?? 0.42;
-        const maxSlopeTan = options?.maxSlopeTan ?? 0.55;
-        const glacialK = options?.glacialK ?? 0.65;
+        const cellKm = Math.fround(options?.cellKm ?? 30);
+        const kBase = Math.fround(options?.kBase ?? 0.36);
+        const mExp = Math.fround(options?.mExp ?? 0.48);
+        const nExp = Math.fround(options?.nExp ?? 1.0);
+        const gDep = Math.fround(options?.gDep ?? 0.85);
+        const diffBase = Math.fround(options?.diffBase ?? 0.42);
+        const maxSlopeTan = Math.fround(options?.maxSlopeTan ?? 0.55);
+        const glacialK = Math.fround(options?.glacialK ?? 0.65);
         const flexuralR = Math.max(0, Math.floor(options?.flexuralR ?? Math.round(180 / Math.max(10, cellKm))));
         const finalGlacialPass = options?.finalGlacialPass ? 1 : 0;
 
@@ -740,7 +782,7 @@
             try {
                 if (k.global_erode_prepare(w, h)) {
                     const ptrs: number[] = [];
-                    for (let slot = 0; slot <= GlobalErodeBuffer.OutGlacialErosion; slot++) {
+                    for (let slot = 0; slot <= GlobalErodeBuffer.Budget; slot++) {
                         const ptr = k.global_erode_buffer(slot) >>> 0;
                         if (ptr === 0) {
                             bindGlobalErodeFallback();
@@ -764,12 +806,14 @@
                                 maxSlopeTan,
                                 glacialK,
                                 flexuralR,
-                                finalGlacialPass
+                                finalGlacialPass,
+                                duration
                             );
                         }
                         ptrs.push(ptr);
                     }
                     const bufIn = k.memory.buffer;
+                    new Float32Array(bufIn, ptrs[GlobalErodeBuffer.Duration], 1)[0] = duration;
                     new Float32Array(bufIn, ptrs[GlobalErodeBuffer.Elev], cells).set(elev);
                     new Float32Array(bufIn, ptrs[GlobalErodeBuffer.Uplift], cells).set(uplift);
                     new Float32Array(bufIn, ptrs[GlobalErodeBuffer.Erodibility], cells).set(erodibility);
@@ -795,6 +839,7 @@
                     );
 
                     const bufOut = k.memory.buffer;
+                    const budget = new Float64Array(bufOut, ptrs[GlobalErodeBuffer.Budget], 4).slice();
                     const outElev = new Float32Array(bufOut, k.global_erode_buffer(GlobalErodeBuffer.OutElev) >>> 0, cells).slice();
                     const outSediment = new Float32Array(
                         bufOut,
@@ -811,7 +856,7 @@
                         k.global_erode_buffer(GlobalErodeBuffer.OutGlacialErosion) >>> 0,
                         cells
                     ).slice();
-                    return { outElev, outSediment, outErosionRate, outGlacialErosion };
+                    return { outElev, outSediment, outErosionRate, outGlacialErosion, budget };
                 }
             } catch {
                 poisonKernel(k, () => {
@@ -840,7 +885,8 @@
             maxSlopeTan,
             glacialK,
             flexuralR,
-            finalGlacialPass
+            finalGlacialPass,
+            duration
         );
     }
 
@@ -880,12 +926,13 @@
         let minE = Infinity;
         for (let i = 0; i < N; i++) {
             let e = res.outElev[i];
-            if (e > 6500) e = 6500 + (e - 6500) * 0.4;
-            else if (e < -8500) e = -8500 + (e + 8500) * 0.4;
+            if (options?.finalGlacialPass !== false && e > 6500) e = 6500 + (e - 6500) * 0.4;
+            else if (options?.finalGlacialPass !== false && e < -8500) e = -8500 + (e + 8500) * 0.4;
             P.elev[i] = e;
             if (e > maxE) maxE = e;
             if (e < minE) minE = e;
         }
+        if (options?.finalGlacialPass !== false) P.aeolian = fields.aeolian;
         P.maxE = maxE;
         P.minE = minE;
 

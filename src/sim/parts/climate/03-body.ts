@@ -101,7 +101,13 @@
             return false;
         }
     }
-    function simulate(P: any, cfg: any, progress: any) {
+    function simulate(P: any, cfg: any, progress: (stage: string, fraction: number) => void, drivingOnly = false) {
+        // 驱动气候只用整数倍降采样，避免 downsample 的整格窗口漏掉东、南边缘。
+        // 终态沿用原网格，局部副本也让风场订正读取匹配的 C。
+        if (drivingOnly && P.cW > 320 && P.cW % 4 === 0 && P.W % (P.cW / 2) === 0 && P.H % (P.cH / 2) === 0) {
+            const width = P.cW / 2, height = P.cH / 2;
+            P = { ...P, cW: width, cH: height, C: G.Planet.grid(width, height) };
+        }
         const { cW, cH, C } = P;
         const N = cW * cH, f = P.W / cW;
         const cellKm = 2 * Math.PI * cfg.radius / cW;
@@ -417,7 +423,7 @@
         out[i + 1] = mean - limit * 2 * curve;
         out[i + 2] = Math.max(0, current - out[i] - out[i + 1]);
     }
-    function derive(P: any, K: any, cfg: any, progress: any) {
+    function derive(P: any, K: any, cfg: any, progress: (stage: string, fraction: number) => void, drivingOnly = false) {
         const W = P.W, H = P.H, N = W * H, cW = K.cW, cH = K.cH;
         progress('气候分类', 0.76);
         const up = (a: any) => P.upsample(a, cW, cH, W, H);
@@ -476,6 +482,13 @@
                   heatPeak = Math.max(heatPeak, (temp - 27) / 12 * (0.65 + 0.35 * humidity));
                 }
                 dryStress[i] = Math.round(255 * (0.72 * dryPeak + 0.07 * drySum));
+                // 演化中间态只需要驱动量。保留完整水汽输送距离，跳过农时、柯本与终态群系判别。
+                if (drivingOnly) {
+                    const warmth = smoothstepSim(-6, 12, ta);
+                    const water = smoothstepSim(60, 1000, pa) * (1 - 0.65 * dryStress[i] / 255);
+                    veg[i] = h > snowLine[i] ? 0 : Math.round(255 * warmth * water);
+                    continue;
+                }
                 wetStress[i] = Math.round(255 * Math.min(1, excessPeak));
                 thermalStress[i] = Math.round(255 * Math.min(1, Math.max(heatPeak, (-12 - loS) / 28)));
                 // A 90–180 day crop can use a dry summer, a wet monsoon or a mild winter.

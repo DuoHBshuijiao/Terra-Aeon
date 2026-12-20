@@ -15,16 +15,17 @@
     function naturalWorld(P: any, cfg: any, progress: (stage: string, f: number) => void, earthReference: any, procedural: boolean) {
         const climate = stageConfig(cfg,'c'), hydro = stageConfig(cfg,'t');
         const sculpt = procedural && cfg.magic?.enabled && cfg.magic.terrain;
-        let K = GWor.Climate.simulate(P, climate, progress);
-        let Cl = GWor.Climate.derive(P, K, climate, progress);
+        const evolveTerrain = Boolean(procedural && !earthReference && !cfg.terrainInput && !P.terrainImport && P.upliftRate && P.erodibility && GWor.TerrainEvolve);
+        let K = GWor.Climate.simulate(P, climate, progress, evolveTerrain);
+        let Cl = GWor.Climate.derive(P, K, climate, progress, evolveTerrain);
         // M2：仅对纯过程生成地形执行两段式气候-植被回流全星演化（地球参考、导入地形与手绘底稿跳过）
-        if (procedural && !earthReference && !cfg.terrainInput && P.upliftRate && P.erodibility && GWor.TerrainEvolve) {
+        if (evolveTerrain) {
             progress('地理 · 全星气候耦合演化（上）', 0.81);
-            GWor.TerrainEvolve.evolve(P, Cl, cfg, { steps: 5, finalGlacialPass: false, accumulateOutputs: false });
-            K = GWor.Climate.simulate(P, climate, (s: string, f: number) => progress(s, 0.815 + (f - 0.55) * 0.01));
-            Cl = GWor.Climate.derive(P, K, climate, (s: string, f: number) => progress(s, 0.825 + (f - 0.76) * 0.01));
+            GWor.TerrainEvolve.evolve(P, Cl, cfg, { steps: 5, duration: 0.5, finalGlacialPass: false, accumulateOutputs: false });
+            K = GWor.Climate.simulate(P, climate, (s: string, f: number) => progress(s, 0.815 + (f - 0.55) * 0.01), true);
+            Cl = GWor.Climate.derive(P, K, climate, (s: string, f: number) => progress(s, 0.825 + (f - 0.76) * 0.01), true);
             progress('地理 · 全星气候耦合演化（下）', 0.835);
-            GWor.TerrainEvolve.evolve(P, Cl, cfg, { steps: 5, finalGlacialPass: true, accumulateOutputs: true });
+            GWor.TerrainEvolve.evolve(P, Cl, cfg, { steps: 5, duration: 0.5, finalGlacialPass: true, accumulateOutputs: true });
             K = GWor.Climate.simulate(P, climate, (s: string, f: number) => progress(s, 0.84 + (f - 0.55) * 0.01));
             Cl = GWor.Climate.derive(P, K, climate, (s: string, f: number) => progress(s, 0.85 + (f - 0.76) * 0.01));
         }
@@ -58,7 +59,7 @@
         if (copy.shaped) GWor.MagicRelief.vegetation(copy,fields.Cl);
     }
     // 没有选到地表居民时仍生成真实地形、河网和自然胜景。深层各自在首次查看时建城。
-    function emptySurface(P: any, Hy: any, cfg: any) {
+    function emptySurface(P: { W: number; H: number; elev: Float32Array }, Hy: { lake: Uint8Array }, cfg: { worldName?: string }) {
         const {W,H}=P, absent=new Int16Array(W*H).fill(-1);
         const land = Uint8Array.from(P.elev, (z: number, i: number): number => +(z > 0 && !Hy.lake[i]));
         const layers=Object.fromEntries(['country','province','language','religion','culture'].map(k=>[k,absent]));

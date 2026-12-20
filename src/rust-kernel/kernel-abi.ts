@@ -566,15 +566,17 @@ export interface MesoErodeExports {
 export const GlobalErodeBuffer = {
   Elev: 0, // Float32Array（输入初始高程 m）
   Uplift: 1, // Float32Array（输入活跃抬升率，古老造山带与克拉通为 0）
-  Erodibility: 2, // Float32Array（输入基岩抗蚀度 K ∈ [0.25, 1.85]）
+  Erodibility: 2, // Float32Array（输入基岩可蚀性 K ∈ [0.25, 1.85]）
   Runoff: 3, // Float32Array（输入气候驱动有效径流）
   VegProtect: 4, // Float32Array（输入植被保护系数 ∈ [0.25, 1.0]）
   PaleoGlacial: 5, // Float32Array（输入古冰期冰川包络 ∈ [0, 1]）
   Evap: 6, // Float32Array（输入干旱蒸发亏缺，驱动内流盆地截留）
   OutElev: 7, // Float32Array（输出演化后高程 m）
   OutSediment: 8, // Float32Array（输出累积净沉积厚度 m，供 M5 soil.ts 消费）
-  OutErosionRate: 9, // Float32Array（输出末期净剥蚀率 m，供 M5 soil.ts 消费）
+  OutErosionRate: 9, // Float32Array（输出末期净剥蚀率 m/T，供 M5 soil.ts 消费）
   OutGlacialErosion: 10, // Float32Array（输出冰蚀强度 m，供 M5 soil.ts 消费）
+  Duration: 11, // Float32[1] 本段时长，prepare 默认 1
+  Budget: 12, // Float64[4] 河流剥蚀、沉积、出海、内流截留，单位 m·km²
 } as const;
 
 export interface GlobalErodeExports {

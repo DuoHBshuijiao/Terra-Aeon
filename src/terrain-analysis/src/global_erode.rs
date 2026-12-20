@@ -136,7 +136,7 @@ fn box_blur(src: &[f32], tmp: &mut [f32], dst: &mut [f32], w: usize, h: usize, r
 struct GlobalErode {
     w: usize,
     h: usize,
-    // ABI slots 0..10 (append-only)
+    // ABI slots 0..12 (append-only)
     elev: Vec<f32>,
     uplift: Vec<f32>,
     erodibility: Vec<f32>,
@@ -148,18 +148,19 @@ struct GlobalErode {
     out_sediment: Vec<f32>,
     out_erosion_rate: Vec<f32>,
     out_glacial_erosion: Vec<f32>,
+    duration: f32,
+    budget: [f64; 4],
     // Internal scratch buffers
     cos_lat: Vec<f64>,
     polar_damp: Vec<f64>,
     filled: Vec<f32>,
     visited: Vec<u8>,
-    is_sink: Vec<u8>,
     receiver: Vec<i32>,
     receiver_dist: Vec<f32>,
     stack: Vec<u32>,
     q: Vec<f64>,
     sed_flux: Vec<f64>,
-    step_erosion: Vec<f64>,
+    alpha: Vec<f64>,
     load_delta: Vec<f32>,
     blur_tmp: Vec<f32>,
     blur_out: Vec<f32>,
@@ -175,6 +176,7 @@ impl GlobalErode {
         if cells == 0 || cells > isize::MAX as usize / 8 {
             return false;
         }
+        self.duration = 1.0;
         self.w = w;
         self.h = h;
 
@@ -199,24 +201,23 @@ impl GlobalErode {
         self.polar_damp.resize(h, 1.0);
         self.filled.resize(cells, 0.0);
         self.visited.resize(cells, 0);
-        self.is_sink.resize(cells, 0);
         self.receiver.resize(cells, -1);
         self.receiver_dist.resize(cells, 1.0);
         self.stack.clear();
         if self.stack.capacity() < cells {
-            self.stack.reserve(cells - self.stack.capacity());
+            self.stack.reserve(cells);
         }
         self.q.resize(cells, 0.0);
         self.sed_flux.resize(cells, 0.0);
-        self.step_erosion.resize(cells, 0.0);
+        self.alpha.resize(cells, 0.0);
         self.load_delta.resize(cells, 0.0);
         self.blur_tmp.resize(cells, 0.0);
         self.blur_out.resize(cells, 0.0);
         self.tmp_elev.resize(cells, 0.0);
         self.heap.clear();
-        let heap_cap = cells.min(1 << 18);
+        let heap_cap = cells;
         if self.heap.capacity() < heap_cap {
-            self.heap.reserve(heap_cap - self.heap.capacity());
+            self.heap.reserve(heap_cap);
         }
         true
     }
@@ -239,6 +240,7 @@ impl GlobalErode {
         final_glacial_pass: u32,
     ) {
         // 每次 run() 开头显式清零所有输出缓冲，防跨世界脏数据
+        self.budget.fill(0.0);
         self.out_elev.fill(0.0);
         self.out_sediment.fill(0.0);
         self.out_erosion_rate.fill(0.0);
@@ -279,16 +281,14 @@ impl GlobalErode {
         let max_slope_m_per_km = clamp_f64(max_slope_tan as f64, 0.02, 2.0) * 1000.0;
         let glacial_k_f = clamp_f64(glacial_k as f64, 0.0, 2.0);
         let flex_r = (flexural_r as usize).min(12);
-        let dt = 1.0 / (steps as f64);
-
-        // 尺度归一化系数：以 30 km 为基准格网物理间距
-        let scale_norm = 30.0 / cell_km_f;
-        self.step_erosion.fill(0.0);
+        let dt = clamp_f64(self.duration as f64, 0.0, 1.0) / steps as f64;
+        if dt == 0.0 { return; }
+        // 径流和输沙以 900 km² 为一个参考格，输出预算转回 m·km²。
+        let area_scale = (cell_km_f / 30.0).powi(2);
 
         for step in 0..steps {
             self.load_delta.fill(0.0);
             self.visited.fill(0);
-            self.is_sink.fill(0);
             self.receiver.fill(-1);
             self.receiver_dist.fill(cell_km_f as f32);
             self.heap.clear();
@@ -311,10 +311,17 @@ impl GlobalErode {
                     let i = row + x;
                     let z = self.out_elev[i];
                     if z <= 0.0 {
-                        self.is_sink[i] = 1;
                         self.visited[i] = 1;
                         self.filled[i] = z;
-                        heap_push(&mut self.heap, HeapEntry { idx: i as u32, val: z });
+                        // 深海不会接收陆地输沙，仅将沿岸海格入堆。
+                        for d in 0..8 {
+                            let ny = y as isize + DY[d];
+                            if ny < 0 || ny >= h as isize { continue; }
+                            if self.out_elev[ny as usize * w + wrap_x(x as isize + DX[d], w)] > 0.0 {
+                                heap_push(&mut self.heap, HeapEntry { idx: i as u32, val: z });
+                                break;
+                            }
+                        }
                     } else {
                         let ev = sanitize(self.evap[i]);
                         let ro = sanitize(self.runoff[i]);
@@ -333,7 +340,6 @@ impl GlobalErode {
                                 }
                             }
                             if is_local_min {
-                                self.is_sink[i] = 1;
                                 self.visited[i] = 1;
                                 self.filled[i] = z;
                                 heap_push(&mut self.heap, HeapEntry { idx: i as u32, val: z });
@@ -344,6 +350,15 @@ impl GlobalErode {
             }
 
             // 3. Priority-Flood 填洼与拓扑序构建（基准面 -> 山顶）
+            if self.heap.is_empty() {
+                let mut low = 0;
+                for i in 1..cells {
+                    if self.out_elev[i] < self.out_elev[low] { low = i; }
+                }
+                self.visited[low] = 1;
+                self.filled[low] = self.out_elev[low];
+                heap_push(&mut self.heap, HeapEntry { idx: low as u32, val: self.filled[low] });
+            }
             while let Some(top) = heap_pop(&mut self.heap) {
                 let i = top.idx as usize;
                 self.stack.push(top.idx);
@@ -385,10 +400,10 @@ impl GlobalErode {
                 }
             }
 
-            // 4. 沿程蒸发耗水径流累积 + 上游泥沙通量累积（山顶 -> 基准面）
+            // 4. 沿程蒸发耗水与径流累积（山顶 -> 基准面）
             for y in 0..h {
                 let row = y * w;
-                let area = self.cos_lat[y];
+                let area = self.cos_lat[y] * area_scale;
                 for x in 0..w {
                     let i = row + x;
                     if self.out_elev[i] > 0.0 {
@@ -409,79 +424,64 @@ impl GlobalErode {
                 }
                 let rec_u = rec as usize;
                 let y = i / w;
-                let area = self.cos_lat[y];
+                let area = self.cos_lat[y] * area_scale;
                 let ev = clamp_f64(self.evap[i] as f64, 0.0, 2.0);
                 let q_eff = (self.q[i] - ev * 0.16 * area).max(0.0);
                 self.q[i] = q_eff;
                 if self.out_elev[rec_u] > 0.0 {
                     self.q[rec_u] += q_eff;
                 }
-                let local_sed = self.step_erosion[i] * area;
-                self.sed_flux[rec_u] += self.sed_flux[i] + local_sed;
+                let erod = clamp_f64(self.erodibility[i] as f64, 0.25, 1.85);
+                let veg = clamp_f64(self.veg_protect[i] as f64, 0.25, 1.0);
+                let dist = (self.receiver_dist[i] as f64).max(1.0);
+                self.alpha[i] = (k_base_f * erod * (1.18 - 0.58 * veg) * self.polar_damp[y]
+                    * dt * q_eff.powf(m_exp_f) * 30.0 / dist).min(4.0);
             }
 
-            // 5. Yuan et al. (2019) 隐式侵蚀-沉积 FastScape（基准面 -> 山顶，O(N) 无条件稳定）
-            let is_last = step + 1 == steps;
-            for k in 0..self.stack.len() {
-                let i = self.stack[k] as usize;
-                let z_old = self.out_elev[i] as f64;
-                if z_old <= 0.0 {
-                    self.step_erosion[i] = 0.0;
-                    continue;
-                }
-                let y = i / w;
-                let rec = self.receiver[i];
-                if rec < 0 {
-                    // 干旱内流洼地终点：随入沙量抬高盆底（保持质量守恒，填高超垭口后下一步自动溢流）
-                    if self.is_sink[i] != 0 && self.sed_flux[i] > 0.0 && g_dep_f > 0.0 {
-                        let area = self.cos_lat[y].max(0.08);
-                        let fill_dz = (self.sed_flux[i] * g_dep_f * 0.18 / area).min(120.0 * dt);
-                        self.out_elev[i] = (z_old + fill_dz) as f32;
-                        self.out_sediment[i] += fill_dz as f32;
-                        self.load_delta[i] += fill_dz as f32;
+            // 5. 当步隐式坡降 (n=1) 与净输沙交替迭代。填洼面只参与建图，随后复用为试算高程。
+            // 末次按上游到下游提交，保证截断迭代和限幅后仍逐格守恒。
+            self.filled.copy_from_slice(&self.out_elev);
+            for sweep in 0..5 {
+                let upstream_first = sweep % 2 == 0;
+                let commit = sweep == 4;
+                if upstream_first { self.sed_flux.fill(0.0); }
+                for k in 0..self.stack.len() {
+                    let pos = if upstream_first { self.stack.len() - 1 - k } else { k };
+                    let i = self.stack[pos] as usize;
+                    let z = self.out_elev[i] as f64;
+                    let incoming = self.sed_flux[i];
+                    if z <= 0.0 {
+                        if commit { self.budget[2] += incoming * 900.0; }
+                        continue;
                     }
-                    self.step_erosion[i] = 0.0;
-                    continue;
-                }
-
-                let rec_u = rec as usize;
-                let z_rec = (self.out_elev[rec_u] as f64).max(0.0);
-                let dist_km = (self.receiver_dist[i] as f64).max(1.0);
-                let erod_k = clamp_f64(self.erodibility[i] as f64, 0.25, 1.85);
-                let veg = clamp_f64(self.veg_protect[i] as f64, 0.25, 1.0);
-                let damp = self.polar_damp[y];
-                // 植被抑制片蚀：veg 越高，有效抗蚀越强
-                let veg_erode_factor = 1.18 - 0.58 * veg;
-                let k_eff = k_base_f * erod_k * veg_erode_factor * damp * scale_norm;
-                let q_val = self.q[i].max(0.0);
-                let alpha = if q_val > 1e-6 {
-                    (k_eff * dt * q_val.powf(m_exp_f) / (dist_km / 30.0)).min(4.0)
-                } else {
-                    0.0
-                };
-                // 泥沙卸载项：出山口坡度骤降或流量变小处自动淤积
-                let dep_dz = if g_dep_f > 0.0 && self.sed_flux[i] > 0.0 {
-                    let raw = g_dep_f * self.sed_flux[i] / (q_val + 0.8);
-                    raw.min(180.0 * dt)
-                } else {
-                    0.0
-                };
-
-                let z_solved = (z_old + dep_dz + alpha * z_rec) / (1.0 + alpha);
-                let dz = (z_solved - z_old).clamp(-650.0 * dt, 180.0 * dt);
-                let z_new = (z_old + dz).max(0.5);
-                let actual_dz = z_new - z_old;
-                self.out_elev[i] = z_new as f32;
-                self.load_delta[i] += actual_dz as f32;
-
-                if actual_dz > 0.0 {
-                    self.out_sediment[i] += actual_dz as f32;
-                    self.step_erosion[i] = 0.0;
-                } else {
-                    let er = -actual_dz;
-                    self.step_erosion[i] = er;
-                    if is_last {
-                        self.out_erosion_rate[i] = er as f32;
+                    let area = self.cos_lat[i / w] * area_scale;
+                    let rec = self.receiver[i];
+                    let dz = if rec < 0 {
+                        if g_dep_f > 0.0 { (incoming / area).min(120.0 * dt) } else { 0.0 }
+                    } else {
+                        let a = self.alpha[i];
+                        let drop = z - (self.filled[rec as usize] as f64).max(0.0);
+                        // 沉降比例 G·A/(Q+G·A)，上限为全部来沙。反坡不能反向侵蚀。
+                        let dep = if g_dep_f > 0.0 {
+                            (incoming * g_dep_f / (self.q[i] + g_dep_f * area)).min(180.0 * dt)
+                        } else { 0.0 };
+                        (dep - a / (1.0 + a) * (drop + dep).max(0.0))
+                            .max(-650.0 * dt).max(-0.999 * z)
+                    };
+                    self.filled[i] = (z + dz) as f32;
+                    let outgoing = (incoming - dz * area).max(0.0);
+                    if upstream_first && rec >= 0 { self.sed_flux[rec as usize] += outgoing; }
+                    if commit {
+                        self.out_elev[i] = self.filled[i];
+                        self.load_delta[i] += dz as f32;
+                        if rec < 0 { self.budget[3] += outgoing * 900.0; }
+                        if dz > 0.0 {
+                            self.budget[1] += dz * area * 900.0;
+                            self.out_sediment[i] += dz as f32;
+                        } else {
+                            self.budget[0] -= dz * area * 900.0;
+                            if step + 1 == steps { self.out_erosion_rate[i] = (-dz / dt) as f32; }
+                        }
                     }
                 }
             }
@@ -496,8 +496,8 @@ impl GlobalErode {
                     let damp = self.polar_damp[y];
                     let dx_km = cell_km_f * self.cos_lat[y];
                     let dy_km = cell_km_f;
-                    let wx_base = (30.0 / dx_km).powi(2).min(4.0);
-                    let wy_base = (30.0 / dy_km).powi(2).min(4.0);
+                    let wx_base = (30.0 / dx_km).powi(2);
+                    let wy_base = (30.0 / dy_km).powi(2);
                     let w_norm = 2.0 * (wx_base + wy_base);
                     let y_up = if y > 0 { y - 1 } else { 0 };
                     let y_dn = if y + 1 < h { y + 1 } else { h - 1 };
@@ -516,11 +516,23 @@ impl GlobalErode {
 
                         let veg = clamp_f64(self.veg_protect[i] as f64, 0.25, 1.0);
                         let gl = clamp_f64(self.paleo_glacial[i] as f64, 0.0, 1.0);
-                        // 植被增大坡面扩散使山坡圆润；冰川区施加侧向展宽（U 型槽）
-                        let d_eff = (diff_base_f * (0.35 + 0.65 * veg) + glacial_k_f * gl * 0.45) * damp;
-                        let lap = (wx_base * (zl + zr - 2.0 * z) + wy_base * (zu + zd - 2.0 * z)) / w_norm;
-                        let cfl_coeff = (d_eff * sub_dt * 1.4).min(0.18);
-                        let mut dz = cfl_coeff * lap;
+                        let d_eff = diff_base_f * (0.35 + 0.65 * veg) * damp;
+                        let lap = wx_base * (zl + zr - 2.0 * z) + wy_base * (zu + zd - 2.0 * z);
+                        let diffusion = (d_eff * sub_dt * 0.35).min(0.18 / w_norm) * lap;
+                        // 以局部排水方向近似冰流。横向只削切谷壁，避免用各向同性扩散填平谷底。
+                        let rec = self.receiver[i];
+                        let mut ice = 0.0;
+                        if gl > 0.12 && rec >= 0 && glacial_k_f > 0.0 {
+                            let j = rec as usize;
+                            let cross_x = if j / w == y { 0.0 } else if j % w == x { 1.0 }
+                                else { 1.0 / (1.0 + self.cos_lat[y].powi(2)) };
+                            let wall = cross_x * (z - zl.min(zr)).max(0.0) * wx_base
+                                + (1.0 - cross_x) * (z - zu.min(zd)).max(0.0) * wy_base;
+                            let channel = (self.q[i].ln_1p() / 4.0).min(1.0);
+                            ice = (glacial_k_f * gl * damp * sub_dt * (0.35 * wall + 60.0 * channel))
+                                .min(240.0 * sub_dt).min(0.15 * z);
+                        }
+                        let mut dz = diffusion - ice;
 
                         // 临界休止角（热力滑坡钳制针刺陡坡）
                         let max_dx = max_slope_m_per_km * dx_km;
@@ -538,15 +550,13 @@ impl GlobalErode {
                         if z - zd > max_dy {
                             talus -= (z - zd - max_dy) * 0.12;
                         }
-                        dz += talus;
+                        dz += talus * (sub_dt * 40.0).min(1.0);
 
-                        let z_next = (z + dz).max(0.2);
+                        let z_next = (z + dz).max(z.min(0.2));
                         let d_actual = (z_next - z) as f32;
                         self.out_elev[i] = z_next as f32;
                         self.load_delta[i] += d_actual;
-                        if gl > 0.12 && d_actual < 0.0 {
-                            self.out_glacial_erosion[i] += -d_actual * (gl as f32);
-                        }
+                        self.out_glacial_erosion[i] += ice.min((-d_actual as f64).max(0.0)) as f32;
                     }
                 }
             }
@@ -569,7 +579,7 @@ impl GlobalErode {
                         let flex_dz = (-0.42 * self.blur_out[i]).clamp(-180.0 * dt as f32, 180.0 * dt as f32);
                         let zn = z + flex_dz;
                         // 保护陆地与海洋边界不被挠曲轻易翻转
-                        self.out_elev[i] = if z > 0.0 { zn.max(0.5) } else { zn.min(-0.5) };
+                        self.out_elev[i] = if z > 0.0 { zn.max(z.min(0.5)) } else { zn.min(z.max(-0.5)) };
                     }
                 }
             }
@@ -639,6 +649,8 @@ pub extern "C" fn global_erode_buffer(slot: u32) -> *mut u8 {
             8 => st.out_sediment.as_mut_ptr() as *mut u8,
             9 => st.out_erosion_rate.as_mut_ptr() as *mut u8,
             10 => st.out_glacial_erosion.as_mut_ptr() as *mut u8,
+            11 => std::ptr::addr_of_mut!(st.duration).cast(),
+            12 => st.budget.as_mut_ptr().cast(),
             _ => std::ptr::null_mut(),
         }
     })
