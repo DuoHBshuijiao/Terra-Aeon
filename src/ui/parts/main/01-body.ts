@@ -34,7 +34,7 @@
         sx: { wind: false, pressure: false, currents: false, srivers: true },
         tool: null, hover: true, state: null, thumbs: {},
         topic() { return this.topics[this.tab]; },
-        auxObj() { const a = this.aux; return { magicMode: this.magic?.mode, naturals: a.naturals, elev: a.elev, depth: a.depth, lakes: a.lakes, snow: a.snow, frost: a.frost, landform: a.landform, style: a.style, coast: a.coast, borders: a.borders, nominal: a.nominal, gray: !!a.gray, djRoot: !!this.djRoot, hum: a.hum, humA: this.topic() === 'compo' ? a.humA : 0, dpr: Math.min(3, window.devicePixelRatio || 1) }; }
+        auxObj() { const a = this.aux; return { magicMode: this.magic?.mode, naturals: a.naturals, elev: a.elev, depth: a.depth, lakes: a.lakes, snow: a.snow, frost: a.frost, landform: a.landform, rivers: a.rivers, style: a.style, coast: a.coast, borders: a.borders, nominal: a.nominal, gray: !!a.gray, djRoot: !!this.djRoot, hum: a.hum, humA: this.topic() === 'compo' ? a.humA : 0, dpr: Math.min(3, window.devicePixelRatio || 1) }; }
     };
     G.app = appMain;
     appMain.magicCommand = (key: string) => G.MagicMap.command(appMain, key, pick);
@@ -46,7 +46,7 @@
         veg: [['低覆盖地表', '覆盖低于 25%'], ['植被稀疏', '25–50%'], ['植被中等', '50–75%'], ['植被茂密', '覆盖 ≥ 75%']],
         govern: [['直接治理', '朝廷直辖'], ['间接治理', '委托地方'], ['名义统治', '宣称而难以控制']]
     };
-    const BIN_INK: any = { pop: ['#7a6a52', '#8a6a3a', '#9a5a2a', '#8a2f24', '#5a1430'], agri: ['#7a6a52', '#7a6a2a', '#4f6a2a', '#1f5a32'], habit: ['#7a6a52', '#8a5a2a', '#6a6a2a', '#1f6a52'], veg: ['#7a6a52', '#7a6a3a', '#3f6a2f', '#1f5a32'], govern: ['#3f3a36', '#5a524a', '#7a6e62'] };
+    const BIN_INK: Record<string, string[]> = { pop: ['#7a6a52', '#8a6a3a', '#9a5a2a', '#8a2f24', '#5a1430'], agri: ['#7a6a52', '#7a6a2a', '#4f6a2a', '#1f5a32'], habit: ['#7a6a52', '#8a5a2a', '#6a6a2a', '#1f6a52'], veg: ['#7a6a52', '#7a6a3a', '#3f6a2f', '#1f5a32'], govern: ['#3f3a36', '#5a524a', '#7a6e62'] };
     const hexInk = (h: string, k: number = 0.5) => { const n = parseInt(h.slice(1), 16); return `rgb(${Math.round((n >> 16 & 255) * k)},${Math.round((n >> 8 & 255) * k)},${Math.round((n & 255) * k)})`; };
     const palInk = (arr: ArrayLike<number> | null | undefined, i: number, k: number = 0.5) => arr && arr.length >= i * 3 + 3 ? `rgb(${Math.round(arr[i * 3] * k)},${Math.round(arr[i * 3 + 1] * k)},${Math.round(arr[i * 3 + 2] * k)})` : null;
     const fmtDensity = (n: number) => n === 0 ? '0' : n < 0.001 ? n.toPrecision(2) : String(Number(n.toPrecision(3)));
@@ -365,7 +365,7 @@
             toastMain(error.message, 9000);
     }
     function startWorker() {
-        worker = new Worker('core/worker.js?build=1711r19');
+        worker = new Worker('core/worker.js?build=1711r21');
         worker.onmessage = (e: MessageEvent) => onMsg(e.data);
         worker.onerror = (e: ErrorEvent) => failWorkerPending(new Error('推演线程失败：' + (e.message || '未知错误')));
         worker.onmessageerror = () => failWorkerPending(new Error('推演线程消息反序列化失败'));

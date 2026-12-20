@@ -83,7 +83,7 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
         this.bindInput();
     }
     const MP = MapView.prototype;
-    MP.level = function (this: any) { return levelOf(this.zoomRel()); };
+    MP.level = function (this: { zoomRel(): number }) { return levelOf(this.zoomRel()); };
     // 三个空间共用同一套行政区划笔触。传入已按当前视口裁剪过的路径。
     MP.strokeProvinces = function (c: CanvasRenderingContext2D, px: number, province: Path2D) {
         c.setLineDash([3 * px, 2.5 * px]);
@@ -765,7 +765,7 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
     MP.rasterTopic = function (this: any) {
         return G.Studio?.territoryDraft ? 'terrain' : this.app.topic();
     };
-    MP.rasterKey = function (this: any) { const a = this.app, x = a.aux; return JSON.stringify([this.gen || 0, this.rasterTopic(), a.topic() === 'magic' ? [a.magic?.mode, a.season] : 0, a.tab === 'season' && (this.rasterTopic() !== 'scurrent' || x.snow) ? a.season : 0, a.data?.magic && x.naturals, x.elev, x.depth, x.lakes, x.snow, x.frost, x.landform, x.coast, x.nominal, G.Render.analyticalTopics.has(this.rasterTopic()) ? 'thematic' : x.style, !!x.gray, !!this.surfaceEnabled, G.Studio?.terrainPreview?.key, a.topic() === 'compo' ? [x.hum, x.humA] : 0, !!a.djRoot]); };
+    MP.rasterKey = function (this: any) { const a = this.app, x = a.aux; return JSON.stringify([this.gen || 0, this.rasterTopic(), a.topic() === 'magic' ? [a.magic?.mode, a.season] : 0, a.tab === 'season' && (this.rasterTopic() !== 'scurrent' || x.snow) ? a.season : 0, a.data?.magic && x.naturals, x.elev, x.depth, x.lakes, x.snow, x.frost, x.landform, x.rivers, x.coast, x.nominal, G.Render.analyticalTopics.has(this.rasterTopic()) ? 'thematic' : x.style, !!x.gray, !!this.surfaceEnabled, G.Studio?.terrainPreview?.key, a.topic() === 'compo' ? [x.hum, x.humA] : 0, !!a.djRoot]); };
     MP.setSurfaceMaskEnabled = function (this: any, enabled: any, refresh: any = true) {
         enabled = !!enabled;
         if (this.surfaceEnabled === enabled)

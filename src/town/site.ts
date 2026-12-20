@@ -5,7 +5,7 @@
     n: number;
     cell: number;
     half: number;
-    elev: any;
+    elev: Float32Array;
     land: any;
     kind: any;
     /** 河道段：ax,ay,bx,by,wa,wb */
@@ -351,7 +351,7 @@
   function ensureTownPathKernel() {
     townPathReady ??= (async () => {
       try {
-        const wasmUrl = new URL('../app/terrain-analysis.wasm?build=1711r16', self.location.href);
+        const wasmUrl = new URL('../app/terrain-analysis.wasm?build=1711r21', self.location.href);
         const res = await fetch(wasmUrl);
         if (!res.ok) throw new Error('WASM HTTP ' + res.status);
         let loaded: WebAssembly.WebAssemblyInstantiatedSource | undefined;

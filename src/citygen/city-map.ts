@@ -74,7 +74,7 @@ interface CityMapCreateOptions {
         if (!workerFailed && typeof Worker === 'function') {
             try {
                 if (!worker) {
-                    worker = new Worker(new URL('assets/city-worker.js?build=1711r16', document.baseURI));
+                    worker = new Worker(new URL('assets/city-worker.js?build=1711r21', document.baseURI));
                     worker.onmessage = event => {
                         if (!event.data || typeof event.data !== 'object') return;
                         workerCrashCount = 0;
@@ -1151,7 +1151,7 @@ interface CityMapCreateOptions {
                 return null;
             }
         }
-        async function importSnapshot(snapshot: any, place: any = selected, { replace = false }: any = {}): Promise<any> {
+        async function importSnapshot(snapshot: any, place: any = selected, { replace = false }: { replace?: boolean } = {}): Promise<any> {
             request++;
             controller?.abort();
             controller = new AbortController();
