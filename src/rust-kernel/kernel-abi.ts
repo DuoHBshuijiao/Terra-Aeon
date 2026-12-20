@@ -544,6 +544,8 @@ export const MesoErodeBuffer = {
   SinkMask: 2, // Uint8Array（1 = 固定 Dirichlet 汇点：L1 干流河道、海洋、湖泊或块外边界）
   OutElev: 3, // Float32Array（输出侵蚀后高程）
   OutOrder: 4, // Uint8Array（输出量化 log1p 汇水面积 / 河网级别 0..255）
+  RowCos: 5, // Float32[h]，东西向距离相对南北向距离的比例，默认 1
+  Receiver: 6, // Int32[w*h]，下游子格索引，固定汇点为 -1
 } as const;
 
 export interface MesoErodeExports {

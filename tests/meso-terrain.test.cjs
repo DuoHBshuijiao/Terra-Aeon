@@ -186,13 +186,19 @@ test("meso_erode: Missing-export and runtime trap degrade cleanly to JS fallback
         exports: {
             memory: mem,
             meso_prepare: () => 1,
-            meso_buffer: (slot) => slot * W * H * 4,
+            meso_buffer: (slot) => (slot+1) * W * H * 4,
             meso_run: () => {
                 trapCalls++;
                 throw new WebAssembly.RuntimeError("unreachable");
             }
         }
     };
+    // Old five-slot kernels cannot provide the downstream raster.
+    const old = { exports: { ...trappingInstance.exports, meso_buffer: slot => slot<5 ? (slot+1)*W*H*4 : 0 } };
+    assert.equal(meso.bindMesoErode(old), true);
+    assert.deepEqual(meso.runMesoErode(elev,runoff,sinkMask,W,H,{iterations:3}).receiver,expected.receiver);
+    assert.equal(meso.isWasmBound(), false);
+    assert.equal(trapCalls, 0);
     assert.equal(meso.bindMesoErode(trappingInstance), true);
     assert.equal(meso.isWasmBound(), true);
 
@@ -321,4 +327,84 @@ test("MesoTerrain cache: Chunk boundary continuity, longitude wrap, LRU cap, and
         `[MesoTerrain benchmark 384x384, 4 iters] Rust WASM avg=${avgWasmMs.toFixed(2)} ms | JS fallback=${jsMs.toFixed(2)} ms | seamJumpX=${maxSeamJumpX.toFixed(2)} m | wrapJump=${maxWrapJump.toFixed(2)} m`
     );
     assert.ok(avgWasmMs < 500, `384x384 WASM run unexpectedly slow: ${avgWasmMs.toFixed(2)} ms`);
+});
+
+test("M3: latitude changes D8 direction, WASM and JS agree and row scales reset", () => {
+    const W = 7, H = 7, c = 24;
+    const z = new Float32Array(W*H).fill(110);
+    z[c]=100;
+    for (let k=1;k<=3;k++) { z[c+k]=100-4*k; z[c+k*W]=100-6*k; }
+    const flow = new Float32Array(W*H).fill(1), fixed = new Uint8Array(W*H);
+    const wasm = loadMesoTerrain(true), js = loadMesoTerrain(false);
+    for(const rowCos of [new Float32Array(H).fill(0.4), undefined]) {
+        const a = wasm.runMesoErode(z,flow,fixed,W,H,{rowCos});
+        const b = js.runMesoErode(z,flow,fixed,W,H,{rowCos});
+        assert.equal(a.receiver[c],rowCos?c+1:c+W);
+        assert.deepEqual(a.receiver,b.receiver);
+        assert.deepEqual(a.outOrder,b.outOrder);
+        assert.ok(a.outElev.every((v,i)=>Math.abs(v-b.outElev[i])<0.01));
+        assert.ok(wasm.isWasmBound());
+    }
+});
+
+test("M3: Hydro crossing survives separate chunks, wrap, tile split and LOD; lakes stay fixed", () => {
+    const W = 64, H = 32, n=W*H, mt=loadMesoTerrain(true);
+    for (const edge of [16,0]) {
+        const elev=new Float32Array(n), down=new Int32Array(n).fill(-1), q=new Float32Array(n);
+        const lake=new Uint8Array(n), lakeLv=new Float32Array(n);
+        for(let i=0;i<n;i++) elev[i]=30000-800*((i-edge+W+32)%W)+300*Math.abs(Math.floor(i/W)-12);
+        const start = 12*W+(edge+W-1)%W;
+        q[start]=120;
+        down[start]=12*W+edge;
+        lake[10*W+edge+2]=1;
+        lakeLv[10*W+edge+2]=123;
+        const cache=mt.createCache({W,H,elev,lake,lakeLv,down,q,cellKm:32},
+            { localRunoff:new Uint8Array(n),tectonicActivity:new Uint8Array(n),aggradation:new Uint8Array(n).fill(255) });
+        assert.equal(mt.sampleMeso(cache,edge+2.5,10.5).deltaH,0);
+        mt.sampleMeso(cache,edge,12.5);
+        const a=cache.chunks.get(Math.floor(((edge+W-1)%W)/16)), b=cache.chunks.get(edge/16);
+        const p=a.order.findIndex((v,i)=>i%256===255 && v>150);
+        assert.ok(p>=0);
+        const dy=Math.round(a.step[p]/mt.PAD_SIZE);
+        assert.equal(a.step[p]-dy*mt.PAD_SIZE,1);
+        assert.equal(b.order[p-255+dy*256],a.order[p]);
+        const s=0.005;
+        const mask=mt.streamMask(cache,edge-0.5,12,s,200,200);
+        assert.ok(mask.some(v=>v>100));
+        for(const side of [0,1]){
+            const part=mt.streamMask(cache,edge-0.5+side*100*s,12,s,100,200);
+            assert.ok(part.every((v,i)=>v===mask[Math.floor(i/100)*200+side*100+i%100]));
+        }
+        assert.ok(!mt.streamMask(cache,edge-0.5,12,0.03,50,50).some(Boolean));
+    }
+});
+
+test("M3.1: planar flow stays invisible, incised parallel valleys survive", () => {
+    const mt=loadMesoTerrain(true), w=256, n=w*w;
+    const sink=new Uint8Array(n), rain=new Float32Array(n).fill(1);
+    for(let y=0;y<w;y++) sink[y*w+200]=1;
+    for(const incised of [false,true]){
+        const z=Float32Array.from({length:n},(_,i)=>180-0.5*(i%w)+(incised?2*Math.abs((Math.floor(i/w)%32)-16):0));
+        const result=mt.runMesoErode(z,rain,sink,w,w);
+        const final=mt.runMesoErode(result.outElev,rain,sink,w,w,{iterations:0});
+        assert.deepEqual(result.receiver,final.receiver);
+        const net=mt.extractChannels(result.outElev,result.receiver,w,1.15,new Float32Array(w).fill(1),new Float32Array(n).fill(.01),new Float32Array(n));
+        const rows=[];
+        for(let y=32;y<224;y++) if(net.channel[y*w+150]) rows.push(y);
+        assert.deepEqual(rows,incised?[48,80,112,144,176,208]:[]);
+        if(incised) for(const y of rows) for(let x=150;x<200;x++) assert.ok(net.channel[y*w+x]);
+    }
+});
+
+test("M3.1: physical catchment and discharge respect latitude, tributaries raise Strahler rank", () => {
+    const mt=loadMesoTerrain(false), w=11, n=w*w;
+    const r=new Int32Array(n).fill(-1), z=new Float32Array(n).fill(100);
+    const q=new Float32Array(n), ports=new Float32Array(n);
+    for(const i of [48,50]) {r[i]=60; z[i]=80; ports[i]=2;}
+    r[60]=71; z[60]=70; z[71]=60;
+    q[60]=0.5;
+    const net=mt.extractChannels(z,r,w,2,new Float32Array(w).fill(.5),q,ports);
+    assert.equal(net.area[60],6);
+    assert.equal(net.discharge[60],4.5);
+    assert.equal(net.strahler[60],2);
 });

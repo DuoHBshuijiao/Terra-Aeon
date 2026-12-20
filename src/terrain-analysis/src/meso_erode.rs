@@ -2,16 +2,10 @@ use std::cell::RefCell;
 
 const DX: [isize; 8] = [1, 1, 0, -1, -1, -1, 0, 1];
 const DY: [isize; 8] = [0, 1, 1, 1, 0, -1, -1, -1];
-const DIST: [f64; 8] = [
-    1.0,
-    std::f64::consts::SQRT_2,
-    1.0,
-    std::f64::consts::SQRT_2,
-    1.0,
-    std::f64::consts::SQRT_2,
-    1.0,
-    std::f64::consts::SQRT_2,
-];
+#[inline]
+fn distance(dir: usize, cos: f64) -> f64 {
+    if DX[dir] == 0 { 1.0 } else if DY[dir] == 0 { cos } else { (1.0 + cos * cos).sqrt() }
+}
 
 #[derive(Clone, Copy)]
 struct HeapEntry {
@@ -83,6 +77,7 @@ struct MesoErode {
     sink_mask: Vec<u8>,
     out_elev: Vec<f32>,
     out_order: Vec<u8>,
+    row_cos: Vec<f32>,
     // Internal scratch buffers
     filled: Vec<f32>,
     visited: Vec<u8>,
@@ -101,9 +96,11 @@ impl MesoErode {
         let Some(cells) = w.checked_mul(h) else {
             return false;
         };
-        if cells == 0 || cells > isize::MAX as usize / 4 {
+        if cells == 0 || cells > isize::MAX as usize / 8 {
             return false;
         }
+        self.row_cos.resize(h, 1.0);
+        self.row_cos.fill(1.0);
         self.w = w;
         self.h = h;
         self.elev.resize(cells, 0.0);
@@ -121,7 +118,7 @@ impl MesoErode {
         self.receiver_dir.resize(cells, 0);
         self.stack.clear();
         if self.stack.capacity() < cells {
-            self.stack.reserve(cells - self.stack.capacity());
+            self.stack.reserve(cells);
         }
         self.area.resize(cells, 0.0);
         self.coeff.resize(cells, 0.0);
@@ -148,6 +145,7 @@ impl MesoErode {
         // Explicitly zero all output buffers at the start of every run to prevent dirty data.
         self.out_elev.fill(0.0);
         self.out_order.fill(0);
+        self.receiver.fill(-1);
 
         let Some(cells) = w.checked_mul(h) else {
             return;
@@ -156,9 +154,11 @@ impl MesoErode {
             return;
         }
 
+        for c in &mut self.row_cos {
+            *c = sanitize_f32(*c).clamp(0.15, 1.0);
+        }
         self.visited.fill(0);
         self.is_fixed.fill(0);
-        self.receiver.fill(-1);
         self.receiver_dir.fill(0);
         self.stack.clear();
         self.heap.clear();
@@ -218,6 +218,24 @@ impl MesoErode {
             }
         }
 
+        // 严格降坡时选择物理坡度最大的下游。平地保留洪泛树，确保拓扑无环。
+        for i in 0..cells {
+            if self.is_fixed[i] != 0 { continue; }
+            let c = self.row_cos[i / w] as f64;
+            let mut best = 0.0;
+            for d in 0..8 {
+                let j = (i as isize + DY[d] * wi + DX[d]) as usize;
+                let drop = self.filled[i] as f64 - self.filled[j] as f64;
+                if drop <= 0.0 { continue; }
+                let slope = drop / distance(d, c);
+                if slope > best {
+                    best = slope;
+                    self.receiver[i] = j as i32;
+                    self.receiver_dir[i] = d as u8;
+                }
+            }
+        }
+
         // Step 2: Accumulate drainage area weighted by runoff in reverse topological order (upstream -> downstream).
         for i in 0..cells {
             let r = self.runoff[i];
@@ -269,7 +287,7 @@ impl MesoErode {
                     continue;
                 }
                 let am = if sqrt_m { a.sqrt() } else { a.powf(m) };
-                let dx = DIST[self.receiver_dir[i] as usize];
+                let dx = distance(self.receiver_dir[i] as usize, self.row_cos[i / w] as f64);
                 self.coeff[i] = if linear_n {
                     k * am / dx
                 } else {
@@ -341,7 +359,10 @@ impl MesoErode {
                             + (self.out_elev[i + w - 1] as f64)
                             + (self.out_elev[i + w] as f64)
                             + (self.out_elev[i + w + 1] as f64);
-                        let avg = sum * (1.0 / 9.0);
+                        let c = self.row_cos[y] as f64;
+                        let extra = 1.0 / (c * c) - 1.0;
+                        let avg = (sum + extra * (self.out_elev[i-1] as f64 + self.out_elev[i+1] as f64))
+                            / (9.0 + 2.0 * extra);
                         let h0 = self.out_elev[i] as f64;
                         let mut h_next = h0 + diff * (avg - h0);
                         if max_drop_f64 > 0.0 {
@@ -386,6 +407,8 @@ pub extern "C" fn meso_buffer(slot: u32) -> usize {
             2 => m.sink_mask.as_mut_ptr() as usize,
             3 => m.out_elev.as_mut_ptr() as usize,
             4 => m.out_order.as_mut_ptr() as usize,
+            5 => m.row_cos.as_mut_ptr() as usize,
+            6 => m.receiver.as_mut_ptr() as usize,
             _ => 0,
         }
     })
