@@ -7,7 +7,11 @@ declare const edit: any;
             const drawnShore = edit ? drawnSampler(elevRenB, waterRen?.lake || HyRen.lake, outlineRen) : baseDrawnShore;
             const wetF = waterRen?.wetSoft || HyRen.wetSoft, deltaF = waterRen?.deltaSoft || HyRen.deltaSoft;
             const inputLakeField = waterRen?.inputLakes || inputLakesRen;
-            const pad = req.pad || 0, s = req.s, w = req.w + 2 * pad, hRen = req.h + 2 * pad, x0 = req.x0 - pad * s, y0 = req.y0 - pad * s;
+            const s = req.s, lightKm = s * cellKmRen;
+            const lightRadius = req.topic === 'terrain' && !req.preview && !edit && !faithful && !surveyedRen &&
+                !PRen.surveyedRelief && req.aux?.elev !== false && lightKm < 0.45 && s < 0.9 && ensureMeso()
+                ? Math.min(18, Math.ceil(0.55 / lightKm)) : 0;
+            const pad = Math.max(req.pad || 0, lightRadius ? 2*lightRadius+1 : 0), w = req.w + 2 * pad, hRen = req.h + 2 * pad, x0 = req.x0 - pad * s, y0 = req.y0 - pad * s;
             const { topic, season = 0, aux = {}, transparentWater } = req;
             const transparentSea = transparentWater?.sea === true, transparentLakes = transparentWater?.lakes === true;
             const magic = topic === 'magic' && world.M;
@@ -33,7 +37,7 @@ declare const edit: any;
             const ST = analytical ? thematicStyle : (STYLES as any)[aux.style] || STYLES.default, CROSSD = ST.crossDeep ? hexRen(ST.crossDeep) : null, lakeDF = ST.lakeDepth ? (waterRen?.depth || lakeDFget()) : null, CROSS = ST.cross ? hexRen(ST.cross) : null, LKR = ST.lakeDepth || null, COASTA = ST.coastA || 0.9, LEC = ST.lakeEdge ? hexRen(ST.lakeEdge) : [92, 140, 176], LEA = ST.lakeEdgeA || 0.75, CTA = ST.contourA ?? 1, GLOWC: number[] | null = ST.glow ? hexRen(ST.glow) : null, GLOWF = GLOWC ? glowField() : null, SHMIN = ST.shMin || 0.55, SHMAX = ST.shMax || 1.2, LINEK = Math.max(1, Math.min(6, +aux.lineK || 1)), LANDR = ST.land || RAMPS.land, SEAR = ST.sea || RAMPS.sea, LAKEC = ST.lake ? hexRen(ST.lake) : LAKE, COASTC = ST.coast ? hexRen(ST.coast) : COAST, SHK = ST.shade || 0.62, BG = ST.bg ? hexRen(ST.bg) : [236, 242, 245];
             // 综合地图：群系水彩表；人文叠图（不透明度 humA）把底图褶成暖灰并以正片叠底叠上人文颜色
             const compo = topic === 'compo', dprK = compo ? Math.max(1, Math.min(3, aux.dpr || 1)) : 1, bioT = compo ? table('compoBio') : null;
-            let HLRen: any = null;
+            let HLRen: Int32Array | null = null;
             const humEnabled = compo && typeof aux.hum === 'string' && Object.prototype.hasOwnProperty.call(HUM_OK, aux.hum) && aux.humA > 0.001;
             const humT = humEnabled && !colorsRen ? table(aux.hum === 'dejure' && aux.djRoot && Cv.dejureRootF ? 'dejureRoot' : aux.hum) : null, humA = humEnabled ? Math.min(1, aux.humA) : 0, humCrisp = !!(humT && FULL[aux.hum] && Cv.countryF && humT.lab);
             if (humT && humCrisp) {
@@ -205,12 +209,12 @@ declare const edit: any;
                             e += (lkFloor - e) * aw;
                     }
                     if (octs && cv > 0 && !physicalLake && !edit && aux.elev !== false && !(nearLk && lkv <= 0)) {
-                        const floor = nearLk && aw > 0 ? Math.max(0, lkFloor) : 0;
+                        const floor = nearLk ? Math.max(0, lkFloor) * lkw * aw : 0;
                         e = uplandHeight(gx, gy, s * cellKmRen, e, floor, aux.detail || 1);
                     }
                     if (octs && cv > 0 && aux.elev !== false) {
                         const amp = (e > 0 ? 16 + Math.min(200, e * 0.04) : Math.min(60, 16 + (-e) * 0.02)) * (e > 0 ? (aux.detail || 1) : 1);
-                        const d = wrappedReliefNoise(gx, gy, octs, amp);
+                        const d = wrappedReliefNoise(gx, gy, octs, amp, s * cellKmRen);
                         // 细节只改变起伏，不改变海陆：近岸按 |高程| 收敛，海岸线与河口始终落在同一连续地表上
                         if (LR) { // 新规则：陆上低地细节按比例起伏（不越过海面 / 湖面），湖边以湖面为基准，两者按离湖远近连续过渡
                             if (cv > 0 && e > 0) {
@@ -223,7 +227,7 @@ declare const edit: any;
                             if (cv > 0 ? e < 0.5 : e > -0.5)
                                 e = cv > 0 ? 0.5 : -0.5;
                             if (aw > 0 && lkv > 0 && e < lkFloor)
-                                e += (lkFloor - e) * aw;
+                                e += (lkFloor - e) * aw * lkw;
                         }
                         else {
                             const nearL = aux.lakes !== false ? Math.min(1, Math.max(0, lv) * 3) : 0; // 湖边不加细节起伏：否则岸上会起伏出比湖面还低的小洼圈
@@ -277,6 +281,8 @@ declare const edit: any;
             const lx = -0.5, ly = -0.5, lz = 0.7071, lx2 = 0.34, ly2 = -0.68, lz2 = 0.6495, Z = 12 * Math.pow(Math.min(1, Math.max(0.04, s)), 0.6) * (aux.relief || 1);
             const snowLineField: Float32Array | undefined = ClRen.snowLine;
             const pannField: Float32Array | undefined = ClRen.Pann;
+            const broadLight = lightRadius ? terrainLightField(er, w, hRen, lightRadius) : null;
+            const nearLight = lightRadius ? terrainLightField(er, w, hRen, Math.max(1, Math.round(lightRadius/4))) : null;
             const snowSlopeRetention = (deg: number): number => {
                 if (deg <= 15) return 1;
                 if (deg <= 30) return 1 - 0.10 * reliefFade((deg - 15) / 15);
@@ -539,14 +545,24 @@ declare const edit: any;
                             // 只增强低山明暗，沉积平原通过 plainCalm 保持平缓反差。
                             const boost = octs && !faithful && !surveyedRen && !edit && topic === 'terrain'
                                 ? reliefFade(1 - pxKmY / 3) * (1 - reliefFade((e - 2000) / 2700)) * 1.2 * plainCalm : 0;
-                            const vertical = Z + boost * (aux.relief || 1);
-                            const sx = dzdx * vertical;
-                            const sy = dzdy * vertical;
+                            const mountainBoost = topic === 'terrain' && octs && !edit && pxKmY < 3 && ensureMeso()
+                                ? 1.5 * reliefFade(1-pxKmY/3) * reliefFade((e-1200)/2000) : 0;
+                            const vertical = Z + (boost+mountainBoost) * (aux.relief || 1);
+                            let sx = dzdx * vertical, sy = dzdy * vertical, reliefShade = 0;
+                            if (broadLight && nearLight && px > 0 && px+1 < w && py > 0 && py+1 < hRen) {
+                                const mix = reliefFade(1-lightKm/0.45) * reliefFade(e/120);
+                                const gx = (0.39*(nearLight[o+1]-nearLight[o-1]) + 1.12*(broadLight[o+1]-broadLight[o-1]))/(2000*pxKmX);
+                                const gy = (0.39*(nearLight[o+w]-nearLight[o-w]) + 1.12*(broadLight[o+w]-broadLight[o-w]))/(2000*pxKmY);
+                                const gain = vertical * (1 + 1.75 / (1 + 150 * (gx*gx + gy*gy)));
+                                sx += mix * (gain*gx - 0.84*sx);
+                                sy += mix * (gain*gy - 0.84*sy);
+                                reliefShade = mix * 0.19 * Math.tanh((nearLight[o]-broadLight[o])/Math.max(18,lightKm*lightRadius*65));
+                            }
                             const nl = Math.sqrt(sx * sx + sy * sy + 1);
                             const sh1 = ((-sx) * lx + (-sy) * ly + lz) / nl / lz;
                             const sh2 = ((-sx) * lx2 + (-sy) * ly2 + lz2) / nl / lz2;
                             const ao = curv < 0 ? 1 + curv * 0.12 : 1 + curv * 0.04;
-                            let sh = (sh1 * 0.80 + sh2 * 0.20) * ao;
+                            let sh = (sh1 * 0.80 + sh2 * 0.20) * ao + reliefShade;
                             sh = 1 + (sh - 1) * (topic === 'terrain' ? SHK : compo ? 0.78 : 0.4 * SHK / 0.62);
                             if (sh < SHMIN)
                                 sh = SHMIN;

@@ -308,7 +308,7 @@
             ps: sampleGrid(K.Ps[season], gx, W, climateRow, cW) };
     }
     // 河谷只调整陆地高程。港城和航线在 projectSites 中贴合真实岸线，显示层不再挖湾。
-    function valleyKit({ W, H }: any, marine: any, baseAt: (x: number, y: number) => number, terrainChannels: any) {
+    function valleyKit({ W, H }: { W: number; H: number }, marine: any, baseAt: (x: number, y: number) => number, terrainChannels: any) {
         const N = W * H;
         const wrapX = (x: number) => ((x % W) + W) % W;
         let kit: any; // 首次放大出图时才建（约百万次地表采样），之后整张世界复用
@@ -328,6 +328,9 @@
                     return false;
                 const c = cellOf(gx, gy);
                 return kit.cnt[c + 1] > kit.cnt[c];
+            },
+            bed(gx: number, gy: number, offset?: number[]): boolean {
+                return !!kit && applyKit(kit,gx,gy,0,true,offset) === 1;
             },
             apply(gx: number, gy: number, elevation: number): number { return applyKit(kit, gx, gy, elevation); }
         };
@@ -452,7 +455,7 @@
         each((c, i) => { ids[fill[c]++] = i; });
         return { cnt, ids, Sf: Float64Array.from(S) };
         }
-        function applyKit({ cnt, ids, Sf }: { cnt: Int32Array; ids: Int32Array; Sf: Float64Array }, gx: number, gy: number, eR: number): number {
+        function applyKit({ cnt, ids, Sf }: { cnt: Int32Array; ids: Int32Array; Sf: Float64Array }, gx: number, gy: number, eR: number, bedOnly = false, offset?: number[]): number {
             const c = cellOf(gx, gy);
             let r0 = eR, gR = 1, fR = 0;
             for (let k = cnt[c]; k < cnt[c + 1]; k++) {
@@ -470,6 +473,16 @@
                 if (!(kk > 0))
                     continue;
                 const f = Sf[o + 4] + (Sf[o + 5] - Sf[o + 4]) * t, bb = Sf[o + 8] + (Sf[o + 9] - Sf[o + 8]) * t;
+                if (bedOnly) {
+                    if (d <= Math.max(0.045,bb)) {
+                        if (offset) {
+                            offset[0] = -qx;
+                            offset[1] = -qy;
+                        }
+                        return 1;
+                    }
+                    continue;
+                }
                 const rr = Math.min(WIDEN * r1, Math.max(r1, (eR - f) / SLOPE));
                 if (d >= rr)
                     continue;
@@ -480,10 +493,15 @@
                         r0 = v;
                 }
                 else if (g < gR && f - eR < RAISE) { // 河床上的小坑（细节起伏、收口）抬平到谷底：顺流不再忽高忽低
-                    gR = g;
-                    fR = f;
+                    const t = Math.min(1,(RAISE-(f-eR))/(0.4*RAISE));
+                    const weight = 1-(1-g)*t*t*(3-2*t);
+                    if (weight < gR) {
+                        gR = weight;
+                        fR = f;
+                    }
                 }
             }
+            if (bedOnly) return 0;
             if (r0 === eR && gR < 1)
                 r0 = fR + (eR - fR) * gR;
             return Math.max(0.5, r0);

@@ -155,7 +155,7 @@
                         if (L0 === -9 || !(cs[o] > 0))
                             continue;
                         const oo = o * 4;
-                        const nb = (j: number) => { const L = HLRen[j]; return L !== -9 && L !== L0; };
+                        const nb = (j: number) => { const L = HLRen![j]; return L !== -9 && L !== L0; };
                         if (nb(o + 1) || nb(o - 1) || nb(o + w) || nb(o - w)) {
                             const a = 0.55 * humA + 0.15;
                             outRen[oo] += (78 - outRen[oo]) * a;
@@ -216,9 +216,9 @@
             // 3) 陆地等高线：直接在设色所用的同一张连续地表（er，已与海岸线对齐、海岸线即 0 m 线）上逐像素描出，
             //    因而等高线与色带、晕渲、海岸线处处一致：沿海岸绕行、在半岛与海湾处自然折返，不会在岸边断开。
             if (aux.coast !== false && !aux.gray && !ST.political && !compo && CTA > 0) {
-                const minorSpacing = s * cellKmRen < 0.06 ? 20 : 100;
-                const minorOpacity = octs && topic === 'terrain' && !faithful && !surveyedRen
-                    ? 0.24 * CTA * reliefFade(1 - s * cellKmRen / 0.45) : 0;
+                const km = s*cellKmRen;
+                const spacing = octs && topic === 'terrain' && !faithful && !surveyedRen && !edit && km < 4.5 && ensureMeso()
+                    ? km <= 0.06 ? 20 : km <= 0.2 ? 50 : km <= 0.5 ? 100 : km <= 1 ? 200 : 500 : 0;
                 const lv0 = WRen / (s * 1400) < 2.5, aR = lv0 ? 0.2 : 0.3, aI = lv0 ? 0.32 : 0.46, CC = ST.contour ? hexRen(ST.contour) : [118, 105, 79], NL = CLV.length;
                 for (let py = 1; py < hRen - 1; py++)
                     for (let px = 1; px < w - 1; px++) {
@@ -228,44 +228,24 @@
                         if (aux.lakes !== false && lb[o] > 0.5)
                             continue;
                         const E = er[o];
-                        if (E < CLV[0] * 0.3)
+                        if (!spacing && E < CLV[0] * 0.3)
                             continue;
                         const egx = (er[o + 1] - er[o - 1]) * 0.5, egy = (er[o + w] - er[o - w]) * 0.5, gm = Math.sqrt(egx * egx + egy * egy);
                         if (gm < 1e-4)
                             continue;
-                        let k = 0;
-                        while (k < NL && CLV[k] <= E)
-                            k++; // CLV[k-1] ≤ E < CLV[k]
-                        let best = Infinity, bk = -1;
-                        if (k > 0) {
-                            const d = (E - CLV[k - 1]) / gm;
-                            if (d < best) {
-                                best = d;
-                                bk = k - 1;
-                            }
+                        let best: number, idx: boolean;
+                        if (spacing) {
+                            // Global levels have no upper cutoff. All tiles at this scale use the same interval.
+                            const level = Math.max(1,Math.round(E/spacing));
+                            best = Math.abs(E-level*spacing)/gm;
+                            idx = level % 5 === 0;
+                        } else {
+                            let k = 0;
+                            while (k < NL && CLV[k] <= E) k++;
+                            if (k && (k === NL || E-CLV[k-1] <= CLV[k]-E)) k--;
+                            best = Math.abs(E-CLV[k])/gm;
+                            idx = (k+1) % CONTOUR_MAJOR === 0;
                         }
-                        if (k < NL) {
-                            const d = (CLV[k] - E) / gm;
-                            if (d < best) {
-                                best = d;
-                                bk = k;
-                            }
-                        }
-                        // 近景辅助等高线，随分辨率淡入，陡坡上保留主线间距。
-                        if (minorOpacity && best > 3 && gm < minorSpacing / 6) {
-                            const level = Math.round(E / minorSpacing) * minorSpacing;
-                            const minor = Math.abs(E - level) / gm;
-                            // 主线并非等距，邻近主线时省略辅助线，避免窄双线。
-                            if (minor < 0.85 && level > 0 && (bk < 0 || Math.abs(level - CLV[bk]) >= minorSpacing * 0.4)) {
-                                const alpha = (0.85 - minor) * minorOpacity;
-                                const i = o * 4;
-                                for (let channel = 0; channel < 3; channel++)
-                                    outRen[i + channel] += (CC[channel] - outRen[i + channel]) * alpha;
-                            }
-                        }
-                        if (bk < 0)
-                            continue;
-                        const idx = (bk + 1) % CONTOUR_MAJOR === 0;
                         const hw = idx ? 0.7 : 0.42, cov = Math.min(1, hw + 0.5 - best);
                         if (cov <= 0)
                             continue;
@@ -275,13 +255,24 @@
                         outRen[oo + 2] += (CC[2] - outRen[oo + 2]) * a;
                     }
             }
+            if (aux.rivers && topic === 'terrain' && !edit && !ST.political && !aux.gray && octs && s*cellKmRen < 0.7) {
+                const cache = ensureMeso();
+                if (cache && G.MesoTerrain.streamMask) {
+                    const mask: Uint8Array = G.MesoTerrain.streamMask(cache,x0,y0,s,w,hRen);
+                    for (let i=0; i<mask.length; i++) {
+                        if (!mask[i] || cs[i]<=0 || lb[i]>0.5 || physicalLakes?.[i]) continue;
+                        const alpha = mask[i]*(0.78/255);
+                        for (let c=0;c<3;c++) outRen[i*4+c] += (LEC[c]-outRen[i*4+c])*alpha;
+                    }
+                }
+            }
             if (!pad) {
                 if (surfaceRen)
                     (outRen as any).surfaceMask = surfaceRen;
                 // @ts-ignore 段内 return 在拼装后回到函数内，单独成段时是顶层 return
                 return outRen;
             }
-            const crop: any = new Uint8ClampedArray(req.w * req.h * 4), mask = surfaceRen ? new Uint8ClampedArray(req.w * req.h * 4) : null;
+            const crop: Uint8ClampedArray & { surfaceMask?: Uint8ClampedArray } = new Uint8ClampedArray(req.w * req.h * 4), mask = surfaceRen ? new Uint8ClampedArray(req.w * req.h * 4) : null;
             for (let y = 0; y < req.h; y++) {
                 const from = ((y + pad) * w + pad) * 4, to = from + req.w * 4, at = y * req.w * 4;
                 crop.set(outRen.subarray(from, to), at);

@@ -272,14 +272,14 @@
       "arrayAny": 3
     },
     "src/sim/parts/render/02-body.ts": {
-      "colonAny": 17
+      "colonAny": 16
     },
     "src/sim/parts/render/03-body.ts": {
       "colonAny": 8,
       "arrayAny": 1
     },
     "src/sim/parts/render/05-body.ts": {
-      "colonAny": 35,
+      "colonAny": 34,
       "asAny": 1,
       "arrayAny": 2
     },
@@ -288,17 +288,16 @@
     },
     "src/sim/parts/render/08-body.ts": {
       "suppressIgnore": 1,
-      "colonAny": 2,
+      "colonAny": 1,
       "asAny": 8
     },
     "src/sim/parts/render/09-body.ts": {
       "suppressIgnore": 2,
-      "asAny": 2,
-      "colonAny": 1
+      "asAny": 2
     },
     "src/sim/parts/render/12-body.ts": {
       "suppressIgnore": 1,
-      "colonAny": 10,
+      "colonAny": 9,
       "arrayAny": 1,
       "asAny": 1
     },

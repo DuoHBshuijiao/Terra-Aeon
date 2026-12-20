@@ -28,7 +28,7 @@
             const modified = new Uint8Array(w * h);
             const water: any = scratch.water = { outlineLakes: projection?.outlineLakes }, restored: any[] = [];
             let hasWater = false, changed = false;
-            function project(name: string, field: any, k: number, value: number) {
+            function project(name: string, field: Uint8Array | Int32Array | Float32Array | null | undefined, k: number, value: number) {
                 if (!field || field[k] === value)
                     return;
                 if (!water[name]) {
@@ -198,9 +198,9 @@
                     e += (lkFloor - e) * aw;
             }
             if (cv > 0 && octs > 0)
-                e = uplandHeight(gx, gy, s * cellKmRen, e, nearLk && aw > 0 ? Math.max(0, lkFloor) : 0, detail || 1);
+                e = uplandHeight(gx, gy, s * cellKmRen, e, nearLk ? Math.max(0, lkFloor) * q[3] * aw : 0, detail || 1);
             const amp = (e > 0 ? 16 + Math.min(200, e * 0.04) : Math.min(60, 16 + (-e) * 0.02)) * (e > 0 ? (detail || 1) : 1);
-            const d = wrappedReliefNoise(gx, gy, octs, amp);
+            const d = wrappedReliefNoise(gx, gy, octs, amp, s * cellKmRen);
             if (LREL) {
                 if (cv > 0 && e > 0) {
                     const E0 = amp * 2.2, e1 = lowDetail(e, d, E0);
@@ -210,7 +210,7 @@
                 else
                     e += d * Math.min(1, Math.abs(e) / (amp * 2.2));
                 if (aw > 0 && lkv > 0 && e < lkFloor)
-                    e += (lkFloor - e) * aw;
+                    e += (lkFloor - e) * aw * q[3];
             } else {
                 e += d * Math.min(1, Math.abs(e) / (amp * 2.2)) * (1 - Math.min(1, G.Noise.surfaceRaw(LAKE_VIEW, WRen, HRen, gx, gy) * 3));
             }

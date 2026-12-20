@@ -28,7 +28,11 @@
             if (surveyedRen) G.Noise.bindSurveyedShore(marineElev, PRen.surveyedShore);
         }
         const n2Ren = G.Noise.simplex2(world.cfg.seed + 4242), j2 = G.Noise.simplex2(world.cfg.seed + 4343);
-        const wrappedReliefNoise = G.Noise.reliefSampler(WRen,n2Ren,j2);
+        const legacyRelief = G.Noise.reliefSampler(WRen,n2Ren,j2);
+        function wrappedReliefNoise(gx: number, gy: number, octs: number, amp: number, km: number): number {
+            const weight = km < 4.5 && G.MesoTerrain?.sampleMeso && ensureMeso() ? reliefFade((km-1)/3.5) : 1;
+            return weight ? weight * legacyRelief(gx,gy,octs,amp) : 0;
+        }
         const KC = Uint8Array.from(G.Climate.KOPPEN.flatMap((k: [unknown, unknown, string]) => hexRen(k[2])));
         const BC = Uint8Array.from(G.Climate.BIOMES.flatMap((b: [unknown, string]) => hexRen(b[1])));
         const SC = Uint8Array.from(G.Soil.TYPES.flatMap((t: [unknown, unknown, string]) => hexRen(t[2])));
@@ -117,13 +121,15 @@
             const gp = ensureGeomorph();
             const mt = G.MesoTerrain as {
                 createCache?: (
-                    w: { W: number; H: number; elev: Float32Array; seed?: number; cellKm?: number },
+                    w: { W: number; H: number; elev: Float32Array; seed?: number; cellKm?: number;
+                        qth?: number; erodibility?: Float32Array; lake?: Uint8Array; lakeLv?: Float32Array; down?: Int32Array; q?: Float32Array },
                     gp?: GeomorphFieldPack | null,
                     vk?: { near?: (gx: number, gy: number) => boolean; apply?: (gx: number, gy: number, e: number) => number } | null
                 ) => { readonly W: number; readonly H: number };
             } | undefined;
             mesoCache = gp && mt?.createCache
-                ? mt.createCache({ W: WRen, H: HRen, elev: elevDRen, seed: world.cfg.seed, cellKm: cellKmRen }, gp, valleys)
+                ? mt.createCache({ W: WRen, H: HRen, elev: elevDRen, seed: world.cfg.seed, cellKm: cellKmRen,
+                    qth: HyRen.qth, erodibility: PRen.erodibility, lake: HyRen.lake, lakeLv: HyRen.lakeLv, down: HyRen.down, q: HyRen.q }, gp, valleys)
                 : null;
             return mesoCache;
         }
@@ -131,6 +137,32 @@
         function reliefFade(t: number): number {
             t = Math.max(0, Math.min(1, t));
             return t * t * (3 - 2 * t);
+        }
+        // Two box passes give a triangular kernel. All visible taps lie inside the padded tile.
+        function terrainLightField(z: Float32Array, w: number, h: number, radius: number): Float32Array {
+            const a = new Float32Array(z.length), b = new Float32Array(z.length);
+            const span = radius * 2 + 1;
+            for (let pass = 0; pass < 2; pass++) {
+                const input = pass ? b : z;
+                for (let y = 0; y < h; y++) {
+                    const row = y*w;
+                    let sum = 0;
+                    for (let k = -radius; k <= radius; k++) sum += Math.max(0, input[row+Math.max(0,k)]);
+                    for (let x = 0; x < w; x++) {
+                        a[row+x] = sum/span;
+                        sum += Math.max(0,input[row+Math.min(w-1,x+radius+1)]) - Math.max(0,input[row+Math.max(0,x-radius)]);
+                    }
+                }
+                for (let x = 0; x < w; x++) {
+                    let sum = 0;
+                    for (let k = -radius; k <= radius; k++) sum += a[x+Math.max(0,k)*w];
+                    for (let y = 0; y < h; y++) {
+                        b[y*w+x] = sum/span;
+                        sum += a[x+Math.min(h-1,y+radius+1)*w] - a[x+Math.max(0,y-radius)*w];
+                    }
+                }
+            }
+            return b;
         }
         const INV_SQRT2_REN = 0.7071067811865475;
         function ridgeBasis(along: number, across: number, invWave: number): number {
@@ -230,9 +262,11 @@
                     fanDelta = (fanSampleRen.lift - fanSampleRen.channelCut) * reliefFade(1 - km / 12);
             }
             const bedrockMask = Math.max(0.06, 1 - 0.92 * aggr);
-            let d = uplandNoise(x, y, km, e, strikeC2, strikeS2, tect);
+            const mc = km < 4.5 ? ensureMeso() : null;
+            const serial = mc && G.MesoTerrain?.sampleMeso ? reliefFade((4.5-km)/3.5) : 0;
+            let d = serial === 1 ? 0 : uplandNoise(x, y, km, e, strikeC2, strikeS2, tect);
             const seam = Math.min(200, circumference * 0.25);
-            if (x > circumference - seam)
+            if (serial < 1 && x > circumference - seam)
                 d += (uplandNoise(x - circumference, y, km, e, strikeC2, strikeS2, tect) - d) * reliefFade((x - circumference + seam) / seam);
             // 保留宏观峰顶轮廓，同时在高海拔维持脊线与河谷下切细节；仅对极高处上冲尖峰做平滑封顶。
             const high = reliefFade((e - 4000) / 2000);
@@ -241,32 +275,58 @@
             d = (d * drainage + Math.max(0, drainage - 1) * 110 * reliefFade(1 - km / 12)) * bedrockMask;
             // L2 中观 FastScape 树枝状侵蚀 + L3 顺坡微冲沟（近景 km < 4.5 渐入）
             let mesoDelta = 0;
-            if (km < 4.5 && aggr < 0.88) {
-                const mc = ensureMeso();
+            if (serial > 0) {
                 const mt = G.MesoTerrain as {
                     sampleMeso?: (cache: unknown, gx: number, gy: number, out: typeof mesoSampleRen) => typeof mesoSampleRen;
                 } | undefined;
                 if (mc && mt?.sampleMeso) {
                     mt.sampleMeso(mc, gx, gy, mesoSampleRen);
-                    const mesoFade = reliefFade(1 - km / 4.5) * (1 - 0.85 * aggr);
+                    const mesoFade = serial;
                     mesoDelta = mesoSampleRen.deltaH * mesoFade;
-                    if (km < 1.8 && aggr < 0.5) {
+                    // Band-limit fine relief below the erosion grid: fold-free warp on octave 1
+                    // with C1 4-direction downslope elongation, and decoupled isotropic fine octaves.
+                    const wave = Math.min(2.5, cellKmRen / 16);
+                    if (km < wave / 3) {
                         const gMag = Math.hypot(mesoSampleRen.gradX, mesoSampleRen.gradY);
-                        if (gMag > 12) {
-                            const gnx = mesoSampleRen.gradX / gMag, gny = mesoSampleRen.gradY / gMag;
-                            // 固定方向基按坡向二倍角加权，避免 (x, y) 点乘局部梯度产生高频条纹
-                            const c2g = gnx * gnx - gny * gny, s2g = 2 * gnx * gny;
-                            const wa = c2g * c2g, wd = s2g * s2g;
-                            let gully = 0;
-                            if (wa > 0.001) {
-                                gully += wa * (c2g >= 0 ? Math.abs(j2(y / 0.85, x / 3.4)) : Math.abs(j2(x / 0.85, y / 3.4)));
+                        const steep = reliefFade(gMag / cellKmRen / 65);
+                        const cut = steep * (1 - aggr) * (1 - reliefFade(mesoSampleRen.order / 95));
+                        if (cut > 0 && gMag > 1e-6) {
+                            const gnx = mesoSampleRen.gradX / gMag;
+                            const gny = mesoSampleRen.gradY / gMag;
+                            const c2g = gnx * gnx - gny * gny;
+                            const s2g = 2 * gnx * gny;
+                            const wa = c2g * c2g;
+                            const wd = s2g * s2g;
+                            const w1 = reliefFade(2 - 6 * km / wave);
+                            const w2 = reliefFade(2 - 14 * km / wave);
+                            const w3 = reliefFade(2 - 30 * km / wave);
+                            const fine = (xx: number): number => {
+                                const u = xx / wave;
+                                const v = y / wave;
+                                let sum = 0;
+                                if (w1 > 0) {
+                                    const a = u + 0.14 * j2(u * 0.35, v * 0.35);
+                                    const b = v + 0.14 * n2Ren(u * 0.35, v * 0.35);
+                                    let oct1 = 0;
+                                    if (wa > 0.001) {
+                                        oct1 += wa * (c2g >= 0 ? n2Ren(a * 0.65, b * 1.35) : n2Ren(b * 0.65, -a * 1.35));
+                                    }
+                                    if (wd > 0.001) {
+                                        const d1 = (a + b) * INV_SQRT2_REN;
+                                        const d2 = (b - a) * INV_SQRT2_REN;
+                                        oct1 += wd * (s2g >= 0 ? n2Ren(d1 * 0.65, d2 * 1.35) : n2Ren(d2 * 0.65, -d1 * 1.35));
+                                    }
+                                    sum += 7 * oct1 * w1;
+                                }
+                                if (w2 > 0) sum += 1.6 * j2(2.4 * u + 13.7, 2.4 * v - 8.3) * w2;
+                                if (w3 > 0) sum += 0.35 * n2Ren(5 * u - 4.1, 5 * v + 19.3) * w3;
+                                return wave * sum;
+                            };
+                            let value = fine(x);
+                            if (x > circumference - seam) {
+                                value += (fine(x - circumference) - value) * reliefFade((x - circumference + seam) / seam);
                             }
-                            if (wd > 0.001) {
-                                const gd1 = (x + y) * INV_SQRT2_REN, gd2 = (y - x) * INV_SQRT2_REN;
-                                gully += wd * (s2g >= 0 ? Math.abs(j2(gd2 / 0.85, gd1 / 3.4)) : Math.abs(j2(gd1 / 0.85, gd2 / 3.4)));
-                            }
-                            const gullyCut = (0.35 - gully) * 18 * reliefFade(1 - km / 1.8) * reliefFade((gMag - 12) / 90) * (1 - aggr);
-                            mesoDelta += gullyCut;
+                            mesoDelta += cut * value;
                         }
                     }
                 }
@@ -292,7 +352,7 @@
                 }
             }
             const headroom = e - floor;
-            let delta = (d * scale + mesoDelta + fanDelta + duneDelta) * strength * reliefFade(headroom / 130);
+            let delta = ((d * scale + fanDelta) * (1 - serial) + mesoDelta + duneDelta) * strength * reliefFade(headroom / 130);
             if (delta > 0) {
                 const capBlend = reliefFade((e - 4600) / 1200);
                 if (capBlend > 0) {
@@ -804,7 +864,7 @@
         // 国家 / 省份硬边填色：界线附近按最近一段政区界线（edges.js 的曲线）判断点在哪一侧——填色边界与矢量国界、省界是同一条线；
         // 查不到界线时（如只有海岸）退回 4×4 邻格按 B 样条权重取多数标签。同一标签内部（治理强度等）仍做平滑插值。
         const cIds = new Int32Array(16), cWt = new Float64Array(16), wx4 = new Float64Array(4), wy4 = new Float64Array(4);
-        const bspW = (t: number, o4: any) => { const u = 1 - t; o4[0] = u * u * u / 6; o4[1] = (3 * t * t * t - 6 * t * t + 4) / 6; o4[2] = (-3 * t * t * t + 3 * t * t + 3 * t + 1) / 6; o4[3] = t * t * t / 6; };
+        const bspW = (t: number, o4: { [index: number]: number }) => { const u = 1 - t; o4[0] = u * u * u / 6; o4[1] = (3 * t * t * t - 6 * t * t + 4) / 6; o4[2] = (-3 * t * t * t + 3 * t * t + 3 * t + 1) / 6; o4[3] = t * t * t / 6; };
         let crispLab = -9; // 最近一次 crisp() 取到的标签（松散国家的软层要知道这一像素归谁）
         function crispRen(t: any, gx: number, gy: number) {
             if (surveyedRen) {

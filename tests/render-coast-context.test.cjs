@@ -155,3 +155,46 @@ test("逐像素核对内陆等高线与导出的最终高程", () => {
     }
     assert.ok(count > 50);
 });
+
+test("M3: 等距线覆盖超出宏观上限的局部高峰，湖岸权重归零时高程不受远湖影响", () => {
+    const G = loadContext();
+    const w = makeWorld(2);
+    w.cfg.radius = 200;
+    w.P.elev.fill(6800);
+    w.P.maxE = 6800;
+    w.Hy.lakeNear.fill(4);
+    w.Hy.lakeRel.fill(300);
+    w.Hy.lakeView.fill(0);
+    w.Hy.lakeLv.fill(6801);
+    G.GeomorphFields = { build: () => ({}), sampleFields() {}, sampleFanDelta() {} };
+    G.MesoTerrain = {
+        createCache: () => ({}),
+        sampleMeso(cache, x, y, out) { out.deltaH = 650 * (x - 10.2); }
+    };
+    const R = G.Render.create(w);
+    const req = { x0: 10, y0: 8, s: 1/128, w: 128, h: 24, pad: 1, topic: "terrain" };
+    const { height } = R.render({ ...req, field: "height" });
+    const withLines = R.render(req);
+    const plain = R.render({ ...req, aux: { coast: false } });
+    for (const offset of [0, 64]) {
+        const slice = R.render({ ...req, x0:req.x0+offset*req.s, w:64, aux:{coast:false} });
+        for (let y=0; y<req.h; y++) {
+            const i=(y*req.w+offset)*4;
+            assert.deepEqual(slice.subarray(y*256,(y+1)*256),plain.subarray(i,i+256));
+        }
+    }
+    const seen = new Set();
+    for (let x = 1; x < req.w-1; x++) {
+        const i = req.w + x;
+        assert.ok(Math.abs(height[i]-R.sampleElev(req.x0+(x+0.5)*req.s,req.y0+1.5*req.s,req.s,1)) < 0.01);
+        if ([0,1,2].every(c => withLines[4*i+c] === plain[4*i+c])) continue;
+        const level = Math.round(height[i]/100)*100;
+        assert.ok(Math.abs(height[i]-level) <= 0.61*Math.abs(height[i+1]-height[i-1]));
+        seen.add(level);
+    }
+    assert.ok(height[0] < 6700, "远湖不能托高内陆谷底");
+    assert.ok(seen.has(6900) && seen.has(7000), JSON.stringify([...seen]));
+    w.Hy.lakeNear.fill(10);
+    const remote = G.Render.create(w).render({ ...req, field: "height" });
+    assert.deepEqual(height, remote.height);
+});
