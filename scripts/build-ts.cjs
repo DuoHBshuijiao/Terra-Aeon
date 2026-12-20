@@ -159,6 +159,7 @@ const entries = [
   ["src/ui/parts/timeline/03-body.ts", "site/engine/app/parts/timeline/03-body.js"],
   ["src/ui/parts/timeline/04-body.ts", "site/engine/app/parts/timeline/04-body.js"],
   ["src/ui/inscribe.ts", "site/engine/app/inscribe.js"],
+  ["src/ui/coord-report.ts", "site/engine/app/coord-report.js"],
   ["src/ui/export-studio.ts", "site/engine/app/export-studio.js"],
   ["src/ui/play-trace.ts", "site/engine/app/play-trace.js"],
   ["src/ui/tile-store.ts", "site/engine/app/tile-store.js"],

@@ -463,7 +463,9 @@
         cv.addEventListener('pointerup', up);
         cv.addEventListener('pointercancel', up);
         cv.addEventListener('contextmenu', (e: MouseEvent) => {
-            if (G.DeepMap?.layer || this.app.onCanvasContextMenu && this.app.onCanvasContextMenu(e, this))
+            if (G.DeepMap?.layer
+                || (this.app.onCanvasContextMenu && this.app.onCanvasContextMenu(e, this))
+                || (this.app.onMapContextMenu && this.app.onMapContextMenu(e, this)))
                 e.preventDefault();
         });
         cv.addEventListener('pointerleave', () => this.app.onHover && this.app.onHover(null));
@@ -543,11 +545,11 @@
         });
     };
     // 穿过控制点的平滑 Centripetal Catmull-Rom 曲线采样（经度跨接缝连续展开）
-    MapView.sampleCurve = function (rawPts: any, W: any, stepsPerSeg: any = 24) {
+    MapView.sampleCurve = function (rawPts: any, W: number, stepsPerSeg: number = 24) {
         if (!Array.isArray(rawPts) || rawPts.length < 2)
             return null;
-        const pts: any = [[rawPts[0][0], rawPts[0][1]]];
-        for (let i: any = 1; i < rawPts.length; i++) {
+        const pts: [number, number][] = [[rawPts[0][0], rawPts[0][1]]];
+        for (let i = 1; i < rawPts.length; i++) {
             let x: any = rawPts[i][0], y: any = rawPts[i][1];
             const px = pts[pts.length - 1][0];
             if (W > 0)

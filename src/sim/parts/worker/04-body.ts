@@ -325,7 +325,7 @@
             speed: (Math.hypot(u, v) * tide).toFixed(1),
             direction: ['北','东北','东','东南','南','西南','西','西北'][(Math.round(Math.atan2(u, v) * 4 / Math.PI) + 8) % 8] };
     }
-    function probe(gx: number, gy: number, season: number, fields: any = world, wantBasin = false, populationRenderer?: any) {
+    function probe(gx: number, gy: number, season: number, fields: any = world, wantBasin = false, populationRenderer?: any, allSeasons = false) {
         const { P, Cl, Hy, K } = fields, Cv = mapSociety(fields);
         const W = P.W, H = P.H;
         gx = ((gx % W) + W) % W;
@@ -342,24 +342,26 @@
         const bed=P.elev[fi], measured=P.surveyedRelief?.(gx,gy) ?? bed;
         const e = lake ? Math.max(0, Hy.lakeLv?.[fi] ?? Hy.dispElev[fi])
             : surveyedCoast == null ? bed : land ? Math.max(.5,measured) : Math.min(-.5,measured);
-        const lakeDepth: any = lake ? Math.max(0, bed <= 0 ? -bed : e - (bed + (Hy.lakeBedShift?.get(fi) || 0))) : null;
+        const lakeDepth: number | null = lake ? Math.max(0, bed <= 0 ? -bed : e - (bed + (Hy.lakeBedShift?.get(fi) || 0))) : null;
         const row = GWor.Render.sampleRow(gy, H, W, H);
         // 各专题都查指针所在的同一原始网格。分类交界的混色仅影响显示。
         const outlet = wantBasin && (land || lake) ? basinOutlet(P, Hy, fi) : null;
         let climateCell: any = null;
+        let seasonRunoffs: Float64Array | null = null;
         if (land) {
             const lapse = Math.max(0, bed) * 0.0065;
             // 世界完成后释放全图四季细网格。按推演时的相同格心插值取回本格的八个样本。
             const centerX = Math.floor(gx) + 0.5, centerY = Math.floor(gy) + 0.5;
             const climateRow = GWor.Render.sampleRow(centerY, H, K.cW, K.cH);
-            const center = (field: any) => [Math.fround(GWor.Render.sampleGrid(field, centerX, W, climateRow, K.cW))];
+            const center = (field: ArrayLike<number>): [number] => [Math.fround(GWor.Render.sampleGrid(field, centerX, W, climateRow, K.cW))];
             const cellWeather = { Ts: K.T0.map(center), Ps: K.Ps.map(center) };
-            const temperatures = cellWeather.Ts.map(([v]: any) => v - lapse);
-            const rain = cellWeather.Ps.map(([v]: any) => v);
+            const temperatures = cellWeather.Ts.map(([v]: [number]) => v - lapse);
+            const rain = cellWeather.Ps.map(([v]: [number]) => v);
             const latitude = 90 - (Math.floor(gy) + 0.5) / H * 180;
             const north = Math.max(0, Math.min(1, 0.5 + latitude / 20));
             const runoff = new Float64Array(4);
             const annualRunoff = GWor.Hydro.runoffSeasons(cellWeather, 0, bed, runoff);
+            seasonRunoffs = runoff;
             climateCell = {
                 ...GWor.Climate.temperatureMonths(...temperatures),
                 temperatures, rain, summerRain: rain[1] * north + rain[3] * (1 - north),
@@ -368,7 +370,7 @@
             };
         }
         const weatherRow = GWor.Render.sampleRow(gy, H, K.cW, K.cH);
-        const weatherAt = (field: any) => GWor.Render.sampleGrid(field, gx, W, weatherRow, K.cW);
+        const weatherAt = (field: ArrayLike<number>): number => GWor.Render.sampleGrid(field, gx, W, weatherRow, K.cW);
         const referencePressure = weatherAt(K.Pr[season]);
         if (climateCell && GWor.Climate.KOPPEN[Cl.koppen[fi]]?.[0].startsWith('Dw')) {
             const summer = gy <= H / 2 ? 1 : 3, winter = 4 - summer;
@@ -377,8 +379,23 @@
             climateCell.monsoonReversal = weatherAt(K.monsoon[summer]) > 0.5 && weatherAt(K.monsoon[winter]) < -0.5 &&
                 Math.hypot(su, sv) > 0.5 && Math.hypot(wu, wv) > 0.5 && su * wu + sv * wv < 0;
         }
+        const seasons = allSeasons ? [0, 1, 2, 3].map((s: number) => {
+            const sample = climateCell
+                ? { ts: climateCell.temperatures[s] as number, ps: climateCell.rain[s] as number }
+                : GWor.Render.seasonalSample(P, Hy, K, gx, gy, s);
+            const refP = weatherAt(K.Pr[s]);
+            return {
+                ts: sample.ts,
+                ps: sample.ps,
+                pres: GWor.Climate.surfacePressure(refP, weatherAt(K.T0[s]), e),
+                referencePressure: refP,
+                wind: [weatherAt(K.U[s]), weatherAt(K.V[s])] as [number, number],
+                monsoon: weatherAt(K.monsoon[s]),
+                runoff: seasonRunoffs ? seasonRunoffs[s] : null
+            };
+        }) : null;
         const vRow = GWor.Render.sampleRow(gy, H, Cv.W, Cv.H);
-        const valueAt = (field: any) => GWor.Render.sampleGrid(field, gx, W, vRow, Cv.W);
+        const valueAt = (field: ArrayLike<number>): number => GWor.Render.sampleGrid(field, gx, W, vRow, Cv.W);
         const k = Cv.countryF ? Cv.countryF[fi] : Cv.country[vi], pr = Cv.provinceF ? Cv.provinceF[fi] : Cv.province[vi];
         const human = fields.Hc?.Pol.human, snapshot = human?.snapshots.at(-1), region = fields.Hc ? Math.max(0, fields.Hc.regionF[fi]) : 0;
         const govDays = GWor.HistoryAdministration.presentValue(fields, fi, vi, true);
@@ -400,8 +417,8 @@
                     hoursPerFoodYear: economy.unitCost[region], guards: economy.guards[region], afterFort: economy.foodAfterFort[region]
                 } : null } : null,
             magic: fields.M ? magicProbe(fields, ci, gx, gy, season) : null,
-            newWorld: land && !!Cv.hist?.newW?.[vi], lat: 90 - gy / H * 180, lon: gx / W * 360 - 180, elev: Math.round(e), land, lake, lakeDepth: lake ? Math.round(lakeDepth) : null,
-            tann: Cl.Tann[fi], pann: Cl.Pann[fi], koppen: Cl.koppen[fi], biome: Cl.biome[fi], climateCell,
+            newWorld: land && !!Cv.hist?.newW?.[vi], lat: 90 - gy / H * 180, lon: gx / W * 360 - 180, elev: Math.round(e), land, lake, lakeDepth: lakeDepth != null ? Math.round(lakeDepth) : null,
+            tann: Cl.Tann[fi], pann: Cl.Pann[fi], koppen: Cl.koppen[fi], biome: Cl.biome[fi], climateCell, seasons,
             ...(climateCell ? { ts: climateCell.temperatures[season], ps: climateCell.rain[season] } : GWor.Render.seasonalSample(P, Hy, K, gx, gy, season)), referencePressure,
             pres: GWor.Climate.surfacePressure(referencePressure, weatherAt(K.T0[season]), e),
             wind: [weatherAt(K.U[season]), weatherAt(K.V[season])],

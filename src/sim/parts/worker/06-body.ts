@@ -8,7 +8,7 @@
             }
             if (m.bindNature) {
                 const send = post;
-                post = (message: any, buffers: any) => {
+                post = (message: { type?: unknown; natureRef?: unknown }, buffers?: Transferable[]) => {
                     if (message.type === m.type && boundNature)
                         message.natureRef = { key: boundNature.key, current: boundNature.current };
                     send(message, buffers);
@@ -208,8 +208,8 @@
             else if (m.type === 'probe') {
                 const preview = m.terrainKey ? terrainPreviews.get(m.terrainKey) : null;
                 const fields = m.terrainKey ? preview?.previewWorld : world;
-                const renderer = m.topic === 'pop' ? (preview?.renderer || RWor) : null;
-                post({ type: 'probe', id: m.id, data: fields ? probe(m.gx, m.gy, m.season || 0, fields, m.wantBasin, renderer) : null });
+                const renderer = (m.topic === 'pop' || m.allSeasons) ? (preview?.renderer || RWor) : null;
+                post({ type: 'probe', id: m.id, data: fields ? probe(m.gx, m.gy, m.season || 0, fields, m.wantBasin, renderer, !!m.allSeasons) : null });
             }
             else if (m.type === 'deepAtlas') {
                 post({type:m.type,id:m.id,data:deepLayer(m.layerKind)});

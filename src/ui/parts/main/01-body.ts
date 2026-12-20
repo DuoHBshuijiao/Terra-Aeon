@@ -143,8 +143,8 @@
     appMain.auxForTopic = (t: any) => t === appMain._auxTopic ? appMain.aux : appMain.auxMem[t] || auxDefault(t);
     const weatherTopics = new Set(['sprecip', 'stemp', 'smonsoon', 'scurrent']);
     const weatherSettings = new Map();
-    const usesWeatherOverlays = (t: any) => weatherTopics.has(t);
-    const allowsWeatherOverlay = (topic: any, key: any) => weatherTopics.has(topic) && (topic === 'scurrent' ? key === 'currents' : key !== 'currents');
+    const usesWeatherOverlays = (t: string) => weatherTopics.has(t);
+    const allowsWeatherOverlay = (topic: string, key: string) => weatherTopics.has(topic) && (topic === 'scurrent' ? key === 'currents' : key !== 'currents');
     appMain.weatherForTopic = (t: any) => t === appMain._auxTopic ? appMain.sx : weatherSettings.get(t) || {
       wind: t === 'smonsoon', currents: t === 'scurrent', pressure: false, srivers: t === 'sprecip' || t === 'stemp'
     };
@@ -365,7 +365,7 @@
             toastMain(error.message, 9000);
     }
     function startWorker() {
-        worker = new Worker('core/worker.js?build=1711r16');
+        worker = new Worker('core/worker.js?build=1711r19');
         worker.onmessage = (e: MessageEvent) => onMsg(e.data);
         worker.onerror = (e: ErrorEvent) => failWorkerPending(new Error('推演线程失败：' + (e.message || '未知错误')));
         worker.onmessageerror = () => failWorkerPending(new Error('推演线程消息反序列化失败'));

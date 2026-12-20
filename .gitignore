@@ -190,6 +190,7 @@ site/engine/app/timeline.js
 
 # app 其余 TS 输出与拼装输出（main/map 为 build:ui-parts 拼装）
 site/engine/app/inscribe.js
+site/engine/app/coord-report.js
 site/engine/app/export-studio.js
 site/engine/app/main.js
 site/engine/app/map.js

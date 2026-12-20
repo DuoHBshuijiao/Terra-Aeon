@@ -719,7 +719,7 @@ interface Window {
         tip.innerHTML = `<h4>${escMain(title)}</h4>${sub ? `<div class="sub">${sub}</div>` : ''}${rows.length ? `<dl>${rows.map(([a, b]: any) => `<dt>${escMain(a)}</dt><dd>${escMain(b)}</dd>`).join('')}</dl>` : ''}`;
         placeTip(tip, e);
     }
-    function placeTip(tip: any, e: any) {
+    function placeTip(tip: HTMLElement, e: { offsetX: number; offsetY: number }) {
         tip.hidden = map.detail.active;
         if (innerWidth <= 760) {
             tip.style.left = '';
@@ -727,7 +727,7 @@ interface Window {
             return;
         } // 手机：固定为底部信息卡（见样式）
         const r = mainDollar('stage').getBoundingClientRect();
-        let x: any = e.offsetX + r.left + 16, y: any = e.offsetY + r.top + 16;
+        let x = e.offsetX + r.left + 16, y = e.offsetY + r.top + 16;
         const tw = tip.offsetWidth, th = tip.offsetHeight;
         if (x + tw > innerWidth - 8)
             x = e.offsetX + r.left - tw - 16;
@@ -759,13 +759,210 @@ interface Window {
                 ['额外供养', entry ? `${entry[2].toLocaleString('zh-CN')} 人年粮/年` : '—']
             ] };
     };
-    function windStr([u, v]: any) {
+    function windStr([u, v]: [number, number]): string {
         const sp = Math.hypot(u, v);
         if (sp < 0.5)
             return '静风';
         const from = (Math.atan2(-u, -v) / D2R + 360) % 360;
         return ['北', '东北', '东', '东南', '南', '西南', '西', '西北'][Math.round(from / 45) % 8] + '风 ' + sp.toFixed(1) + ' m/s';
     }
+    // ---------- 地图右键菜单：复制坐标全部信息 ----------
+    function probeLandmarkAt(sx: number, sy: number) {
+        const d = appMain.data;
+        if (!d) return null;
+        const historical = !!(G.Timeline && G.Timeline.on);
+        const fort = historical ? G.Timeline.fortAt(sx, sy) : map.fortAt(sx, sy);
+        if (fort) {
+            const info = appMain.fortInfo(fort, historical ? G.Timeline.year : Infinity);
+            return { kindLabel: '要塞', name: info.title as string, rows: info.rows as [string, string][] };
+        }
+        const cityHit = historical
+            ? G.Timeline.dots().find((dot: { x: number; y: number; r: number; i: number }) => Math.hypot(dot.x - sx, dot.y - sy) < dot.r + 4)?.i
+            : (() => { const id = map.cityAt(sx, sy); return id ? +id.split(':')[1] : undefined; })();
+        if (cityHit !== undefined) {
+            const source = historical ? G.Timeline.data : d;
+            const city = source?.cities?.[cityHit];
+            if (city) {
+                const name = appMain.nameOf ? appMain.nameOf('city:' + cityHit, city.name) : city.name;
+                const rows: [string, string][] = [];
+                if (!historical && G.City?.cityProfile) {
+                    const prof = G.City.cityProfile(d, cityHit);
+                    if (prof?.facts) rows.push(...prof.facts);
+                } else if (Number.isFinite(city.pop)) {
+                    rows.push(['人口', Math.round(city.pop).toLocaleString('zh-CN') + ' 人']);
+                }
+                if (!historical && city.magicCity) {
+                    rows.unshift([city.magicCity.kind, city.magicCity.wind + (city.magicCity.legendary ? ' · 传说方位' : '')]);
+                }
+                return { kindLabel: '城市', name, rows };
+            }
+        }
+        if (historical) return null;
+        const wHit = map.wonderAt(sx, sy);
+        if (wHit) {
+            const baseMeta = G.DataWonders && G.DataWonders.BASES[wHit.base];
+            const stTxt = (G.PoiUI && G.PoiUI.STATE_LABEL[wHit.now]) || wHit.now;
+            const name = appMain.nameOf ? appMain.nameOf('wonder:' + wHit.id, wHit.name) : wHit.name;
+            const rows: [string, string][] = [
+                ['类型', `${baseMeta ? baseMeta.name : wHit.base} · ${stTxt}`],
+                ['兴建', `${wHit.builder?.country || '古邦'} · ${G.HistoryDate.shortLabel(wHit.start)}`]
+            ];
+            if (wHit.city >= 0 && d.cities?.[wHit.city]) {
+                rows.push(['所在城市', appMain.nameOf ? appMain.nameOf('city:' + wHit.city, d.cities[wHit.city].name) : d.cities[wHit.city].name]);
+            }
+            if (wHit.core) rows.push(['特征', wHit.core]);
+            return { kindLabel: '奇观', name, rows };
+        }
+        const nHit = map.naturalAt(sx, sy);
+        if (nHit) {
+            const cMeta = G.DataNaturals && G.DataNaturals.CATS[nHit.cat];
+            const pMeta = G.DataNaturals && G.DataNaturals.BY_ID && G.DataNaturals.BY_ID[nHit.proto];
+            const name = appMain.nameOf ? appMain.nameOf('natural:' + nHit.id, nHit.name) : nHit.name;
+            const mt = nHit.metrics || {};
+            const rows: [string, string][] = [['地貌', pMeta ? pMeta.name : (cMeta ? cMeta.name : '胜景')]];
+            if (mt.drop > 0) rows.push(['落差', `约 ${Math.round(mt.drop).toLocaleString('zh-CN')} m`]);
+            else if (mt.areaKm2 > 0) rows.push(['面积', `约 ${Math.round(mt.areaKm2).toLocaleString('zh-CN')} km²`]);
+            else if (mt.elev > 0) rows.push(['海拔', `${Math.round(mt.elev).toLocaleString('zh-CN')} m`]);
+            rows.push(['声望', `${Math.min(100, Math.round(nHit.prestige || 75))} / 100`]);
+            return { kindLabel: '自然胜景', name, rows };
+        }
+        const wkHit = map.workAt(sx, sy, 8);
+        if (wkHit) {
+            const wk = wkHit.work, seg = wkHit.seg;
+            const cMeta = G.DataWorks && G.DataWorks.CATS[wk.cat];
+            const pMeta = G.DataWorks && G.DataWorks.BY_ID && G.DataWorks.BY_ID[wk.proto];
+            const stTxt = (G.PoiUI && G.PoiUI.STATE_LABEL[seg?.now || wk.now]) || wk.now;
+            const name = appMain.nameOf ? appMain.nameOf('work:' + wk.id, wk.name) : wk.name;
+            const scaleTxt = wk.geom === 'line'
+                ? `约 ${(wk.lenKm || 0).toLocaleString('zh-CN')} km${wk.locks ? ` · ${wk.locks} 闸` : ''}`
+                : wk.areaKm2 > 0 ? `约 ${wk.areaKm2.toLocaleString('zh-CN')} km²` : '关键枢纽';
+            const rows: [string, string][] = [
+                ['类型', `${pMeta ? pMeta.name : (cMeta ? cMeta.name : '工程')} · ${stTxt}`],
+                ['修建', `${seg?.builder?.country || '古国'} · ${G.HistoryDate.shortLabel(seg?.start || 0)}`],
+                ['规模', scaleTxt]
+            ];
+            return { kindLabel: '重大工程', name, rows };
+        }
+        if (d.heritage) {
+            const hi = map.heritageAt(sx, sy);
+            if (hi >= 0) {
+                const o = d.heritage[hi];
+                const name = appMain.nameOf ? appMain.nameOf('heritage:' + hi, o.name) : o.name;
+                return { kindLabel: '历史遗迹', name, rows: G.DetailInfo.heritageFacts(d, o) as [string, string][] };
+            }
+        }
+        return null;
+    }
+    appMain.onMapContextMenu = (e: MouseEvent) => {
+        const d = appMain.data;
+        if (!d || !G.CoordReport || map.detail.active || map.detail.entry || G.DeepMap?.layer)
+            return false;
+        const [rawGx, gy] = map.toGrid(e.offsetX, e.offsetY);
+        if (gy < 0 || gy >= d.H)
+            return false;
+        const gx = ((rawGx % d.W) + d.W) % d.W;
+        const lat = 90 - gy / d.H * 180;
+        const lon = gx / d.W * 360 - 180;
+        const coordText = G.CoordReport.formatCoords(lat, lon, 2);
+        const sx = e.offsetX, sy = e.offsetY;
+        const landmark = probeLandmarkAt(sx, sy);
+
+        G.CoordReport.openContextMenu({
+            clientX: e.clientX,
+            clientY: e.clientY,
+            coordText,
+            subtitle: landmark ? `${landmark.kindLabel} · ${landmark.name}` : undefined,
+            actions: [
+                {
+                    id: 'copy-all',
+                    label: '复制该坐标全部信息',
+                    hint: '基本地理 · 季风洋流 · 降水与全年气温 · 生态 · 人文',
+                    onSelect: async () => {
+                        try {
+                            const m = await call('probe', {
+                                gx,
+                                gy,
+                                season: appMain.season,
+                                topic: appMain.topic(),
+                                wantBasin: true,
+                                allSeasons: true,
+                                terrainKey: G.Studio?.terrainPreview?.key
+                            });
+                            if (d !== appMain.data || !m?.data) {
+                                toastMain('未能读取该坐标的信息');
+                                return;
+                            }
+                            const p = m.data;
+                            p.gx = gx;
+                            p.gy = gy;
+                            const rows = tipRows(p, d);
+                            let title: string;
+                            if (!p.land)
+                                title = p.lake ? '湖泊' : '海洋';
+                            else {
+                                const k = p.country >= 0 ? d.countries[p.country] : null;
+                                title = p.lake ? '湖泊' : k ? k.name : p.pop > 0 ? (p.tribe >= 0 && d.tribes[p.tribe] ? d.tribes[p.tribe].name : '未归国家的居民区') : '无人荒野';
+                            }
+                            let magic: { rows: [string, string][] } | null = null;
+                            if (p.magic && d.magic) {
+                                const school = d.magic.schools?.[p.magic.wind]?.name || '未知风系';
+                                const mRows: [string, string][] = [
+                                    ['魔力强度', `${p.magic.mana} / 100`],
+                                    ['主导风系', `${school} · ${p.magic.share}%`],
+                                    ['魔风去向', `向${p.magic.direction} · 流速 ${p.magic.speed}`],
+                                    ['最近节点', p.magic.node]
+                                ];
+                                if (p.magic.root > 12) mRows.push(['魔力地貌', '望海母树 · 板根']);
+                                if (p.magic.canopy > 6) mRows.push(['树冠', `望海母树 · 林冠相对高度 ${p.magic.canopy}%`]);
+                                if (p.magic.zone && p.magic.strength >= 24) {
+                                    const proto = ['', 'maelstrom', 'ember', 'frost', 'crystal', 'grove', 'rift', 'miasma', 'null'][p.magic.zone];
+                                    const site = proto && G.DataNaturals?.BY_ID?.['magic-' + proto];
+                                    if (site) mRows.push(['魔力异象', site.name + (p.magic.strength < 96 ? ' · 边缘' : '')]);
+                                }
+                                magic = { rows: mRows };
+                            }
+                            let history: { yearLabel: string; title: string; sub?: string; rows: Record<string, [string, string][]> } | null = null;
+                            if (histTip() && p.land && !p.lake && G.Timeline?.tip) {
+                                const ht = G.Timeline.tip([gx, gy]);
+                                if (ht) {
+                                    history = {
+                                        yearLabel: G.HistoryDate.label(G.Timeline.year),
+                                        title: ht.title,
+                                        sub: ht.sub,
+                                        rows: ht.F || {}
+                                    };
+                                }
+                            }
+                            const worldName = mainDollar('worldName')?.textContent?.trim() || '';
+                            const report = G.CoordReport.formatReport({
+                                probe: p,
+                                title,
+                                worldName: worldName && worldName !== '尚未推演' ? worldName : undefined,
+                                rows,
+                                landmark,
+                                history,
+                                magic
+                            });
+                            const ok = await G.CoordReport.copyText(report);
+                            toastMain(ok ? `已复制坐标全部信息（${coordText}）` : '复制失败，请检查剪贴板权限');
+                        } catch {
+                            toastMain('读取该坐标信息失败');
+                        }
+                    }
+                },
+                {
+                    id: 'copy-coord',
+                    label: '仅复制经纬度坐标',
+                    hint: coordText,
+                    onSelect: async () => {
+                        const ok = await G.CoordReport.copyText(coordText);
+                        toastMain(ok ? `已复制坐标：${coordText}` : '复制失败，请检查剪贴板权限');
+                    }
+                }
+            ]
+        });
+        return true;
+    };
     // ---------- 世界保存（浏览器本地 + 文件导入导出） ----------
     const VER = G.Config.VERSION, APP_VER = G.Config.APP_VERSION;
     const RESTORE_NOTE = '文件包含生成设定、地图资源、人物与标记。手绘或编辑过的地形随创作底稿保存，打开时按世界设定还原。';
