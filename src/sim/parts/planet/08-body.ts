@@ -2,6 +2,10 @@
         progressPl('山脉细节', 0.26);
         // 粗网格 → 全分辨率：域扭曲 + 双线性采样。直接双线性放大会把粗网格的台阶留成笔直的南北/东西向海岸和方块岛；
         // 按平滑噪声把采样位置偏移约 1–2 个粗格，轮廓随之自然弯曲（低频决定大形，高频打碎残余直边）
+        // 古缝合带只继承初始起伏。清除活动边界尾部漏入稳定区的持续抬升。
+        for (let i = 0; i < cNPl; i++) {
+            if (cTectType[i] === 0) cUpliftRate[i] = 0;
+        }
         const nW1 = simplex3Pl(cfg.seed + 41), nW2 = simplex3Pl(cfg.seed + 42), WA = 3.2, fxC = cW / WPl, fyC = cH / HPl;
         const sampC = (src: ArrayLike<number>, sx: number, sy: number) => {
             if (sy < 0)
@@ -52,11 +56,13 @@
                 const sxC = (x + 0.5) * fxC - 0.5 + wx / Math.max(0.2, cl), syC = (y + 0.5) * fyC - 0.5 + wy;
                 const b = sampC(base, sxC, syC), u = sampC(uplift, sxC, syC);
                 // M1：以与高程一致的域扭曲坐标采样构造与基岩场，确保山脉、构造带与岩性像素级对齐
-                upliftRate[i] = sampC(cUpliftRate, sxC, syC);
                 lithology[i] = sampNearestC(cLithology, sxC, syC);
                 erodibility[i] = sampC(cErodibility, sxC, syC);
                 tectonicType[i] = sampNearestC(cTectType, sxC, syC);
                 orogenAge[i] = sampC(cOrogenAge, sxC, syC);
+                // 连续权重抑制采样泄漏，古老核心不随邻近年轻山系再次抬升。
+                const active = tectonicType[i] === 0 ? 0 : 1 - smoothPl(0.5, 0.72, orogenAge[i]);
+                upliftRate[i] = active * sampC(cUpliftRate, sxC, syC);
                 const sc2 = sampC(cStrikeC2, sxC, syC), ss2 = sampC(cStrikeS2, sxC, syC);
                 const sm = Math.hypot(sc2, ss2);
                 if (sm > 1e-4) {

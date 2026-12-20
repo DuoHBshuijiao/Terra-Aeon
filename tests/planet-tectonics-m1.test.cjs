@@ -19,14 +19,23 @@ function buildSamplePlanet(seed = 602423356, res = 360) {
     return { cfg, P: Planet.build(cfg, () => {}) };
 }
 
-test('M1: Planet.build 输出完整的构造底图、4 类基岩、抗蚀度、年代与连续走向场', () => {
+test('M1: Planet.build 输出完整的构造底图、4 类基岩、可蚀性、年代与连续走向场', () => {
     const { P } = buildSamplePlanet();
     const N = P.W * P.H;
 
-    assert.ok(P.upliftRate instanceof Float32Array && P.upliftRate.length === N, 'upliftRate 应为全分辨率 Float32Array');
+    assert.ok(
+        P.upliftRate instanceof Float32Array && P.upliftRate.length === N,
+        'upliftRate 应为全分辨率 Float32Array'
+    );
     assert.ok(P.lithology instanceof Uint8Array && P.lithology.length === N, 'lithology 应为全分辨率 Uint8Array');
-    assert.ok(P.erodibility instanceof Float32Array && P.erodibility.length === N, 'erodibility 应为全分辨率 Float32Array');
-    assert.ok(P.tectonicType instanceof Uint8Array && P.tectonicType.length === N, 'tectonicType 应为全分辨率 Uint8Array');
+    assert.ok(
+        P.erodibility instanceof Float32Array && P.erodibility.length === N,
+        'erodibility 应为全分辨率 Float32Array'
+    );
+    assert.ok(
+        P.tectonicType instanceof Uint8Array && P.tectonicType.length === N,
+        'tectonicType 应为全分辨率 Uint8Array'
+    );
     assert.ok(P.orogenAge instanceof Float32Array && P.orogenAge.length === N, 'orogenAge 应为全分辨率 Float32Array');
     assert.ok(
         P.tectonicStrikeCos2 instanceof Int8Array && P.tectonicStrikeCos2.length === N,
@@ -49,12 +58,13 @@ test('M1: Planet.build 输出完整的构造底图、4 类基岩、抗蚀度、�
         const l = P.lithology[i];
         assert.ok(l >= 0 && l <= 3, `基岩类型应落在 0..3，实际为 ${l}`);
         const k = P.erodibility[i];
-        assert.ok(Number.isFinite(k) && k >= 0.25 - 1e-5 && k <= 1.85 + 1e-5, `抗蚀度越界: ${k}`);
+        assert.ok(Number.isFinite(k) && k >= 0.25 - 1e-5 && k <= 1.85 + 1e-5, `可蚀性越界: ${k}`);
         const age = P.orogenAge[i];
         assert.ok(Number.isFinite(age) && age >= 0 && age <= 1, `造山年代越界: ${age}`);
         const tt = P.tectonicType[i];
         assert.ok(tt >= 0 && tt <= 4, `构造类型越界: ${tt}`);
 
+        if (tt === 0 || age >= 0.72) assert.equal(Math.abs(P.upliftRate[i]), 0);
         if (P.elev[i] > 0) {
             lithCount[l]++;
             lithK[l] += k;
@@ -90,7 +100,10 @@ test('M1: Planet.build 输出完整的构造底图、4 类基岩、抗蚀度、�
         cratonOrAncientAgeSum / cratonOrAncientCount > 0.75,
         `克拉通/古老造山带平均年代应偏老，实际为 ${(cratonOrAncientAgeSum / cratonOrAncientCount).toFixed(3)}`
     );
-    assert.ok(obliqueStrikeCount > 200, `连续构造走向应包含大量斜向分量（非纯横竖阶梯），实际格数 ${obliqueStrikeCount}`);
+    assert.ok(
+        obliqueStrikeCount > 200,
+        `连续构造走向应包含大量斜向分量（非纯横竖阶梯），实际格数 ${obliqueStrikeCount}`
+    );
 });
 
 test('M1: GeomorphFields.build 正确消费连续构造走向场与活跃抬升率', () => {
