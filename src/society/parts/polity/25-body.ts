@@ -582,11 +582,17 @@
         if (worksSim && worksSim.enabled) worksSim.finish(E, owner, ev);
         if (worksSim && G.HistoryWorksSim)
             RPol.improvements = G.HistoryWorksSim.shapeLand(h, RPol, worksSim.exportRaw());
+        if (plough && RPol.improvements) {
+            const agriculture = RPol.improvements.agriculture;
+            for (let i = 0; i < h.N; i++)
+                if (plough.cell[i] && ironAt(RPol.regionOf[i], E))
+                    agriculture[i] += (1 - agriculture[i]) * plough.cell[i];
+        }
         const { minTownPopulation, seatLand, townCapacity, residentsNeeded } = G.HistoryAdministration;
         const landPol = seatLand(h, RPol, CPol, E, opt.fullTerrain.P, opt.fullTerrain.Hy);
         const urbanPol = new Float64Array(nR + 1);
         const localSeat = new Int32Array(nR + 1).fill(-1);
-        h.settlements.forEach((s: any, i: any) => { urbanPol[RPol.regionOf[s.cell]] += terminalCityPopulation[i]; });
+        h.settlements.forEach((s: {cell: number}, i: number) => { urbanPol[RPol.regionOf[s.cell]] += terminalCityPopulation[i]; });
         const canSeat = (c: any) => c && !peoples.closed[c.r] && c.idx >= 0 && !c.lost && G.HistoryCities.cityExists(c, E) && G.Society.settlementClimateAt(h, c.x, c.y);
         CPol.cities.forEach((c: any, i: any) => {
             if (!canSeat(c))

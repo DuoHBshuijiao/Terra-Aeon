@@ -14,7 +14,12 @@
         const ancientFallen = new Set();
         const NAMEBIG = 8 * scale;
         const EMPN = Math.round(20 * scale); // 称帝所需的规模
-        const stepStage = (y: any) => {
+        // 早期农业与文明起点使用木犁耕性。按各区冶铁术的实际到达年释放重黏土潜力。
+        const plough = opt.fullTerrain?.cfg?.soilV >= 2 && G.Soil
+            ? G.Soil.ironGain(opt.fullTerrain, h.W, h.H, h.pot, RPol.regionOf, nR) : null;
+        const ironIndex = plough ? D.IDEAS.findIndex((idea: {id: string}) => idea.id === 'iron') : -1;
+        const ironAt = (r: number, year: number): boolean => ironIndex >= 0 && D.ideaA[ironIndex * NN + r] <= year;
+        const stepStage = (y: number) => {
             for (let r = 1; r <= nR; r++) {
                 let s0 = sg[r];
                 while (s0 < 8 && Y[(s0 + 1) * NN + r] <= y)
@@ -25,7 +30,7 @@
                 let k = CAPK[s0];
                 if (s0 < 8)
                     k *= b < 1e8 ? Math.pow(CAPK[s0 + 1] / CAPK[s0], clampPol((y - a) / Math.max(1, b - a), 0, 1)) : 1 + 0.12 * clampPol((y - a) / 1000, 0, 1);
-                capK[r] = k;
+                capK[r] = plough && ironAt(r, y) ? k * (1 + plough.region[r]) : k;
             }
         };
         // 区块人口逐十年记账（与展示用的细采样同一套年份：0、10、20 …… 现在）：人口图、城市人口、国家户口都读这一本

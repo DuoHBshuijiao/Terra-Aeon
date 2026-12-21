@@ -1,5 +1,5 @@
     const inWorker = typeof document === 'undefined' && typeof importScripts === 'function';
-    const RESOURCE_BUILD = '1711r25';
+    const RESOURCE_BUILD = '1711r26';
     if (inWorker)
         importScripts(...['../data/naturals.js', '../data/works.js', '../data/wonders.js', 'noise-core.js', 'noise.js', 'edges.js', 'libraries.js', 'culture-ext.js', 'naming.js', 'admin.js', 'religions.js', 'human-rules.js', 'human-anchors.js', 'human-population.js', 'human-economy.js', 'human-fortifications.js', 'holy-war.js', 'history/date.js', 'military.js', 'terrain-coast.js', 'terrain-import.js', 'planet.js', 'terrain-evolve.js', 'ancient-sea.js', 'ancient-fault.js', 'ancient-uplands.js', 'world-tree.js', 'ancient-placement.js', 'climate-normals.js', 'climate.js', 'hydro.js', 'soil.js', 'navigation-overland.js', 'navigation.js', 'history/query.js', 'life-paths.js', 'life-story.js', 'life.js', 'life-text.js', 'ice-refuge.js', 'society.js', 'road-display.js', 'borders.js', 'citysite.js', 'city-input.js', 'magic.js', 'magic-relief.js', 'geomorph-fields.js', 'meso-terrain.js', 'render.js', 'naturals.js', 'history/regions.js', 'history/dawn.js', 'history/cities.js', 'history/domestic-roads.js', 'history/administration.js', 'history/province-regime.js', 'history/territory.js', 'history/works-sim.js', 'history/works-geo.js', 'history/magic-civil.js', 'history/wonders.js', 'history/peoples.js', 'history/polity.js', 'history/outline.js', 'history/heritage.js', 'history/dejure.js', 'history/church.js', 'history/apply.js', 'history/index.js', 'coast-noise.js', 'coast-field.js', 'creation.js', 'creation-human.js', 'creation-bridge.js', 'creation-current.js', 'creation-finalize.js', 'earth-cache.js', 'world-snapshot.js', '../app/world-package.js'].map(src => src + '?build=' + RESOURCE_BUILD));
     const GWor: any = self;
@@ -26,7 +26,7 @@
         outlineLakes: Uint8Array | null;
     } | null = null;
     let editorNature: any = null;
-    let boundNature: any = null, natureSequence = 0;
+    let boundNature: { key: string; current: boolean; fields: object; world: object | null; config: string } | null = null, natureSequence = 0;
     const generatedSocieties = new WeakMap();
     function humanConfigKey(cfg: { terrainInput?: unknown; creationTerrain?: unknown; [key: string]: unknown }) {
         // The physical inputs are checked by identity. Image import metadata is not a society parameter.

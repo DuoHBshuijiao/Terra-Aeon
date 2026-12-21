@@ -45,6 +45,10 @@
             GWor.MagicField.reconcile(fields.M,fields);
             GWor.MagicRelief.vegetation(fields.M,fields.Cl);
         }
+        if (cfg.soilV >= 2) {
+            progress('地理 · 土壤与植被', .87);
+            GWor.Soil.reconcile(fields);
+        }
         return { fields, riverNames };
     }
     // 编辑副本只裁剪受新水陆边界影响的地貌，不能在已塑形的山脊上二次选址。
@@ -391,7 +395,7 @@
         if (b)
             soloFields(w, topic).forEach(([o, keys]: [Record<string, unknown>, string[]], i: number) => keys.forEach((k: string, j: number) => { o[k] = b[i][j]; }));
     }
-    function applySoloTopic(w: any, topic: string, count: number, progress: any) {
+    function applySoloTopic(w: any, topic: string, count: number, progress: ((stage: string, f: number) => void) | null) {
         if (w.cfg.earthReference && topic === 'plates') throw Error('地球板块来自固定的实测底图');
         saveSoloBackup(w, topic);
         restoreSoloBackup(w, topic);
@@ -434,6 +438,8 @@
             if (w.M?.shaped) GWor.MagicRelief.climate(w.M,K2);
             const Cl2 = GWor.Climate.derive(P, K2, cCfg, phase('气候 · 重摇本图'));
             if (w.M?.shaped) GWor.MagicRelief.vegetation(w.M,Cl2);
+            if (cCfg.soilV >= 2 && ['biome','veg','soil','agri','habit'].includes(topic))
+                GWor.Soil.reconcile({ P, Cl: Cl2, Hy, cfg: cCfg });
             if (topic === 'koppen')
                 Cl.koppen = Cl2.koppen;
             else if (topic === 'biome')

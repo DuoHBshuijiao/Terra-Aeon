@@ -1,6 +1,6 @@
 'use strict';
 declare function importScripts(...urls: string[]): void;
-importScripts('../core/coast-noise.js?build=1711r25', '../core/creation.js?build=1711r25');
+importScripts('../core/coast-noise.js?build=1711r26', '../core/creation.js?build=1711r26');
 interface SaveWorkerGlobals {
     Creation: {
         pack(doc: unknown): Uint8Array;

@@ -126,7 +126,7 @@ interface Window {
             for (const k of mv.lineCopies(path.west, path.east)) {
                 const v = mv.view, scale = v.s * mv.dpr;
                 c.setTransform(scale, 0, 0, scale, (v.x + k * W * v.s) * mv.dpr, v.y * mv.dpr);
-                c.setLineDash(dash ? dash.map((n: any) => n / v.s) : []);
+                c.setLineDash(dash ? dash.map((n: number) => n / v.s) : []);
                 c.lineWidth = (width + 3) / v.s;
                 c.strokeStyle = 'rgba(255,255,255,.85)';
                 c.stroke(path);
@@ -227,7 +227,7 @@ interface Window {
         ['coord', '经纬度', '位置'], ['landform', '地貌', '地理'], ['elev', '海拔 / 水深', '地理'], ['basin', '流域终点', '地理'], ['flow', '全年估计流量', '地理'], ['frost', '冻土潜势', '地理'], ['plate', '板块构造', '地理'],
         ['koppen', '气候类型', '气候'], ['climateLimits', '气候分类依据', '气候'], ['localRunoff', '本地产流', '水文'], ['tann', '年均气温', '气候'], ['pann', '年降水', '气候'], ['sst', '海表气温', '气候'], ['seaice', '海冰', '气候'],
         ['season', '季节气温与降水', '季节'], ['wind', '气压与风', '季节'], ['monsoon', '季风分量（相对年均风）', '季节'], ['current', '洋流热量与流向', '季节'],
-        ['biome', '生物群系', '生态'], ['veg', '植被覆盖', '生态'], ['soil', '土壤', '生态'], ['soilfert', '土壤肥力', '生态'], ['soilph', '酸碱度', '生态'], ['soildepth', '土层厚度', '生态'], ['stress', '季节水热胁迫', '生态'], ['agri', '农业潜力', '生态'], ['hab', '宜居度', '生态'],
+        ['biome', '生物群系', '生态'], ['veg', '植被覆盖', '生态'], ['soil', '土壤', '生态'], ['soilfert', '土壤肥力', '生态'], ['soilprofile', '土壤成分', '生态'], ['soilph', '酸碱度', '生态'], ['soildepth', '土层厚度', '生态'], ['stress', '季节水热胁迫', '生态'], ['agri', '农业潜力', '生态'], ['hab', '宜居度', '生态'],
         ['pop', '人口密度', '人口'], ['food', '粮食供需', '人口'], ['speciesMix', '种族构成', '人口'], ['fortGuard', '要塞驻守', '人口'],
         ['culture', '文明', '文化'], ['cultureMix', '文化构成', '文化'], ['language', '语言', '文化'], ['religion', '宗教', '文化'], ['religionMix', '信仰构成', '文化'],
         ['province', '省份 / 部众 / 羁縻', '政治'], ['nominal', '名义宣称', '政治'], ['identity', '国家档案', '政治'], ['polity', '政体与盟约', '政治'], ['admin', '行政制度与政府', '政治'], ['ideas', '思潮与国力', '政治'], ['ruler', '在位君主', '政治'], ['govern', '实际治理', '政治'], ['dejure', '法理头衔', '政治']
@@ -235,7 +235,7 @@ interface Window {
     const TIP_LABEL = Object.fromEntries(TIP_FIELDS.map(([k, n]: any) => [k, n]));
     const TIP_DEFAULT: any = {
         magic: ['coord', 'elev'],
-        terrain: ['coord', 'elev', 'flow', 'frost', 'seaice'], compo: ['coord', 'landform', 'elev', 'flow', 'biome', 'veg', 'koppen', 'tann', 'pann', 'province', 'culture', 'religion', 'pop'], koppen: ['coord', 'koppen', 'climateLimits', 'tann', 'pann', 'sst', 'seaice'], biome: ['coord', 'biome', 'veg', 'koppen', 'soil'], soil: ['coord', 'soil', 'soilfert', 'soilph', 'soildepth', 'stress', 'agri', 'koppen', 'elev'],
+        terrain: ['coord', 'elev', 'flow', 'frost', 'seaice'], compo: ['coord', 'landform', 'elev', 'flow', 'biome', 'veg', 'koppen', 'tann', 'pann', 'province', 'culture', 'religion', 'pop'], koppen: ['coord', 'koppen', 'climateLimits', 'tann', 'pann', 'sst', 'seaice'], biome: ['coord', 'biome', 'veg', 'koppen', 'soil'], soil: ['coord', 'soil', 'soilfert', 'soilprofile', 'soilph', 'soildepth', 'stress', 'agri', 'koppen', 'elev'],
         basin: ['coord', 'basin', 'flow', 'localRunoff', 'pann', 'elev'], agri: ['coord', 'agri', 'soil', 'soilfert', 'stress', 'koppen', 'pann'], habit: ['coord', 'hab', 'agri', 'stress', 'tann', 'pann'], veg: ['coord', 'veg', 'biome', 'stress', 'pann'],
         pop: ['coord', 'pop', 'food'], species: ['coord', 'speciesMix', 'pop'], culture: ['coord', 'culture', 'cultureMix'], language: ['coord', 'language', 'culture'],
         religion: ['coord', 'religion', 'religionMix'], country: ['coord', 'province', 'identity', 'polity', 'admin', 'ruler'], govern: ['coord', 'govern', 'polity'], system: ['coord', 'admin', 'polity'],
@@ -340,6 +340,11 @@ interface Window {
                 if (Number.isFinite(value)) put('stress', [label, Math.round(value * 100) + ' / 100']);
               }
                 put('soilfert', ['土壤肥力', Math.round(p.soil.fert * 100) + '%']);
+                if (p.soil.clay != null) {
+                    const pct = (v: number) => Math.round(v * 100) + '%';
+                    put('soilprofile', ['土壤成分', '黏粒 ' + pct(p.soil.clay) + ' · 矿质指数 ' + pct(p.soil.mineral)
+                        + ' · 有机质指数 ' + pct(p.soil.organic) + ' · 盐渍化 ' + pct(p.soil.salinity)]);
+                }
                 put('soilph', ['酸碱度', 'pH ' + p.soil.ph.toFixed(1) + (p.soil.ph < 5.5 ? '（酸性）' : p.soil.ph > 8 ? '（碱性）' : '（近中性）')]);
                 put('soildepth', ['土层厚度', '约 ' + (p.soil.depth >= 100 ? (p.soil.depth / 100).toFixed(1) + ' m' : p.soil.depth + ' cm')]);
             }

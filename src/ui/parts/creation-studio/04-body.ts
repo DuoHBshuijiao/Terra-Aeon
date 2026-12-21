@@ -427,7 +427,7 @@
         return modified;
     }
     const cityPickRadius = (pointerType: any) => (pointerType === 'touch' ? 12 : 7.2) / vp().s;
-    function cityAt(x: any, y: any, radius: any, accepts?: any) {
+    function cityAt(x: number, y: number, radius: number, accepts?: any) {
         const d = doc(), wx = wrapX(x);
         let best = null;
         for (const city of d.cities) {
@@ -1420,7 +1420,7 @@
     }
     function buildCoast(box?: number[] | null) {
         const st = S, d = doc(), rev = d.terrainRev, job = st.coastJob, B = terrainBase().T;
-        const worker = st.coastWorker = new Worker('app/creation-coast-worker.js?build=1711r25');
+        const worker = st.coastWorker = new Worker('app/creation-coast-worker.js?build=1711r26');
         worker.onmessage = (e: MessageEvent) => {
             worker.terminate();
             if (st.coastWorker === worker)

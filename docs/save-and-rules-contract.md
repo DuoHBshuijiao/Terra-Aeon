@@ -12,7 +12,7 @@
 | **存档引擎版本** | `src/ui/config.ts` (`VERSION`) | `1.4.11` | 写入存档 `engineVersion`，决定同 `key` 存档记录区分、以及 `WorldPackage.decode` 是否判定为需要升级的旧档 |
 | **人类规则版本** | `src/sim/human-rules.ts` (`VERSION`) | `anchors-1.4.3-three-systems` | 写入存档 `rulesVersion`，标记人口/生计/军事基础规则契约 |
 | **世界包封装格式** | `src/world-package.ts` (`FORMAT`) | `5` | `.planet.zip` 内部 JSON 结构与资源清单格式版本 |
-| **分域推演规则版本** | `src/ui/config.ts` (`TERRAIN_V=2`, `SOIL_V=1`, `CLIMATE_V=8`, `HISTORY_V=4`, `HISTORY_V_MIN=2`) | `tv/sv/cv/hv` | 写入世界 `state` 与分享链接 URL（`v/o/k/y` 参数），决定重放旧世界时启用哪一代物理或历史算法 |
+| **分域推演规则版本** | `src/ui/config.ts` (`TERRAIN_V=2`, `SOIL_V=2`, `CLIMATE_V=8`, `HISTORY_V=4`, `HISTORY_V_MIN=2`) | `tv/sv/cv/hv` | 写入世界 `state` 与分享链接 URL（`v/o/k/y` 参数），决定重放旧世界时启用哪一代物理或历史算法 |
 
 ---
 
@@ -30,6 +30,8 @@
    - 破坏性结构变化必须递增 `FORMAT` 并提供旧 `FORMAT` 读取分支。
 
 ---
+
+土壤规则由 `sv`（链接参数 `o`）控制。缺省按柯本带估算农业潜力，1 保持原土类查表模型，2 使用连续成土、群系校正和分阶段耕性。新建世界默认 2。常规土壤派生场只缓存在内存，完整包继续保存原有地理输入和终态群系，单图重摇沿用已有的 `soloSoil` 覆盖机制。
 
 ## 3. 必做回归验证
 

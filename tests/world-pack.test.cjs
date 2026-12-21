@@ -351,3 +351,39 @@ test("M3.2: independently loaded full pack preserves curved channels, confluence
     assert.deepEqual(explore(first, world.Hy, true), expected);
     assert.equal((await encode()).size, blob.size);
 });
+
+test('M5 完整包保留城图、标注和照片，重新派生土壤与农业潜力', async () => {
+    const sb = loadPack();
+    vm.runInContext(fs.readFileSync(path.join(root, 'site/engine/core/soil.js'), 'utf8'), sb);
+    const W = 16, H = 8, N = W * H;
+    const f = (v) => new Float32Array(N).fill(v);
+    const b = (v) => new Uint8Array(N).fill(v);
+    const world = {
+        ...sampleWorld(),
+        P: { W, H, elev: f(150), lithology: b(1), volcanoes: [[6, 5]] },
+        Cl: {
+            Tann: f(18), Pann: f(800), koppen: b(9), dryStress: b(80), wetStress: b(100), thermalStress: b(12),
+            snow: b(0), frost: b(0), snowLine: f(4000), veg: b(90), biome: b(3),
+            weather: { cW: W, cH: H, U: [f(5)], V: [f(0)] }
+        },
+        Hy: { lake: b(0), q: f(0), qth: 1, filled: f(150), down: new Int32Array(N).fill(1) },
+        cfg: { soilV: 2, radius: 120 }
+    };
+    world.Hy.q[20] = 42;
+    sb.Soil.reconcile(world);
+    const early = sb.Soil.coarseFertility(world, W / 2, H / 2);
+    const layouts = [{ ...CITIES[0], cityId: 'town:42' }];
+    const blob = await sb.WorldPackage.encodeFull(world, { ...META, includeTerrain: true, state: { sv: 2, seed: 42 } },
+        layouts, sb.WorldSnapshot, OVERLAYS);
+    const out = await sb.WorldPackage.decodeFull(blob, sb.WorldSnapshot);
+    assert.equal(out.state.sv, 2);
+    assert.deepEqual(plain(out.cityLayouts), layouts);
+    assert.deepEqual(plain(out.overlays.markers), OVERLAYS.markers);
+    assert.deepEqual(plain(out.overlays.customLabels), OVERLAYS.customLabels);
+    assert.equal(await out.overlays.photos[0].blob.text(), 'fake-jpeg-bytes');
+    assert.equal(out.world.soil, undefined);
+    const replay = { ...out.world, cfg: { radius: 120, soilV: out.state.sv } };
+    sb.Soil.reconcile(replay);
+    assert.deepEqual(sb.Soil.of(replay), sb.Soil.of(world));
+    assert.deepEqual(sb.Soil.coarseFertility(replay, W / 2, H / 2), early);
+});

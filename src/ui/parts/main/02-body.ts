@@ -1,7 +1,7 @@
 declare let auxOpen: any;
     appMain.rollDialog = rollDialog;
     // ---------- 图层面板 ----------
-    function toggleMain(key: any, label: any, on: any, group: any) { return `<button class="tg${on ? ' on' : ''}" data-${group}="${key}"><span>${label}</span><i class="sw-ui"></i></button>`; }
+    function toggleMain(key: string, label: string, on: unknown, group: string) { return `<button class="tg${on ? ' on' : ''}" data-${group}="${key}"><span>${label}</span><i class="sw-ui"></i></button>`; }
     appMain.seasonOverlays = () => SEASON_OVERLAYS
       .filter(([key]: any) => allowsWeatherOverlay(appMain.topic(), key))
       .map(([key, label]: any) => ({ key, label, on: appMain.sx[key] }));
@@ -221,7 +221,8 @@ declare let auxOpen: any;
         const rows = T.map((_t: any, i: any) => [i, share[i] || 0]).filter(([, v]: any) => v > 0).sort((a: any, b: any) => b[1] - a[1]);
         let h: any = `<p>土类交界处会融入邻近土色。指向地图可查看当地的主要土类。</p><h5>土类（占陆地面积 · 肥力）</h5><div class="soil-leg">${rows.map(([i, v]: any) => `<div class="soil-row" title="${escMain(T[i][6])}"><i style="background:${T[i][2]}"></i><em>${escMain(T[i][1])}</em><span>${escMain(shareText(v))}</span><b title="典型肥力 ${Math.round(T[i][3] * 100)} 分"><u style="width:${Math.round(T[i][3] * 100)}%"></u></b></div>`).join('')}</div>`;
         h += `<p>按成土因素推出：母质（火山灰、河流冲积、盐湖与海滨）、气候（年均温、年降水）、地形（坡度、海拔、洼地）、植被与水文（河漫滩、三角洲、沼泽、冻土）。改地形、画河流后随之变化。</p>`;
-        h += (d.soilV || 0) >= 1 ? '<p>土壤肥力已计入农业潜力：冲积土、黑土、火山灰土最肥，盐碱土、冻土、泥炭与石质薄土最瘦，人口与城市随之分布。</p>'
+        h += d.soilV >= 2 ? '<p>基岩、沉积物和气候共同决定土壤肥力。砂土容易失水，重黏土早期难耕，冶铁术传入后可改善耕作。土类用于描述当地成土条件。</p>'
+            : (d.soilV || 0) >= 1 ? '<p>土壤肥力已计入农业潜力：冲积土、黑土、火山灰土最肥，盐碱土、冻土、泥炭与石质薄土最瘦，人口与城市随之分布。</p>'
             : '<p>这颗星球按 1.6.3 以前的规则推演，农业潜力里的土壤仍按气候带粗估；用“同样设定，换一颗星球”或新建世界即可用上土壤规则。</p>';
         return h;
     }

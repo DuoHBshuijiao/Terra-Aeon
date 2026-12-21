@@ -235,12 +235,13 @@
             return { ...rn, stem: target, x: ax, y: ay, tier: st.tier, km: st.km };
         });
     }
-    function riverFields(ground: any,cfg: any,progress: any) {
+    function riverFields(ground: any,cfg: any,progress: (stage: string, f: number) => void) {
         const { P,K,M } = ground;
         const Cl = GWor.Climate.derive(P,K,stageConfig(cfg,'c'),progress);
         const Hy = GWor.Hydro.simulate(P,Cl,stageConfig(cfg,'t'),progress);
         const fields = { P,K,Cl,Hy,cfg };
         editedMagic(fields,M);
+        if (cfg.soilV >= 2) GWor.Soil.reconcile(fields);
         Cl.Ts = Cl.Ps = null;
         return fields;
     }
@@ -549,12 +550,15 @@
         const fields = { P, K, Cl, Hy, cfg };
         if (baseMagic) editedMagic(fields,baseMagic);
         else addMagic(fields,progress);
+        if (cfg.soilV >= 2) GWor.Soil.reconcile(fields);
         editorNature = { base, srcHy, key, elev, lakes: outlineLakes, fields };
         return { ...fields, cfg };
     }
     function requestedNature(m: any, progress: any, prepared?: any) {
-        if (m.natureKey != null)
+        if (m.natureKey != null) {
+            if (!boundNature || boundNature.key !== m.natureKey) throw Error('地理预览已过期');
             return { ...boundNature.fields, cfg: m.cfg };
+        }
         const fields = prepared || editorNatureFields(m, progress);
         if (m.bindNature) {
             const key = m.id + '/' + ++natureSequence, current = !!world && fields.P === world.P;

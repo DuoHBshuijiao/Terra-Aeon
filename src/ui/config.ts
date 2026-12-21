@@ -190,8 +190,8 @@
     // 旧存档的设置里没有 tv（视为 1），仍按原地形规则逐字节复现，存档里的人物、标注与历史不会错位。
     const TERRAIN_V = 2;
     const TERRAIN_VERSIONS = [1, TERRAIN_V];
-    const SOIL_V = 1; // 1.6.3：土壤肥力计入农业潜力。没有 sv 的旧世界按原规则（柯本带粗估）重放
-    const SOIL_VERSIONS = [SOIL_V];
+    const SOIL_V = 2; // 2 连续成土与耕性，1 土类查表，未设置时沿用柯本带粗估
+    const SOIL_VERSIONS = [1, SOIL_V];
     // 类地季节、纬向热量与海陆水汽收支共用此版本的物理缓存。
     const CLIMATE_V = 8; // 暖湿环境下的大陆水汽输送。
     const CLIMATE_VERSIONS = [2, 3, 4, 5, 6, 7, CLIMATE_V];
@@ -750,7 +750,7 @@
         return st;
     }
     // 选项查找：含只为旧存档保留的档位（问卷只显示 q.o）
-    function optOf(q: any, v: string) { return q.o.find((x: any) => x[0] === v) || null; }
+    function optOf(q: any, v: string) { return q.o.find((x: readonly string[]) => x[0] === v) || null; }
     // 用旧存档的设置重新打开问卷时，把旧档位换成新问卷里对应的档位（重新推演会生成新世界，原存档不变）
     G.Config = { TERRAIN_V, SOIL_V, CLIMATE_V, HISTORY_V, HISTORY_V_MIN, POI_DEFAULTS, POI_OPTS, normalizePoi, validateRivers, optOf, ROLL_KEYS, SOLO_ROLL_TOPICS, rollsOf, soloRollsOf, Q, PAGES, CUSTOM, HINTS, hintOf, VERSION, APP_VERSION, verOf, verCmp, validateState, defaults, randomize, toCfg, encode, decode, tileKey, ERA_RANGE, AGE, ageLabel, CLIMATE, GRID_WIDTHS, gridFor, gridOf };
 })(window);

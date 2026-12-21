@@ -365,7 +365,7 @@
             toastMain(error.message, 9000);
     }
     function startWorker() {
-        worker = new Worker('core/worker.js?build=1711r25');
+        worker = new Worker('core/worker.js?build=1711r26');
         worker.onmessage = (e: MessageEvent) => onMsg(e.data);
         worker.onerror = (e: ErrorEvent) => failWorkerPending(new Error('推演线程失败：' + (e.message || '未知错误')));
         worker.onmessageerror = () => failWorkerPending(new Error('推演线程消息反序列化失败'));
@@ -838,8 +838,8 @@
             let sample: any;
             return (x: any,y: any) => {
                 if(!sample) {
-                    const shore=G.TerrainImport.surveyedMask(w,h,size,shoreline,(i: any)=>elev[i]>0 || !!lakes[i]);
-                    const lake=lakeShore && G.TerrainImport.surveyedMask(w,h,size,lakeShore,(i: any)=>!!lakes[i]);
+                    const shore=G.TerrainImport.surveyedMask(w,h,size,shoreline,(i: number)=>elev[i]>0 || !!lakes[i]);
+                    const lake=lakeShore && G.TerrainImport.surveyedMask(w,h,size,lakeShore,(i: number)=>!!lakes[i]);
                     const anchor=G.TerrainImport.shoreAnchor(w,h,elev,lakes,shore,lake);
                     sample=(x: any,y: any)=>shore(x,y)>0 && !(lake?.(x,y)>0) ? anchor(x,y) : -1;
                 }

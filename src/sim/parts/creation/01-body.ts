@@ -4,12 +4,12 @@
     CSim.LABELS = ['country', 'province', 'culture', 'language', 'religion'];
     // Physical settings shared by the editor and its Worker. Individual human
     // layer counts and libraries never change the computed climate or hydrology.
-    CSim.natureConfigKey = (cfg: any) => {
+    CSim.natureConfigKey = (cfg: Record<string, unknown> & { rolls?: { t?: number; c?: number; m?: number }; climateV: number; soilV?: number; magic?: unknown }) => {
         const keys = ['seed', 'W', 'H', 'rules', 'radius', 'northPole', 'southPole', 'polarArea', 'flux', 'day', 'retro',
             'yearDays', 'tilt', 'moons', 'moonCount', 'plates', 'activity', 'land', 'cores', 'coreSpread', 'coast', 'interior',
             'structIdx', 'newWorld', 'tempBias', 'moisture', 'lakeFactor'];
         // 气候规则 2 起才追加版本号，旧世界的键保持原样
-        return JSON.stringify([...keys.map(k => cfg[k]), cfg.rolls?.t || 0, cfg.rolls?.c || 0, cfg.magic, cfg.rolls?.m || 0, ...(cfg.climateV >= 2 ? [cfg.climateV] : [])]);
+        return JSON.stringify([...keys.map(k => cfg[k]), cfg.rolls?.t || 0, cfg.rolls?.c || 0, cfg.magic, cfg.rolls?.m || 0, ...(cfg.climateV >= 2 ? [cfg.climateV] : []), ...((cfg.soilV ?? 0) >= 2 ? ['soil', cfg.soilV] : [])]);
     };
     CSim.TABLE = { country: 'countries', province: 'provinces', culture: 'cultures', language: 'languages', religion: 'religions' };
     // 草稿用实体 ID，发布后的世界用各表的下标。国家属性与居民分布独立。
