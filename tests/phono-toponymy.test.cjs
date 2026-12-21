@@ -52,7 +52,7 @@ test('历时音变遵守浊化、辅音简化与词尾弱化，且保留古今�
     assert.notEqual(oldForm.raw, newForm.raw);
 });
 
-test('音节禁配、音译长度上限 2-4 字、无连续重字且避免现实撞名', () => {
+test('音节禁配、音译长度上限 2-7 字（东洲混用 2-4 字）、无连续重字且避免现实撞名', () => {
     assert.equal(phono.isValidRaw('kar'), true);
     assert.equal(phono.isValidRaw('sali'), true);
     assert.equal(phono.isValidRaw('kaa'), false);
@@ -62,14 +62,14 @@ test('音节禁配、音译长度上限 2-4 字、无连续重字且避免现实
     assert.equal(phono.allowed('巴黎'), false);
     assert.equal(phono.allowed('拉拉'), false);
     assert.equal(phono.allowed('卡'), false);
-    assert.equal(phono.allowed('卡图纳拉帕'), false);
+    assert.equal(phono.allowed('卡图纳拉帕萨多拉'), false);
 
     const data = phono.variant();
     for (const [kind, list] of Object.entries(data.n)) {
         assert.ok(list.length > 0, kind);
         assert.equal(new Set(list).size, list.length, kind + ' 不应重名');
         for (const name of list) {
-            assert.ok(name.length >= 2 && name.length <= 4, `${kind}: ${name}`);
+            assert.ok(name.length >= 2 && name.length <= 7, `${kind}: ${name}`);
             assert.equal(phono.allowed(name), true, `${kind}: ${name}`);
         }
     }
@@ -148,8 +148,9 @@ test('PhonoEngine 全部 11 套模板语系（加 han-classical 共 12 原型）
         for (const [kind, list] of Object.entries(data.n)) {
             assert.ok(list.length > 0, `${id}.${kind}`);
             assert.equal(new Set(list).size, list.length, `${id}.${kind} 不应重名`);
+            const cap = id === 'east-hybrid' ? 4 : 7;
             for (const name of list) {
-                assert.ok(name.length >= 2 && name.length <= 4, `${id}.${kind}: ${name}`);
+                assert.ok(name.length >= 2 && name.length <= cap, `${id}.${kind}: ${name}`);
                 assert.equal(engineApi.allowed(name), true, `${id}.${kind}: ${name}`);
             }
         }
