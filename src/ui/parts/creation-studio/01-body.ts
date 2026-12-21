@@ -57,7 +57,7 @@
         return bytes; const s = new Blob([bytes]).stream().pipeThrough(new CompressionStream('gzip')); return new Uint8Array(await new Response(s).arrayBuffer()); }
     function gzipDraft(doc: { [key: string]: unknown }): Promise<{ bytes: Uint8Array<ArrayBuffer>; land: number }> {
         return new Promise((resolve, reject) => {
-            const worker = new Worker('app/creation-save-worker.js?build=1711r26');
+            const worker = new Worker('app/creation-save-worker.js?build=1711r30');
             const done = <T>(fn: (v: T) => void, value: T) => { worker.terminate(); fn(value); };
             worker.onmessage = e => e.data?.error ? done(reject, new Error(e.data.error)) : done(resolve, { bytes: new Uint8Array(e.data.bytes), land: e.data.land });
             worker.onerror = e => done(reject, new Error(e.message || '草稿压缩失败'));
@@ -116,7 +116,7 @@
         }
     }
     // 世界存档里引用的底稿包（WorldAssets，按内容摘要）→ 交给推演引擎的人文输入
-    async function docFromAsset(asset: any) { const blob = await G.WorldAssets.get(asset.hash); return C.validate(C.unpack(await gunzip(new Uint8Array(await blob.arrayBuffer())))); }
+    async function docFromAsset(asset: { hash: string }) { const blob = await G.WorldAssets.get(asset.hash); return C.validate(C.unpack(await gunzip(new Uint8Array(await blob.arrayBuffer())))); }
     function engineInputFor(doc: any, opt: any = {}) {
         C.ensureHuman(doc);
         const input = C.engineInput(doc, opt);
