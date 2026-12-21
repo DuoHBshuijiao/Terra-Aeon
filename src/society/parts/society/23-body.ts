@@ -20,7 +20,7 @@
         };
         // ---- 细部自然地名（放在所有原有命名之后，不改变已有地名）：支脉、丘陵、各级河流 ----
         {
-            const comps8 = (mask: any, minN: number) => {
+            const comps8 = (mask: (cell: number) => boolean | number, minN: number) => {
                 const lab = new Int32Array(N), out: any[] = [];
                 let id = 0;
                 for (let s0 = 0; s0 < N; s0++) {
@@ -141,12 +141,17 @@
             }
         }
         // 历史推演（core/history.js）所需的中间量：只留在 Worker 内，不随 ready 消息发往页面
+        const hanOrigins = hanSoc ? new Array<[string, string, number?] | null>(allSettlements.length).fill(null) : null;
+        if (hanSoc) hanSoc.derive({ ...hanContext, origins: hanOrigins, sites: allSettlements, cities: cityOut, provinces, names: riverNames, labels: labelsSoc });
+        if (hanOrigins) for (const [i, site] of allSettlements.entries()) {
+            if (site.editX != null || site.creation != null) hanOrigins[i] = ['手工', ''];
+        }
         const hist = {
-            ...settlementTerrain, speciesLibraries, founders, terrainSites, aridity: dryStress, excessWater: wetStress, straitSites, oasisSites: Array.from(oasisSites.values()),
+            ...(hanOrigins && { hanOrigins }), ...settlementTerrain, speciesLibraries, founders, terrainSites, aridity: dryStress, excessWater: wetStress, straitSites, oasisSites: Array.from(oasisSites.values()),
             W: WSoc, H: HSoc, N, FW, R, cellKm, lat, cosL, area: areaSoc, NB, gdist, era: cfg.era | 0, seed: cfg.seed, endYear: cfg.endYear || 0,
             land, ice, domain, oceanCoast, dCoast, e, eN, slopeN, T, Pr, kop, biome, order, grazing, woodland, pot, hab, weight, density, newW, stateFr,
-            histV, basin: histV >= 2 ? riverBasins() : null, civ, civCost: CV.cost, civSeeds: civSeeds.map((s: any) => ({ cell: s.cell, primary: s.primary })), civLib, subsistence,
-            relSeeds: relSeeds.map((s: any) => s.cell), relRaw: religionRaw, relCost: RG.cost, religion, culture,
+            histV, basin: histV >= 2 ? (hanContext?.tradition?.basin ?? riverBasins()) : null, civ, civCost: CV.cost, civSeeds: civSeeds.map((s: {cell: number; primary: boolean}) => ({ cell: s.cell, primary: s.primary })), civLib, subsistence,
+            relSeeds: relSeeds.map((s: { cell: number }) => s.cell), relRaw: religionRaw, relCost: RG.cost, religion, culture,
             country: stateSoc, province, frontier, claimed,
             settlements: allSettlements.map((s: any) => ({ cell: s.cell, ...(s.ancientPort && {ancientPort:s.ancientPort}), ...(s.creation != null && { creation: s.creation }), ...(s.refuge && {refuge:s.refuge}), ...(s.treeCity && {treeCity:true}), name: s.name, pop: s.pop, score: s.score || 0, tier: s.tier, type: s.type, role: s.role, capital: s.capital, seat: s.seat, newSeat: !!s.newSeat })),
             LIBS, usedNames, popTotal,

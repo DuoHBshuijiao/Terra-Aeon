@@ -705,6 +705,47 @@
     function sheetIn(el: any, key: any) { const k = String(key), same = el.dataset.sheet === k; el.dataset.sheet = k; if (el.hidden || same)
         return; el.style.animation = 'none'; void el.offsetWidth; el.style.animation = ''; }
     const fmtPop = (p: any) => p >= 1e6 ? Number((p / 1e6).toFixed(p >= 1e7 ? 0 : 2)) + ' 百万' : p >= 1e4 ? (p / 1e4).toFixed(p >= 1e5 ? 0 : 1).replace(/\.0$/, '') + ' 万' : Math.round(p).toLocaleString();
+    type NameRecordTl = [number, string, string, number];
+    interface CityOriginTl {
+        origin?: [string, string, number?];
+        legacy?: [number, number, number];
+        names?: NameRecordTl[];
+        name: string;
+        ruined?: number | null;
+    }
+    function originHtmlTl(city: CityOriginTl): string {
+        const first = city.names?.[0];
+        if (!first || (!city.origin && !city.legacy)) return '';
+        const [rule, source, ended] = city.origin ?? ['', ''];
+        const old = first[1], suffix = old.slice(-1);
+        let reason = '';
+        switch (rule) {
+            case '河岸': reason = '位于' + source + (suffix === '阳' ? '北岸，水北为阳' : '南岸，水南为阴'); break;
+            case '山侧': reason = '位于' + source + (suffix === '阳' ? '南侧，山南为阳' : '北侧，山北为阴'); break;
+            case '山旁': case '水旁': reason = '以' + source + '及相对方位取名'; break;
+            case '近河': case '滨水': case '湖滨': reason = '因临近' + source + '而得名'; break;
+            case '河口': reason = '取自' + source + '的河口或汇流处'; break;
+            case '借词': reason = '借邻区「' + source + '」的首字，配本地通名「' + suffix + '」'; break;
+            case '流域': reason = '沿用本流域词根「' + source + '」，配通名「' + suffix + '」'; break;
+            case '本地': reason = '本地词根「' + source + '」与通名「' + suffix + '」组合'; break;
+            case '复建': case '迁建': reason = source + (ended == null ? '' : '于' + dateLabel(ended)) + '荒废后' + (rule === '复建' ? '在原址复建，沿用旧称' : '在附近迁建，冠以「新」'); break;
+            case '词库': reason = '建城时取自当地词库'; break;
+            case '新设': reason = '新设聚落，取自当地词库'; break;
+            case '手工': reason = '沿用手工设定的名称'; break;
+            default: if (source) reason = '依据当地' + source + '环境取名';
+        }
+        const heading = city.ruined != null ? '末名' : '今名';
+        let retained = '';
+        if (city.legacy) {
+            const [when, owner, count] = city.legacy;
+            const ruler = H.polities[owner] ? nameWhen(owner, when) : '新政权';
+            retained = '<div><dt>沿用旧称</dt><dd>' + escTl(dateLabel(when) + '，' + ruler + '接管时保留「' + eraOf(city.names, when, old) + '」') + (count > 1 ? '，历次易主共保留 ' + count + ' 次' : '') + '</dd></div>';
+        }
+        return '<h4 class="tl-sub">地名来历</h4><dl><div><dt>初名</dt><dd>' + escTl(old) + '</dd></div>' +
+            (reason ? '<div><dt>得名</dt><dd>' + escTl(reason) + '</dd></div>' : '') +
+            '<div><dt>' + heading + '</dt><dd>' + escTl(city.name) + '</dd></div>' + retained + '</dl>';
+    }
+    const evolutionWhyTl: Record<string, string> = {dynasty:'改朝更名', transfer:'易主更名', rebuild:'原址复建', move:'迁建新城'};
     function renderCityCard() {
         const el = tlDollar('tlCity'), c = H.cities[cardCity];
         if (!c) {
@@ -736,7 +777,8 @@
             return `<div><dt>守军</dt><dd><b class="tl-garrison">${g.total.toLocaleString('zh-CN')}</b> 人 · ${escTl(G.MilitaryUI.sysName(g.sys))}${walls ? '' : ' · 无城墙'}<br><small class="mute">${escTl(parts.join('、'))}</small></dd></div>`;
         })()}
       ${absorbed.map(([fort, st]: any) => `<div><dt>旧关沿革</dt><dd>${escTl(tlApp.nameOf('fort:' + fort.id, fort.name))} · ${dateLabel(fort.year)}建造，${dateLabel(st.since)}并入已有聚落</dd></div>`).join('')}<div title="城市规模按独立城市模型估算"><dt>鼎盛</dt><dd>${dateLabel(c.peakYear)}</dd></div>${c.lost ? `<div><dt>结局</dt><dd>${dateLabel(c.ruined)}${escTl(c.cause)}</dd></div>` : ''}</dl>
-      ${c.names ? `<h4 class="tl-sub">名称沿革<small>${new Set(c.names.map((x: any) => x[1])).size} 个名字</small></h4>${namesHtml(c.names, c.ruined || H.E)}` : ''}
+      ${originHtmlTl(c)}
+      ${c.names ? `<h4 class="tl-sub">名称沿革<small>${new Set(c.names.map((x: NameRecordTl) => x[1])).size} 个名字</small></h4>${namesHtml(c.names, c.ruined || H.E)}` : ''}
       ${evs.length ? `<h4 class="tl-sub">城中大事<small>${evs.length} 件</small></h4><ul>${evs.map((e: any) => `<li><b>${shortDate(e.time)}</b>${escTl(unpre(e.text))}</li>`).join('')}</ul>` : ''}
       ${(() => {
             if (!G.MilitaryUI)
@@ -754,10 +796,10 @@
         el.hidden = false;
     }
     // 名称沿革列表（城市卡与省份卡共用）：当年用的那个名字高亮，点一行跳到那一年
-    function namesHtml(L: any, endY: any) {
-        return `<ol class="tl-names">${L.map((x: any, k: any) => {
+    function namesHtml(L: NameRecordTl[], endY: number) {
+        return `<ol class="tl-names">${L.map((x, k) => {
             const b = k + 1 < L.length ? L[k + 1][0] : endY + 1, on = year >= x[0] && year < b, who = x[3] >= 0 && H.polities[x[3]] ? nameWhen(x[3], x[0]) : '';
-            return `<li class="${on ? 'cur' : ''}" data-year="${x[0]}" title="跳到${dateLabel(x[0])}"><b>${shortDate(x[0])}</b><span>${escTl(x[1])}</span><small>${escTl(NM_WHY[x[2]] || '')}${who ? ' · ' + escTl(who) : ''}</small></li>`;
+            return `<li class="${on ? 'cur' : ''}" data-year="${x[0]}" title="跳到${dateLabel(x[0])}"><b>${shortDate(x[0])}</b><span>${escTl(x[1])}</span><small>${escTl(evolutionWhyTl[x[2]] || NM_WHY[x[2]] || '')}${who ? ' · ' + escTl(who) : ''}</small></li>`;
         }).join('')}</ol>`;
     }
     // ---------- 省份卡：一个省的名字、设立、析置与撤销；这片土地历代所属的省（含已撤销的） ----------

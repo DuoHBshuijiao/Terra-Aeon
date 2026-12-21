@@ -143,7 +143,7 @@
         fortified_pass_town: { plan: 'organic', wall: 'follow', core: 'castle' }, mobile_court: { plan: 'maze', wall: 'none' }, seasonal_pastoral_range: { plan: 'maze', wall: 'none' }
     };
     const FAMILY_OF: any = {
-        'realistic-00': 'sinitic', 'historical-chinese': 'sinitic', 'fantasy-eastern-dynastic': 'sinitic', 'fantasy-eastern-riverlands': 'sinitic', 'fantasy-eastern-highlands': 'sinitic',
+        'realistic-00': 'sinitic', 'han-classical': 'sinitic', 'historical-chinese': 'sinitic', 'fantasy-eastern-dynastic': 'sinitic', 'fantasy-eastern-riverlands': 'sinitic', 'fantasy-eastern-highlands': 'sinitic',
         'fantasy-astral': 'sinitic', 'fantasy-sylvan': 'sinitic', 'fantasy-elder': 'sinitic',
         'realistic-japanese': 'japanese', 'realistic-korean': 'korean',
         'realistic-01': 'germanic', 'fantasy-insular-shires': 'germanic', 'fantasy-mountain-citadels': 'germanic', 'fantasy-northern-fjords': 'germanic',
@@ -153,7 +153,7 @@
         'realistic-08': 'malay', 'fantasy-island-leagues': 'malay', 'realistic-09': 'celtic', 'historical-gaelic': 'celtic', 'realistic-10': 'finnic',
         'realistic-new-world-arctic': 'arctic', 'fantasy-new-world-arctic': 'arctic'
     };
-    const CAT_FAMILY: any = { agrarian: 'sinitic', pastoral: 'steppe', maritime: 'malay', highland: 'celtic', tribal: 'finnic', 'new-world': 'arctic' };
+    const CAT_FAMILY: Record<string, string> = { agrarian: 'sinitic', pastoral: 'steppe', maritime: 'malay', highland: 'celtic', tribal: 'finnic', 'new-world': 'arctic' };
     // ---------- 国号后缀预设（写进内置文化库的 lib.t，文化库页里看到的就是这些，可以照常改） ----------
     // 依据：汉文史书的习惯（华夏、日本、朝鲜、天竺、南洋诸国不分王国公国，一律称“国”；统一王朝称“朝”）；
     // 欧洲按爵位分级（王国 / 公国 / 伯国 / 侯国，北欧的雅尔国）；草原称汗国，部落称部；伊斯兰世界苏丹国 / 埃米尔国 / 谢赫国。

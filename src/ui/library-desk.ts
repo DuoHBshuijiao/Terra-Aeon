@@ -62,7 +62,12 @@
         document.body.append(root);
         root.addEventListener('click', onClick);
         root.addEventListener('keydown', onKey);
-        root.querySelector('.ld-search input').addEventListener('input', (event: any) => { state.query = event.target.value.trim(); renderIndex(); });
+        const search: HTMLInputElement = root.querySelector('.ld-search input');
+        search.addEventListener('input', () => {
+            state.query = search.value.trim();
+            renderIndex();
+            renderDetail();
+        });
         // 旧页面上的导入、编辑保存都会重绘它们自己的网格：借此得知数据变了
         const watch = new MutationObserver(() => { if (!root.hidden)
             render(); });
@@ -171,10 +176,23 @@
         const on = a.enabled().includes(l.id), r = a.row(l);
         const head = el('header', { class: 'ld-dhead' }, el('div', { class: 'ld-dtitle' }, r.symbol ? el('i', { class: 'ld-sym', style: r.color ? `color:${rgb(r.color)}` : null, text: r.symbol }) : r.color ? el('i', { class: 'ld-chip', style: `background:${rgb(r.color)}` }) : null, el('h2', { text: l.label })), el('p', { class: 'ld-dmeta', text: a.meta(l) }), el('div', { class: 'ld-dacts' }, el('button', { type: 'button', class: 'ld-use', role: 'switch', 'aria-checked': String(on), data: { toggle: l.id } }, el('i'), on ? '已启用' : '未启用'), el('span', { class: 'gap' }), el('button', { type: 'button', class: 'ld-key ld-primary', data: { ld: 'edit' } }, '编辑'), el('button', { type: 'button', class: 'ld-key', data: { ld: 'copy' } }, '复制'), a.canReset(l) ? el('button', { type: 'button', class: 'ld-key', data: { ld: 'reset' } }, '恢复默认') : null, a.canDelete(l) ? el('button', { type: 'button', class: 'ld-key danger', data: { ld: 'delete' } }, '删除') : null));
         const body = el('div', { class: 'ld-dbody', html: a.detail(l) });
+        if (a.enableOnly && (a.enabled().length !== 1 || !on)) {
+            head.append(el('button', { type: 'button', class: 'ld-key', data: { ld: 'only' } }, '只启用此文化库'));
+        }
+        if (l.id === 'han-classical' && a.hanLevel && !l.edited) {
+            const select = el('select', { class: 'ld-key', 'aria-label': '地名陌生化程度' },
+                ...[['light', '轻度'], ['medium', '中度'], ['deep', '深度']].map(([value, text]) => el('option', { value, text })));
+            select.value = a.hanLevel();
+            select.addEventListener('change', () => {
+                a.setHanLevel(select.value);
+                render();
+            });
+            body.prepend(el('label', {}, '地名陌生化程度 ', select));
+        }
         box.replaceChildren(head, body);
         body.scrollTop = 0;
     }
-    function current() { return list().find((x: any) => x.id === state.current[state.kind]); }
+    function current() { return list().find((x: { id: string }) => x.id === state.current[state.kind]); }
     let toastTimer: any;
     function toast(message: any) { const t = $('toast'); if (!t) {
         alert(message);
@@ -230,6 +248,10 @@
             }
             else if (!l)
                 return;
+            else if (op === 'only' && a.enableOnly) {
+                a.enableOnly(l.id);
+                render();
+            }
             else if (op === 'edit')
                 a.edit(l);
             else if (op === 'copy')

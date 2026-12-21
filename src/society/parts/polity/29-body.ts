@@ -131,9 +131,9 @@
         }
         const titlesAt = (q: any, y: any) => (datedName(q.titlesLog, y) || q.titlesLog[0])[1];
         // 省名：延续到现在的省一直用现在的名字；以国为省的用旧国名加等级；其余从统治者文明的文化库取
-        const temporaryProvNames = new Set();
+        const temporaryProvNames = new Set<string>();
         const RANKW: any = { 4: '郡', 5: '郡', 6: '州', 7: '省', 8: '省' };
-        const drawProv = (lib: any) => drawRulingName(lib, 'prov', temporaryProvNames, rndName);
+        const drawProv = (lib: NameLib) => drawRulingName(lib, 'prov', temporaryProvNames, rndName);
         for (const X of PV) {
             if (X.present >= 0 && presentProv[X.present] && !(colonial.metro[X.seat] >= 0)) {
                 X.name = presentProv[X.present].name;

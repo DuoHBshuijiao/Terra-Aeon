@@ -1,13 +1,26 @@
         // ---------- 地名按当时的统治文化正向命名，同库易主保留原名 ----------
         {
-            const rndM = mulberry32Pol((h.seed | 0) + 7373), cityUsed = new Set(), provUsed = new Set();
+            const rndM = mulberry32Pol((h.seed | 0) + 7373), cityUsed = new Set<string>(), provUsed = new Set<string>();
+            // 已按山河定位的城名归原城所有，不能被更早建城的其他聚落抽走。
+            const hanCities = new Map<number, string>();
+            if (h.civLib?.some((lib: NameLib | undefined) => lib?.id === 'han-classical')) {
+                for (const city of CPol.cities) {
+                    const site = h.settlements[city.idx];
+                    if (site && h.civLib[h.civ[site.cell] - 1]?.id === 'han-classical' && !cityUsed.has(site.name)) {
+                        hanCities.set(city.idx, site.name);
+                        cityUsed.add(site.name);
+                    }
+                }
+            }
+            const evolve = h.hanOrigins && G.HanToponymy?.evolution(h.seed, CPol.cities, h.FW, h.cellKm);
+            const rndHan = mulberry32Pol((h.seed | 0) ^ 0x4587d3);
             const ownSeq: any[] = Array.from({ length: nR + 1 }, () => []);
             for (let i = 0; i < log.length; i += 3)
                 ownSeq[(log as any)[i]].push((log as any)[i + 1], (log as any)[i + 2]);
             const cSeq: any[] = Array.from({ length: nR + 1 }, () => []);
             for (let i = 0; i < cLog.length; i += 3)
                 cSeq[cLog[i]].push(cLog[i + 1], cLog[i + 2]);
-            const seqAt = (L: any, y: any, d: any) => { let v = d; for (let k = 0; k < L.length; k += 2) {
+            const seqAt = (L: number[], y: number, d: number) => { let v = d; for (let k = 0; k < L.length; k += 2) {
                 if (L[k] > y)
                     break;
                 v = L[k + 1];
@@ -61,7 +74,36 @@
                 }
                 const known = o >= 0 && PPol[o] ? datedName(PPol[o].rulingCulture, year) : null;
                 const civ = civOr(known ? known[1] : r > 0 ? seqAt(cSeq[r], year, -1) : -1, r), pool = state.kind === 'city' ? cityUsed : provUsed;
-                advancePlaceName(state, year, civ, o, state.firstKind, libKeyOf, (c: any) => drawRulingName(libOf(c), state.kind, pool, rndM));
+                if (evolve && state.kind === 'city') {
+                    const idx = state.object.idx, initial = hanCities.get(idx);
+                    const local = libOf(civ).id === 'han-classical';
+                    if (initial || state.han || (!state.names.length && local)) {
+                        state.han = true;
+                        const dynasty = o >= 0 && state.lastOwner !== o &&
+                            PPol[o]?.parents?.some((parent: { id: number; kind: string }) =>
+                                parent.kind === 'dynasty' && parent.id === state.lastOwner);
+                        evolve(state, year, o, libKeyOf(civ), local, dynasty, initial, h.hanOrigins[idx],
+                            h.hanOrigins[idx]?.[0] === '手工', cityUsed,
+                            () => drawRulingName(libOf(civ), 'city', cityUsed, rndHan));
+                        continue;
+                    }
+                }
+                advancePlaceName(state, year, civ, o, state.firstKind, libKeyOf, (c: number) => {
+                    const lib = libOf(c);
+                    if (lib.id === 'han-classical' && !state.names.length) {
+                        if (state.kind === 'city') {
+                            const name = hanCities.get(state.object.idx);
+                            if (name) return name;
+                        } else {
+                            const pv = presentProv[state.object.present];
+                            if (pv && hanCities.has(pv.seat) && !pool.has(pv.name)) {
+                                pool.add(pv.name);
+                                return pv.name;
+                            }
+                        }
+                    }
+                    return drawRulingName(lib, state.kind, pool, rndM);
+                });
             }
             for (const state of work) {
                 const x = state.object;

@@ -1,7 +1,7 @@
         // ---------- 命名：现存国家的名字沿世系往回传；分裂出去的叫方位 + 母名；复国叫“后某” ----------
-        const used = new Set(), rndName = mulberry32Pol((h.seed | 0) + 81373);
+        const used = new Set<string>(), rndName = mulberry32Pol((h.seed | 0) + 81373);
         const unknownLib = { id: 'unknown-ruling-culture', unnamed: true, n: {}, t: {}, c: { roots: ['无名'], prefixes: [''], suffixes: [''] } };
-        const libOf = (cu: any) => (cu >= 0 ? h.civLib[cu] : cu <= -2 ? D.ancient[-2 - cu]?.libObj : null) || unknownLib;
+        const libOf = (cu: number) => (cu >= 0 ? h.civLib[cu] : cu <= -2 ? D.ancient[-2 - cu]?.libObj : null) || unknownLib;
         // 无文化库可用（部族地带、文明尚未成形）时，借这一带日后或邻近的文化起名，地图上不留“未命名”
         const hasLib = (cu: any) => libOf(cu) !== unknownLib;
         const nearCiv = (() => {

@@ -334,11 +334,16 @@
             citiesByRegion[city.r].push(i); });
         const added: any[] = [];
         // 在区块 r 新建一座城镇（名称取当地文化库；人口来自本区乡村，已分给其他城镇的居民不重复计算）
-        function foundTown(k: number, r: number, spot: any, since: number, pop: number) {
+        const continueTown = h.hanOrigins && G.HanToponymy?.ruins(C.cities, h.FW, h.cellKm);
+        function foundTown(k: number, r: number, spot: {cell: number; x: number; y: number}, since: number, pop: number) {
             const { cell, x, y } = spot;
             const culture = end.cult[r], lib = (culture <= -2 ? D.ancient[-2 - culture]?.libObj : h.civLib[culture]) || h.civLib[h.civ[cell] - 1] || h.LIBS[0];
             const rand = G.Noise.mulberry32(h.seed ^ Math.imul(cell + 1, 7919));
-            const name = G.NameGen.make(lib, 'city', used, rand), idx = Cv.cities.length;
+            const han = lib.id === 'han-classical' && continueTown;
+            const start: {x:number; y:number; r:number; origin?: [string,string,number?]} = {x,y,r};
+            const inherited = han && continueTown(start, since, used);
+            const name = inherited || G.NameGen.make(lib, 'city', used, rand), idx = Cv.cities.length;
+            const reason = !inherited ? 'found' : start.origin?.[0] === '复建' ? 'rebuild' : 'move';
             const type = h.order[cell] >= 3 ? 'river-city' : 'market', tier = 'town', role = 'urban';
             const rural = ruralIn[r];
             people.push(pop);
@@ -350,7 +355,7 @@
             h.settlements.push({ cell, name, pop: basePop, type, tier, role, score: h.hab[cell] });
             R.cities[r].push(idx);
             const ci = C.cities.length;
-            C.cities.push({ name, names: [[since, name, 'found', k]], x, y, r, founded: since, ruined: null, cause: null, type, tier, fort: false, lost: false, ancient: -1, idx, peakPop: pop, peakYear: D.E, final: pop });
+            C.cities.push({ ...(han && { origin: start.origin ?? ['新设', ''] }), name, names: [[since, name, reason, k]], x, y, r, founded: since, ruined: null, cause: null, type, tier, fort: false, lost: false, ancient: -1, idx, peakPop: pop, peakYear: D.E, final: pop });
             added.push({ ci, r, since, pop, rural, others: citiesByRegion[r] });
             citiesByRegion[r] = citiesByRegion[r].concat(ci);
             return ci;

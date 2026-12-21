@@ -345,7 +345,8 @@ interface Window {
         return {};
     } };
     const setOvr = (v: Record<string, unknown>) => localStorage.setItem(OVR_KEY, JSON.stringify(v));
-    const getSel = (): string[] | null => { try {
+    const getSel = (): string[] | null => readSelection() ?? (builtin ? allLibs().map((l: { id: string }) => l.id).filter(id => id !== 'han-classical') : null);
+    const readSelection = (): string[] | null => { try {
         const v: unknown = JSON.parse(localStorage.getItem(SEL_KEY) || 'null');
         return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : null;
     }
@@ -360,7 +361,7 @@ interface Window {
         if (!builtin)
             throw new Error('文化库尚未载入');
         const libs = allLibs(), sel = getSel() || libs.map((l: any) => l.id);
-        const custom = libs.filter((l: any) => sel.includes(l.id)).map(({ builtin, edited, ...l }: any) => JSON.parse(JSON.stringify(l)));
+        const custom = libs.filter(l => sel.includes(l.id)).map(({ builtin, edited, ...l }) => JSON.parse(JSON.stringify(l)));
         if (!custom.length)
             throw new Error('至少选择一个文化库');
         custom.forEach((l: any) => G.HumanRules.validateLibrary(l, 'culture'));
@@ -505,7 +506,22 @@ interface Window {
         await loadBuiltin();
         renderLibrary();
     }
-    function allLibs(): any[] { const ovr = getOvr(); return builtin.map((l: any) => ovr[l.id] ? { ...ovr[l.id], builtin: true, edited: true } : { ...l, builtin: true }).concat(getCustom().map((l: any) => ({ ...l, builtin: false }))); }
+    const hanLevelKey = 'planet-han-classical-level';
+    function hanLevel(): string {
+        try {
+            const v = localStorage.getItem(hanLevelKey);
+            if (v === 'deep' || v === 'light') return v;
+        } catch { /* 禁止本地存储时使用默认词库 */ }
+        return 'medium';
+    }
+    function allLibs(): (CultureLibraryInput & { label: string; builtin: boolean; edited?: boolean })[] {
+        const ovr = getOvr();
+        return builtin.map((l: CultureLibraryInput) => {
+            if (ovr[l.id]) return { ...ovr[l.id], builtin: true, edited: true };
+            const variant = l.id === 'han-classical' ? G.HanToponymy?.variant(hanLevel()) : undefined;
+            return { ...l, ...variant, builtin: true };
+        }).concat(getCustom().map((l: CultureLibraryInput) => ({ ...l, builtin: false })));
+    }
     function renderLibrary() {
         const libs = allLibs(), sel = getSel() || libs.map((l: any) => l.id);
         $('libTabs').innerHTML = [['all', '全部']].concat(CATS.map(c => [c[0], c[1]])).map(([k, n]) => `<button class="${libCat === k ? 'on' : ''}" data-cat="${k}">${n} <small>${k === 'all' ? libs.length : libs.filter(l => l.cat === k).length}</small></button>`).join('');
@@ -524,7 +540,10 @@ interface Window {
     function viewLib(l: any) { modal(esc(l.label), viewHtml(l)); }
     function viewHtml(l: any) {
         const n = l.n || {}, t = l.t || {};
-        return (`<p class="lm-note">${CAT_LABEL[l.cat] || ''} · ${l.builtin ? MODE_LABEL[l.mode] || '' : '自定义'}库。名称用尽后按本库的组合词根生成新名称；没填组合词根时，拆分本库已有的名称重新组合，不借用其他文化的字词。</p>`
+        const note = l.id === 'han-classical'
+            ? '<p class="lm-note">山河、湖岸与地势参与城邑命名，行政区可沿用治所名。下列为候选词库，推演时还会结合位置生成新名。复制为自定义库后只保留词库。</p>'
+            : `<p class="lm-note">${CAT_LABEL[l.cat] || ''} · ${l.builtin ? MODE_LABEL[l.mode] || '' : '自定义'}库。名称用尽后按本库的组合词根生成新名称；没填组合词根时，拆分本库已有的名称重新组合，不借用其他文化的字词。</p>`;
+        return (note
             + G.TraitEditor.view('culture', l.traits)
             + KEYS.map(([k, lab]) => `<h5>${lab} <small>${(n[k] || []).length}</small></h5><p class="names">${esc((n[k] || []).join('、')) || '—'}</p>`).join('')
             + `<h5>国家后缀</h5><p class="names">${TITLE_KEYS.map(([k, lab]) => `${lab}：${esc(((t[k] && t[k].length ? t[k] : LOOSE_KEYS.has(k) && window.CultureExt ? window.CultureExt.looseTitles(l, k) : t[k]) || []).join('、'))}`).join('<br>')}</p>`
@@ -684,6 +703,7 @@ interface Window {
                 viewLib(find(b.dataset.view));
             if (b.dataset.copy) {
                 const src = find(b.dataset.copy);
+                if (!src) return;
                 editLib({ ...JSON.parse(JSON.stringify(src)), id: null, label: src.label.replace(/（.*?）$/, '') + '（副本）' }, true);
             }
             if (b.dataset.edit)
@@ -759,6 +779,13 @@ interface Window {
                 return '至少启用一个文化库才能生成世界。';
             sel = sel.filter((x: string) => x !== id);
         } setSel(sel); return ''; },
+        hanLevel,
+        setHanLevel(level: string) {
+            if (['light', 'medium', 'deep'].includes(level)) localStorage.setItem(hanLevelKey, level);
+        },
+        enableOnly(id: string) {
+            if (allLibs().some((lib: { id: string }) => lib.id === id)) setSel([id]);
+        },
         enableAll() { setSel(allLibs().map((l: { id: string }) => l.id)); },
         filters: () => CATS.map(c => [c[0], c[1]]),
         filterOf: (l: { cat?: string }) => l.cat,

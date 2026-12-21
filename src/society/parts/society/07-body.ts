@@ -103,8 +103,15 @@
         // 文化库：使用世界设置里冻结的所选文化库（与原版一致：至少一个；按生计大类匹配）
         const LIBS = G.NameGen.libraries(cfg);
         const nr = mulberry32(cfg.seed + 7);
-        const usedNames = new Set((options.preserveCities || []).map((c: any) => c.name));
-        const drawSoc = G.NameGen.drawer(usedNames, nr);
+        const usedNames = new Set<string>((options.preserveCities || []).map((c: { name: string }) => c.name));
+        const rawDrawSoc: NameDraw = G.NameGen.drawer(usedNames, nr);
+        const hanSoc = LIBS.some((l: NameLib) => l.id === 'han-classical') && G.HanToponymy;
+        const hanNames = new Map<string, string>(), hanLakes = new Map<number, string>();
+        const drawSoc: NameDraw = !hanSoc ? rawDrawSoc : (lib, key, hint) => {
+            const name = rawDrawSoc(lib, key, hint);
+            if (lib.id === hanSoc.id) hanNames.set(name, key);
+            return name;
+        };
         const draftLibrary = (row: any) => G.NameGen.draftLibrary(row, LIBS, cfg.seed);
         function administrativeCosts(accessFinal: any, language: any) {
             const stateFr = new Float32Array(N);

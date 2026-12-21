@@ -24,17 +24,26 @@
             break;
         value = entry;
     } return value; }
-    function drawRulingName(lib: any, kind: string, used: any, rnd: any) {
-        if (lib.unnamed)
+    // 历史用名集合只增不删。按本次推演的集合与冻结名单隔离游标。
+    const placeCursorsPol = new WeakMap<Set<string>, WeakMap<string[], number>>();
+    function drawRulingName(lib: NameLib, kind: NameKind, used: Set<string>, rnd: NameRng) {
+        if (lib['unnamed'])
             return kind === 'state' ? '未命名政权' : kind === 'city' ? '未命名城邑' : '未命名地区';
         const key = kind === 'state' ? 'states' : kind === 'city' ? 'cities' : 'provinces';
-        for (const name of (lib.n && lib.n[key]) || [])
-            if (name && !used.has(name)) {
-                used.add(name);
-                return name;
+        const list = lib.n?.[key];
+        if (list?.length) {
+            let cursors = placeCursorsPol.get(used);
+            if (!cursors) placeCursorsPol.set(used, cursors = new WeakMap());
+            let i = cursors.get(list) ?? 0;
+            while (i < list.length && (!list[i] || used.has(list[i]))) i++;
+            cursors.set(list, Math.min(i + 1, list.length));
+            if (i < list.length) {
+                used.add(list[i]);
+                return list[i];
             }
-        const source = kind === 'state' && lib.c && Array.isArray(lib.c.prefixes) ? { ...lib, c: { ...lib.c, prefixes: lib.c.prefixes.filter((x: any) => !x.startsWith('后')) } } : lib;
-        return G.NameGen.make(source, kind, used, rnd);
+        }
+        const source = kind === 'state' && lib.c && Array.isArray(lib.c.prefixes) ? { ...lib, c: { ...lib.c, prefixes: lib.c.prefixes.filter((x: string) => !x.startsWith('后')) } } : lib;
+        return G.NameGen.make(source, kind, used, rnd, { listExhausted: true });
     }
     function advancePlaceName(state: any, year: number, civ: any, owner: any, firstKind: any, libKeyOf: any, draw: any) {
         const key = libKeyOf(civ);

@@ -160,10 +160,11 @@
         for (let i = settlements.length - 1; i >= 0; i--)
             if (!settleOnLand(settlements[i]))
                 settlements.splice(i, 1);
-        function nameSettlements(sites: any) {
+        function nameSettlements(sites: { cell: number; type: string; name: string }[]) {
             for (const site of sites) {
                 const lib = libAt(site.cell);
                 site.name = drawSoc(lib, 'cities');
+                if (hanSoc && lib.id === hanSoc.id) continue;
                 const suffixes = G.CultureExt?.ext(lib).places?.port;
                 if ((site.type === 'port' || site.type === 'island-port') && suffixes?.length && nr() < 0.25) {
                     const suffix = suffixes[Math.floor(nr() * suffixes.length)];
@@ -194,9 +195,18 @@
                 if (site.treeCity) site.pop = 4500 + Math.round(2000 * mulberry32(worldTree.seed ^ 0x238f7b17)());
             }
         }
+        const hanLibrary = hanSoc && LIBS.find((lib: NameLib) => lib.id === hanSoc.id);
+        const hanContext = hanSoc && {
+            tradition: { land, language, basin: riverBasins(), cities: hanLibrary?.n?.['cities'] ?? [] },
+            seed: cfg.seed, width: FW, cellKm, used: usedNames, slope: slopeN, elevation: e, biome,
+            coast: oceanCoast, shore: lakeCoast, library: (cell: number) => libAt(cell).id,
+            rivers: Hy.rivers, lakes: hanLakes, owns: (name: string, kind: string) => hanNames.get(name) === kind,
+            roots: hanLibrary?.c?.roots
+        };
         if (options.citiesOnly) {
-            const sites = settlements.filter((st: any) => !preservedCells.has(st.cell));
+            const sites = settlements.filter((st: { cell: number }) => !preservedCells.has(st.cell));
             nameSettlements(sites);
+            if (hanSoc) hanSoc.derive({ ...hanContext, sites, names: [], labels: [] });
             populateSettlements(settlements);
             // @ts-ignore 段内 return 在拼装后回到 run 函数内，单独成段时是顶层 return
             return { target, cities: sites.map((st: any) => ({ x: st.fx / 2, y: st.fy / 2, size: st.tier, name: st.name, type: st.type, pop: st.pop })) };

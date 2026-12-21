@@ -70,7 +70,7 @@
             }
         }
         // 主要河流与湖泊名称
-        const riverNames: any[] = [];
+        const riverNames: { x: number; y: number; name: string; q: number; stem?: number; tier?: number; km?: number; minor?: number }[] = [];
         {
             const mouths: any[] = [];
             for (let k = 0; k < Hy.mouths.length; k += 3)
@@ -112,8 +112,16 @@
                             break;
                         }
                     }
-                    labelsSoc.push({ type: 'lake', name: lakeName(lib), x: (o.sx / o.n + 0.5) * 2, y: (o.sy / o.n + 0.5) * 2, size: o.n });
+                    const lakeLabel = lakeName(lib);
+                    if (hanSoc && lib.id === hanSoc.id) o.label = lakeLabel;
+                    labelsSoc.push({ type: 'lake', name: lakeLabel, x: (o.sx / o.n + 0.5) * 2, y: (o.sy / o.n + 0.5) * 2, size: o.n });
                 }
+            if (hanSoc) for (let i = 0; i < N; i++) if (lakeCoast[i]) {
+                for (const d of [1, 3, 4, 6]) {
+                    const label = info.get(comp[NB[i * 8 + d]])?.label;
+                    if (label) { hanLakes.set(i, label); break; }
+                }
+            }
         }
         // 国家注记锚点：域内离边界最远处
         {

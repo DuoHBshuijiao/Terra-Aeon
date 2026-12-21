@@ -89,6 +89,7 @@ const entries = [
   ["src/citygen/city-site.ts", "site/engine/citygen/assets/city-site.js"],
   ["src/society/history/date.ts", "site/engine/core/history/date.js"],
   ["src/life-text.ts", "site/engine/core/life-text.js"],
+  ["src/society/han-toponymy.ts", "site/engine/core/han-toponymy.js"],
   ["src/naming.ts", "site/engine/core/naming.js"],
   ["src/life-story.ts", "site/engine/core/life-story.js"],
   ["src/kernels/noise-core.ts", "site/engine/core/noise-core.js"],
