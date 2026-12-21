@@ -224,6 +224,350 @@
         scale: number;
         layers: Record<string, boolean>;
         sx: Record<string, boolean>;
+        gratStyle: GratStyle;
+        gratCells: number;
+    }
+    type GratStyle = 'none' | 'grid' | 'ruler';
+    interface GratBounds {
+        lon0: number;
+        lon1: number;
+        lat0: number;
+        lat1: number;
+    }
+    interface GratOverlayOptions {
+        rivers?: boolean;
+        borders?: boolean;
+        graticule?: boolean;
+        gratStyle?: GratStyle;
+        gratCells?: number;
+        riverColor?: string;
+        riverK?: number;
+        borderColor?: string;
+        gratColor?: string;
+        shift?: number;
+        weather?: { srivers?: boolean; season?: number; wind?: boolean; currents?: boolean; pressure?: boolean } | null;
+        magic?: unknown;
+        season?: number;
+        transparentWater?: { sea?: boolean; lakes?: boolean } | null;
+        text?: Record<string, string>;
+    }
+    const GRAT_STEPS: readonly number[] = [
+        1 / 3600, 2 / 3600, 5 / 3600, 10 / 3600, 15 / 3600, 30 / 3600,
+        1 / 60, 2 / 60, 5 / 60, 10 / 60, 15 / 60, 30 / 60,
+        1, 2, 5, 10, 15, 20, 30, 45, 60, 90
+    ];
+    const GRAT_CELL_CHOICES: readonly number[] = [6, 8, 12, 16];
+    function normGratStyle(value: unknown, legacyFlag?: unknown): GratStyle {
+        if (value === 'grid' || value === 'ruler' || value === 'none') return value;
+        return legacyFlag ? 'grid' : 'none';
+    }
+    function normGratCells(value: unknown, fallback: number = 12): number {
+        const n = Math.round(Number(value));
+        return GRAT_CELL_CHOICES.includes(n) ? n : fallback;
+    }
+    function normLon(lon: number): number {
+        let v = ((lon + 180) % 360 + 360) % 360 - 180;
+        if (v <= -180) v += 360;
+        if (Math.abs(v) < 1e-9) v = 0;
+        return v;
+    }
+    function pickGratStep(lonSpan: number, targetCells: number): number {
+        const ideal = Math.max(1e-6, Math.abs(lonSpan) / Math.max(2, targetCells));
+        let best = GRAT_STEPS[GRAT_STEPS.length - 1];
+        let bestErr = Infinity;
+        for (const s of GRAT_STEPS) {
+            const err = Math.abs(Math.log(s / ideal));
+            if (err < bestErr) {
+                bestErr = err;
+                best = s;
+            }
+        }
+        return best;
+    }
+    function fmtGratDeg(value: number, isLat: boolean, step: number): string {
+        const v = isLat ? Math.max(-90, Math.min(90, value)) : normLon(value);
+        const abs = Math.abs(v);
+        const hemi = abs < 1e-7 ? '' : isLat ? (v > 0 ? 'N' : 'S') : (v > 0 ? 'E' : 'W');
+        if (step >= 1 - 1e-9) {
+            const deg = Math.round(abs);
+            return deg === 0 ? '0°' : deg === 180 && !isLat ? '180°' : `${deg}°${hemi}`;
+        }
+        if (step >= 1 / 60 - 1e-9) {
+            const totalMin = Math.round(abs * 60);
+            const deg = Math.floor(totalMin / 60);
+            const min = totalMin % 60;
+            if (deg === 0 && min === 0) return '0°';
+            return min === 0 ? `${deg}°${hemi}` : `${deg}°${String(min).padStart(2, '0')}′${hemi}`;
+        }
+        const totalSec = Math.round(abs * 3600);
+        const deg = Math.floor(totalSec / 3600);
+        const min = Math.floor((totalSec % 3600) / 60);
+        const sec = totalSec % 60;
+        if (deg === 0 && min === 0 && sec === 0) return '0°';
+        if (sec === 0) return min === 0 ? `${deg}°${hemi}` : `${deg}°${String(min).padStart(2, '0')}′${hemi}`;
+        return `${deg}°${String(min).padStart(2, '0')}′${String(sec).padStart(2, '0')}″${hemi}`;
+    }
+    function fullWorldGratBounds(shift?: number): GratBounds {
+        const w = world();
+        const sh = shift ?? S?.shift ?? 0;
+        const lon0 = -180 + (mod(sh, w.W) / w.W) * 360;
+        return { lon0, lon1: lon0 + 360, lat0: 90, lat1: -90 };
+    }
+    function viewportGratBounds(vp: ViewportState): GratBounds {
+        const w = world();
+        const lon0 = -180 + ((vp.cx - vp.spanW / 2) / w.W) * 360;
+        const lon1 = -180 + ((vp.cx + vp.spanW / 2) / w.W) * 360;
+        const lat0 = 90 - ((vp.cy - vp.spanH / 2) / w.H) * 180;
+        const lat1 = 90 - ((vp.cy + vp.spanH / 2) / w.H) * 180;
+        return { lon0, lon1, lat0, lat1 };
+    }
+    function gratStepNote(bounds: GratBounds, style: GratStyle, cells: number): string {
+        if (style === 'none') return '可选择固定格数经纬网格，或仅在左侧与上侧绘制经纬尺子（不遮挡地图主体）。';
+        const step = pickGratStep(bounds.lon1 - bounds.lon0, cells);
+        const cols = Math.max(1, Math.round(Math.abs(bounds.lon1 - bounds.lon0) / step));
+        const rows = Math.max(1, Math.round(Math.abs(bounds.lat0 - bounds.lat1) / step));
+        const stepLabel = step >= 1
+            ? `${Math.round(step)}°`
+            : step >= 1 / 60
+                ? `${Math.round(step * 60)}′`
+                : `${Math.round(step * 3600)}″`;
+        const styleDesc = style === 'ruler' ? '左侧纬度尺 + 上侧经度尺，含细分刻度' : '全图经纬网格，缩放时自动保持相近格数';
+        return `${styleDesc} · 当前步长 <b>${stepLabel}</b>（约 ${cols} × ${rows} 格）`;
+    }
+    function gratRow(key: string, style: GratStyle, cells: number, bounds: GratBounds): string {
+        const styleBtns: [string, string, string][] = [
+            ['none', '关闭', ''],
+            ['grid', '经纬网格', '全图固定格数'],
+            ['ruler', '经纬尺子', '左侧 + 上侧']
+        ];
+        const cellBtns: [number, string, string][] = GRAT_CELL_CHOICES.map(n => [n, `${n} 格`, '']);
+        const sub = style !== 'none'
+            ? `<div class="xp-vp-subrow">${seg(key, 'gratCells', cellBtns, cells)}</div>`
+            : '';
+        return row('经纬标注', seg(key, 'gratStyle', styleBtns, style) + sub, gratStepNote(bounds, style, cells));
+    }
+    function drawGratCanvas(
+        ctx: CanvasRenderingContext2D,
+        ow: number,
+        oh: number,
+        bounds: GratBounds,
+        style: GratStyle,
+        cells: number,
+        opts?: { ox?: number; oy?: number; yOff?: number; lineColor?: string | undefined; preview?: boolean }
+    ): void {
+        if (style === 'none' || ow <= 16 || oh <= 16) return;
+        const ox = opts?.ox ?? 0;
+        const oy = opts?.oy ?? 0;
+        const yOff = opts?.yOff ?? 0;
+        const lonSpan = bounds.lon1 - bounds.lon0;
+        const latSpan = bounds.lat0 - bounds.lat1;
+        if (!Number.isFinite(lonSpan) || !Number.isFinite(latSpan) || lonSpan <= 1e-9 || latSpan <= 1e-9) return;
+        const step = pickGratStep(lonSpan, cells);
+        const firstLon = Math.ceil((bounds.lon0 - 1e-9) / step) * step;
+        const lastLon = bounds.lon1 + 1e-9;
+        const firstLat = Math.ceil((bounds.lat1 - 1e-9) / step) * step;
+        const lastLat = bounds.lat0 + 1e-9;
+        const minSide = Math.min(ow, oh);
+        const scale = Math.max(0.75, minSide / 800);
+        ctx.save();
+        ctx.setTransform(1, 0, 0, 1, ox, oy - yOff);
+        if (style === 'grid') {
+            const lw = Math.max(0.75, Math.min(4, 1.0 * scale));
+            const mainColor = opts?.lineColor || 'rgba(255,255,255,0.68)';
+            const haloColor = 'rgba(0,0,0,0.26)';
+            const drawPath = (majorOnly: boolean) => {
+                ctx.beginPath();
+                let guard = 0;
+                for (let lon = firstLon; lon <= lastLon && guard++ < 200; lon += step) {
+                    const nl = normLon(lon);
+                    const isMajor = Math.abs(nl) < 1e-7 || Math.abs(Math.abs(nl) - 180) < 1e-7;
+                    if (majorOnly !== isMajor) continue;
+                    const x = ((lon - bounds.lon0) / lonSpan) * ow;
+                    if (x < -1 || x > ow + 1) continue;
+                    ctx.moveTo(x, 0);
+                    ctx.lineTo(x, oh);
+                }
+                guard = 0;
+                for (let lat = firstLat; lat <= lastLat && guard++ < 200; lat += step) {
+                    const isMajor = Math.abs(lat) < 1e-7;
+                    if (majorOnly !== isMajor) continue;
+                    const y = ((bounds.lat0 - lat) / latSpan) * oh;
+                    if (y < -1 || y > oh + 1) continue;
+                    ctx.moveTo(0, y);
+                    ctx.lineTo(ow, y);
+                }
+            };
+            ctx.lineCap = 'butt';
+            drawPath(false);
+            ctx.strokeStyle = haloColor;
+            ctx.lineWidth = lw * 2.1;
+            ctx.stroke();
+            ctx.strokeStyle = mainColor;
+            ctx.lineWidth = lw;
+            ctx.stroke();
+            drawPath(true);
+            ctx.strokeStyle = haloColor;
+            ctx.lineWidth = lw * 2.8;
+            ctx.stroke();
+            ctx.strokeStyle = mainColor;
+            ctx.lineWidth = lw * 1.6;
+            ctx.stroke();
+            if (!opts?.preview || minSide >= 120) {
+                const fs = Math.max(9, Math.min(34, Math.round(11 * scale)));
+                const pad = Math.max(4, Math.round(5 * scale));
+                ctx.font = `600 ${fs}px system-ui, -apple-system, "Segoe UI", sans-serif`;
+                ctx.lineJoin = 'round';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'top';
+                let guard = 0;
+                for (let lon = firstLon; lon <= lastLon && guard++ < 200; lon += step) {
+                    const x = ((lon - bounds.lon0) / lonSpan) * ow;
+                    if (x < fs * 2.6 || x > ow - fs * 2.2) continue;
+                    const txt = fmtGratDeg(lon, false, step);
+                    ctx.strokeStyle = 'rgba(0,0,0,0.62)';
+                    ctx.lineWidth = Math.max(2, fs * 0.28);
+                    ctx.strokeText(txt, x, pad);
+                    ctx.fillStyle = '#ffffff';
+                    ctx.fillText(txt, x, pad);
+                }
+                ctx.textAlign = 'left';
+                ctx.textBaseline = 'bottom';
+                guard = 0;
+                for (let lat = firstLat; lat <= lastLat && guard++ < 200; lat += step) {
+                    const y = ((bounds.lat0 - lat) / latSpan) * oh;
+                    if (y < fs * 1.8 || y > oh - pad) continue;
+                    const txt = fmtGratDeg(lat, true, step);
+                    ctx.strokeStyle = 'rgba(0,0,0,0.62)';
+                    ctx.lineWidth = Math.max(2, fs * 0.28);
+                    ctx.strokeText(txt, pad, y - Math.max(2, Math.round(2 * scale)));
+                    ctx.fillStyle = '#ffffff';
+                    ctx.fillText(txt, pad, y - Math.max(2, Math.round(2 * scale)));
+                }
+            }
+            ctx.restore();
+            return;
+        }
+        // style === 'ruler': cartographic rulers on top (longitude) and left (latitude)
+        const ruler = opts?.preview
+            ? Math.max(14, Math.min(28, Math.round(minSide * 0.085)))
+            : Math.max(22, Math.min(96, Math.round(minSide * 0.036)));
+        const band = Math.max(3, Math.round(ruler * 0.2));
+        const borderW = Math.max(1, Math.round(scale * 0.9));
+        const tickW = Math.max(0.9, scale * 0.9);
+        const fs = Math.max(8, Math.min(34, Math.round(ruler * 0.4)));
+        const bg = 'rgba(248, 246, 240, 0.94)';
+        const ink = '#1e252e';
+        const subTick = step / 4;
+        // Top longitude ruler
+        ctx.fillStyle = bg;
+        ctx.fillRect(0, 0, ow, ruler);
+        // Left latitude ruler
+        ctx.fillRect(0, 0, ruler, oh);
+        // Alternating black/white bar band along top ruler
+        const startLonBar = Math.floor(bounds.lon0 / step) * step;
+        let idx = Math.floor(bounds.lon0 / step);
+        let guard = 0;
+        for (let lon = startLonBar; lon < lastLon && guard++ < 200; lon += step, idx++) {
+            const x0 = Math.max(ruler, ((lon - bounds.lon0) / lonSpan) * ow);
+            const x1 = Math.min(ow, ((lon + step - bounds.lon0) / lonSpan) * ow);
+            if (x1 > x0) {
+                ctx.fillStyle = ((idx % 2) + 2) % 2 === 0 ? ink : '#ffffff';
+                ctx.fillRect(x0, ruler - band, x1 - x0, band);
+            }
+        }
+        // Alternating black/white bar band along left ruler
+        const startLatBar = Math.floor(bounds.lat1 / step) * step;
+        idx = Math.floor(bounds.lat1 / step);
+        guard = 0;
+        for (let lat = startLatBar; lat < lastLat && guard++ < 200; lat += step, idx++) {
+            const y0 = Math.max(ruler, ((bounds.lat0 - (lat + step)) / latSpan) * oh);
+            const y1 = Math.min(oh, ((bounds.lat0 - lat) / latSpan) * oh);
+            if (y1 > y0) {
+                ctx.fillStyle = ((idx % 2) + 2) % 2 === 0 ? ink : '#ffffff';
+                ctx.fillRect(ruler - band, y0, band, y1 - y0);
+            }
+        }
+        // Minor & major ticks
+        ctx.strokeStyle = ink;
+        ctx.lineWidth = tickW;
+        ctx.beginPath();
+        const firstSubLon = Math.ceil((bounds.lon0 - 1e-9) / subTick) * subTick;
+        guard = 0;
+        for (let lon = firstSubLon; lon <= lastLon && guard++ < 800; lon += subTick) {
+            const x = ((lon - bounds.lon0) / lonSpan) * ow;
+            if (x < ruler || x > ow) continue;
+            const isMaj = Math.abs(lon / step - Math.round(lon / step)) < 1e-5;
+            const tLen = isMaj ? Math.round(ruler * 0.42) : Math.round(ruler * 0.28);
+            ctx.moveTo(x, ruler - tLen);
+            ctx.lineTo(x, ruler);
+        }
+        const firstSubLat = Math.ceil((bounds.lat1 - 1e-9) / subTick) * subTick;
+        guard = 0;
+        for (let lat = firstSubLat; lat <= lastLat && guard++ < 800; lat += subTick) {
+            const y = ((bounds.lat0 - lat) / latSpan) * oh;
+            if (y < ruler || y > oh) continue;
+            const isMaj = Math.abs(lat / step - Math.round(lat / step)) < 1e-5;
+            const tLen = isMaj ? Math.round(ruler * 0.42) : Math.round(ruler * 0.28);
+            ctx.moveTo(ruler - tLen, y);
+            ctx.lineTo(ruler, y);
+        }
+        ctx.stroke();
+        // Borders
+        ctx.strokeStyle = ink;
+        ctx.lineWidth = borderW;
+        ctx.beginPath();
+        ctx.moveTo(0, ruler - band);
+        ctx.lineTo(ow, ruler - band);
+        ctx.moveTo(0, ruler);
+        ctx.lineTo(ow, ruler);
+        ctx.moveTo(ruler - band, 0);
+        ctx.lineTo(ruler - band, oh);
+        ctx.moveTo(ruler, 0);
+        ctx.lineTo(ruler, oh);
+        ctx.stroke();
+        // Corner square
+        ctx.fillStyle = bg;
+        ctx.fillRect(0, 0, ruler, ruler);
+        ctx.strokeStyle = ink;
+        ctx.lineWidth = borderW;
+        ctx.strokeRect(0, 0, ruler, ruler);
+        ctx.beginPath();
+        ctx.moveTo(ruler * 0.3, ruler * 0.7);
+        ctx.lineTo(ruler * 0.7, ruler * 0.7);
+        ctx.lineTo(ruler * 0.7, ruler * 0.3);
+        ctx.stroke();
+        // Coordinate labels
+        ctx.fillStyle = ink;
+        ctx.font = `600 ${fs}px system-ui, -apple-system, "Segoe UI", sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        const lonLabelY = (ruler - band) * 0.5;
+        let lastLabelX = -Infinity;
+        guard = 0;
+        for (let lon = firstLon; lon <= lastLon && guard++ < 200; lon += step) {
+            const x = ((lon - bounds.lon0) / lonSpan) * ow;
+            const txt = fmtGratDeg(lon, false, step);
+            const halfW = ctx.measureText(txt).width * 0.56;
+            if (x - halfW < ruler + 3 || x + halfW > ow - 3 || x - lastLabelX < halfW * 2 + 6) continue;
+            ctx.fillText(txt, x, lonLabelY);
+            lastLabelX = x;
+        }
+        const latLabelX = (ruler - band) * 0.5;
+        let lastLabelY = Infinity;
+        guard = 0;
+        for (let lat = firstLat; lat <= lastLat && guard++ < 200; lat += step) {
+            const y = ((bounds.lat0 - lat) / latSpan) * oh;
+            const txt = fmtGratDeg(lat, true, step);
+            const halfW = ctx.measureText(txt).width * 0.56;
+            if (y - halfW < ruler + 3 || y + halfW > oh - 3 || lastLabelY - y < halfW * 2 + 6) continue;
+            ctx.save();
+            ctx.translate(latLabelX, y);
+            ctx.rotate(-Math.PI / 2);
+            ctx.fillText(txt, 0, 0);
+            ctx.restore();
+            lastLabelY = y;
+        }
+        ctx.restore();
     }
     interface ViewportMetrics {
         logicalW: number;
@@ -266,7 +610,7 @@
         for (const [k] of VP_SEASON_LAYERS) sx[k] = !!sx0[k];
         return { layers, sx };
     }
-    function captureViewportState(savedScale?: number): ViewportState {
+    function captureViewportState(savedScale?: number, savedGratStyle?: unknown, savedGratCells?: unknown): ViewportState {
         const a = app(), m = a.map, w = world();
         const liveVw = Math.max(1, m?.vw || 1280);
         const liveVh = Math.max(1, m?.vh || 720);
@@ -284,7 +628,9 @@
         return {
             cx, cy, spanW, spanH, baseS, baseDpr, fitScale, liveVw, liveVh,
             ratioMode: 'current', ratioW: Math.round(liveVw), ratioH: Math.round(liveVh),
-            scale, layers, sx
+            scale, layers, sx,
+            gratStyle: normGratStyle(savedGratStyle),
+            gratCells: normGratCells(savedGratCells, 12)
         };
     }
     function clampVpY(cy: number, spanH: number, H: number): number {
@@ -448,20 +794,29 @@
         ctx.rect(0, 0, cw, ch);
         ctx.rect(g.rx, g.ry, g.rw, g.rh);
         ctx.fill('evenodd');
-        // 三分辅助线
-        ctx.save();
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.24)';
-        ctx.lineWidth = 1;
-        ctx.setLineDash([4, 4]);
-        ctx.beginPath();
-        for (const f of [1 / 3, 2 / 3]) {
-            ctx.moveTo(g.rx + g.rw * f, g.ry);
-            ctx.lineTo(g.rx + g.rw * f, g.ry + g.rh);
-            ctx.moveTo(g.rx, g.ry + g.rh * f);
-            ctx.lineTo(g.rx + g.rw, g.ry + g.rh * f);
+        // 经纬标注预览（网格或尺子）
+        if (vp.gratStyle !== 'none') {
+            drawGratCanvas(ctx, g.rw, g.rh, viewportGratBounds(vp), vp.gratStyle, vp.gratCells, {
+                ox: g.rx,
+                oy: g.ry,
+                preview: true
+            });
+        } else {
+            // 三分辅助线
+            ctx.save();
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.24)';
+            ctx.lineWidth = 1;
+            ctx.setLineDash([4, 4]);
+            ctx.beginPath();
+            for (const f of [1 / 3, 2 / 3]) {
+                ctx.moveTo(g.rx + g.rw * f, g.ry);
+                ctx.lineTo(g.rx + g.rw * f, g.ry + g.rh);
+                ctx.moveTo(g.rx, g.ry + g.rh * f);
+                ctx.lineTo(g.rx + g.rw, g.ry + g.rh * f);
+            }
+            ctx.stroke();
+            ctx.restore();
         }
-        ctx.stroke();
-        ctx.restore();
         // 裁剪框主边框
         ctx.strokeStyle = '#ff6a26';
         ctx.lineWidth = Math.max(2, Math.round(cw / 320));
@@ -563,6 +918,7 @@
             + row('画面比例', seg('vpRatio', 'mode', ratioBtns, vp.ratioMode) + `<div class="xp-vp-subrow">${freeInputs}</div>`)
             + row('放大倍率', seg('vpScale', 'scale', scaleButtons, vp.scale) + scaleInput,
                 '高倍率会自动按对应瓦片层级加载高清地形，并与主地图共享内存及本地瓦片缓存，避免重复渲染。')
+            + gratRow('vp', vp.gratStyle, vp.gratCells, viewportGratBounds(vp))
             + row('图层设置',
                 `<div class="xp-vp-lbar"><button type="button" class="xp-link" data-xp="vpLayersSync">同步当前地图图层</button><button type="button" class="xp-link" data-xp="vpLayersClean">仅地形底图</button><button type="button" class="xp-link" data-xp="vpLayersAll">全部开启</button></div>`
                 + `<div class="xp-vp-layers">${layerGroups}${seasonGroup}</div>`,
@@ -639,7 +995,7 @@
         if (prefs.rate?.[k] > 2e5 && prefs.rate[k] < 3e7)
             rate[k] = prefs.rate[k];
     const keep = () => { try {
-        localStorage.setItem(PREFS, JSON.stringify({ svg: S.svg, gray: S.gray, topics: { ...S.topics, picked: [...S.topics.picked] }, layers: S.layers, vp: S.vp ? { scale: S.vp.scale } : undefined, tab: S.tab, rate, shift: { key: worldKey(), x: S.shift } }));
+        localStorage.setItem(PREFS, JSON.stringify({ svg: S.svg, gray: S.gray, topics: { ...S.topics, picked: [...S.topics.picked] }, layers: S.layers, vp: S.vp ? { scale: S.vp.scale, gratStyle: S.vp.gratStyle, gratCells: S.vp.gratCells } : undefined, tab: S.tab, rate, shift: { key: worldKey(), x: S.shift } }));
     }
     catch (e) { } };
     function initState(initialTab?: string): void {
@@ -651,12 +1007,17 @@
         const chosenTab = initialTab && validTabs.includes(initialTab) ? initialTab : (validTabs.includes(p.tab) ? p.tab : 'svg');
         S = {
             tab: chosenTab,
-            vp: captureViewportState(p.vp?.scale),
-            svg: Object.assign({ levels: 'standard', step: 250, detail: touchDevice ? 1 : 2, sea: true, lines: true, smooth: true, lakes: true, rivers: true, coast: true, graticule: false, legend: true }, p.svg),
-            gray: Object.assign({ kind: 'relief', sea: 'navy', rivers: true, coast: true, borders: false, graticule: false, depth: 16, range: 'full', m: defaultScale }, p.gray),
+            vp: captureViewportState(p.vp?.scale, p.vp?.gratStyle, p.vp?.gratCells),
+            svg: Object.assign({ levels: 'standard', step: 250, detail: touchDevice ? 1 : 2, sea: true, lines: true, smooth: true, lakes: true, rivers: true, coast: true, graticule: false, gratStyle: 'none', gratCells: 12, legend: true }, p.svg),
+            gray: Object.assign({ kind: 'relief', sea: 'navy', rivers: true, coast: true, borders: false, graticule: false, gratStyle: 'none', gratCells: 12, depth: 16, range: 'full', m: defaultScale }, p.gray),
             layers: Object.assign({ country: true, province: false, roads: false, cities: false }, p.layers),
-            topics: Object.assign({ m: defaultScale, rivers: true, borders: false, graticule: false, transparentSea: false, transparentLakes: false }, p.topics, { picked: new Set(Array.isArray(p.topics?.picked) ? p.topics.picked : [app().tab === 'season' && app().topic() !== 'scurrent' ? app().topic() + ':' + app().season : app().topic()]) })
+            topics: Object.assign({ m: defaultScale, rivers: true, borders: false, graticule: false, gratStyle: 'none', gratCells: 12, transparentSea: false, transparentLakes: false }, p.topics, { picked: new Set(Array.isArray(p.topics?.picked) ? p.topics.picked : [app().tab === 'season' && app().topic() !== 'scurrent' ? app().topic() + ':' + app().season : app().topic()]) })
         };
+        for (const owner of [S.svg, S.gray, S.topics]) {
+            owner.gratStyle = normGratStyle(owner.gratStyle, owner.graticule);
+            owner.gratCells = normGratCells(owner.gratCells, 12);
+            owner.graticule = owner.gratStyle !== 'none';
+        }
         S.svg.detail = [1, 2].includes(+S.svg.detail) ? +S.svg.detail : 1;
         S.svg.step = Math.max(10, Math.min(2000, Math.round(+S.svg.step || 250)));
         S.gray.kind = S.gray.kind === 'data' ? 'data' : 'relief';
@@ -795,12 +1156,13 @@
             + (o.levels === 'step' ? `<label class="xp-num">每 <input type="number" min="10" max="2000" step="10" data-k="svg" data-f="step" value="${o.step}"> 米一档</label>` : ''),
             `本次共 <b>${levels.length}</b> 个高度档（${o.sea ? '含海底' : '仅陆地'}），每档单独成一层。`)
             + row('精度', seg('svg', 'detail', [[1, '网格原样', `${w.W} × ${w.H}`], [2, '加密细节', `${dw === w.W ? w.W * 2 : dw} × ${w.H * 2}`]], o.detail), '加密细节会把地图放大时才出现的山体细节一并描进去，曲线更细，文件更大。')
-            + row('图层', '<div class="xp-chks">' + chk('svg', 'sea', '海底深度', o.sea) + chk('svg', 'lines', '等高线描边', o.lines) + chk('svg', 'smooth', '平滑曲线', o.smooth) + chk('svg', 'lakes', '湖泊', o.lakes) + chk('svg', 'rivers', '河流', o.rivers) + chk('svg', 'coast', '海岸线', o.coast) + chk('svg', 'graticule', '经纬网 30°', o.graticule) + chk('svg', 'legend', '图例条', o.legend) + '</div>',
-            '可在 Illustrator、Inkscape、Figma 里逐层显隐、改色。');
+            + row('图层', '<div class="xp-chks">' + chk('svg', 'sea', '海底深度', o.sea) + chk('svg', 'lines', '等高线描边', o.lines) + chk('svg', 'smooth', '平滑曲线', o.smooth) + chk('svg', 'lakes', '湖泊', o.lakes) + chk('svg', 'rivers', '河流', o.rivers) + chk('svg', 'coast', '海岸线', o.coast) + chk('svg', 'legend', '图例条', o.legend) + '</div>',
+            '可在 Illustrator、Inkscape、Figma 里逐层显隐、改色。')
+            + gratRow('svg', o.gratStyle, o.gratCells, fullWorldGratBounds());
     }
     // 晕渲底图：白色陆地只留山体明暗，海面深蓝（或深灰）沿岸泛光，湖面石板灰，岸线描黑
-    const reliefAux = (o: any, ow: number) => ({ elev: true, depth: true, lakes: true, snow: false, frost: false, coast: o.coast, landform: false, style: o.sea === 'gray' ? 'reliefGray' : 'relief', borders: false, nominal: false, gray: false, hum: null, humA: 0, dpr: 1, relief: 2.4, lineK: Math.max(1, ow / 3600) });
-    const reliefOverlay = (o: any) => ({ rivers: o.rivers, borders: o.borders, graticule: o.graticule, riverColor: o.sea === 'gray' ? 'rgba(128,132,140,.85)' : 'rgba(128,142,166,.88)', riverK: 0.62, borderColor: 'rgba(96,100,110,.75)', gratColor: 'rgba(255,255,255,.28)' });
+    const reliefAux = (o: { coast: boolean; sea: string }, ow: number) => ({ elev: true, depth: true, lakes: true, snow: false, frost: false, coast: o.coast, landform: false, style: o.sea === 'gray' ? 'reliefGray' : 'relief', borders: false, nominal: false, gray: false, hum: null, humA: 0, dpr: 1, relief: 2.4, lineK: Math.max(1, ow / 3600) });
+    const reliefOverlay = (o: { rivers: boolean; borders: boolean; graticule: boolean; gratStyle: GratStyle; gratCells: number; sea: string }): GratOverlayOptions => ({ rivers: o.rivers, borders: o.borders, graticule: o.gratStyle !== 'none', gratStyle: o.gratStyle, gratCells: o.gratCells, riverColor: o.sea === 'gray' ? 'rgba(128,132,140,.85)' : 'rgba(128,142,166,.88)', riverK: 0.62, borderColor: 'rgba(96,100,110,.75)', gratColor: 'rgba(255,255,255,.45)' });
     // 图幅预览：始终按不平移渲染一张小图并缓存，拖动时只在画布上环形重画，不再请求推演线程
     const previews = new Map<string, any>();
     let previewWorld: any = null;
@@ -839,7 +1201,7 @@
         const w = world(), a = app(), relief = S.tab === 'gray' && S.gray.kind === 'relief', pw = Math.min(w.W, relief ? 1088 : 816), ph = Math.round(pw * w.H / w.W);
         if (relief) {
             const o = S.gray;
-            return getPreview(['relief', worldKey(), o.sea, o.rivers, o.coast, o.borders, o.graticule].join('|'), (token: any) => rasterImage(token, w, pw, ph, 'terrain', 0, reliefAux(o, pw), reliefOverlay(o), null, 'preview'));
+            return getPreview(['relief', worldKey(), o.sea, o.rivers, o.coast, o.borders, o.gratStyle, o.gratCells].join('|'), (token: { cancelled?: boolean }) => rasterImage(token, w, pw, ph, 'terrain', 0, reliefAux(o, pw), reliefOverlay(o), null, 'preview'));
         }
         const aux = Object.assign(a.auxObj(), { dpr: 1, gray: false, humA: 0 });
         return getPreview(['map', worldKey(), aux.style].join('|'), (token: any) => rasterImage(token, w, pw, ph, 'terrain', 0, aux, { rivers: true, riverK: 0.8 }, null, 'preview'));
@@ -873,7 +1235,8 @@
         if (o.kind === 'relief') {
             return kind + formatRow('gray') + panRow(true)
                 + row('海面', seg('gray', 'sea', [['navy', '深蓝', '沿岸泛光'], ['gray', '深灰', '整张纯灰阶']], o.sea))
-                + row('线条', '<div class="xp-chks">' + chk('gray', 'coast', '海岸与湖岸描黑', o.coast) + chk('gray', 'rivers', '河流', o.rivers) + chk('gray', 'borders', '国界', o.borders) + chk('gray', 'graticule', '经纬网 30°', o.graticule) + '</div>', '岸线粗细随分辨率等比放大；地名注记不随栅格导出。')
+                + row('线条', '<div class="xp-chks">' + chk('gray', 'coast', '海岸与湖岸描黑', o.coast) + chk('gray', 'rivers', '河流', o.rivers) + chk('gray', 'borders', '国界', o.borders) + '</div>', '岸线粗细随分辨率等比放大；地名注记不随栅格导出。')
+                + gratRow('gray', o.gratStyle, o.gratCells, fullWorldGratBounds())
                 + row('分辨率', resList('gray', o.m, 1, rate['map']), '高于网格的分辨率会补上缩放细节（与地图放大后看到的山体一致），不是简单拉伸。');
         }
         const { lo, hi } = grayRange(), steps = o.depth === 16 ? 65535 : 255;
@@ -933,7 +1296,8 @@
             + chk('topics', 'transparentLakes', '湖泊透明', o.transparentLakes) + '</div>') : '';
         return formatRow('topics') + water + panRow(false) + `<div class="xp-topics">${grid}</div>`
             + row('分辨率', resList('topics', o.m, Math.max(1, n), rate['map']), n > 1 ? `共 ${n} 张，导出后打包成一个 ZIP。时间按全部张数估算。` : '')
-            + row('叠加', '<div class="xp-chks">' + chk('topics', 'rivers', '河流', o.rivers) + chk('topics', 'borders', '国界', o.borders) + chk('topics', 'graticule', '经纬网 30°', o.graticule) + '</div>', weatherPending() ? '正在准备本世界的等压线。' : '风场、洋流和等压线沿用各专题的叠图开关。城市点位可在「独立图层」导出。');
+            + row('叠加', '<div class="xp-chks">' + chk('topics', 'rivers', '河流', o.rivers) + chk('topics', 'borders', '国界', o.borders) + '</div>', weatherPending() ? '正在准备本世界的等压线。' : '风场、洋流和等压线沿用各专题的叠图开关。城市点位可在「独立图层」导出。')
+            + gratRow('topics', o.gratStyle, o.gratCells, fullWorldGratBounds());
     }
     const pickedLayers = (): any[] => layerExport.layers.filter(([key]: any) => S.layers[key]);
     const borderLayersPending = (): boolean => (S.layers.country || S.layers.province) && !world().d.borders;
@@ -1099,7 +1463,7 @@
                 return;
             if (ds['xp'] === 'viewport') return saveViewport();
             if (ds['xp'] === 'vpSync') {
-                S.vp = captureViewportState(S.vp?.scale);
+                S.vp = captureViewportState(S.vp?.scale, S.vp?.gratStyle, S.vp?.gratCells);
                 return draw();
             }
             if (ds['xp'] === 'vpLayersSync') {
@@ -1159,6 +1523,9 @@
             if (ds['k'] && ds['f'] && ds['v'] !== undefined) {
                 const v = ds['v'], cur = S[ds['k']][ds['f']];
                 S[ds['k']][ds['f']] = typeof cur === 'number' ? +v : v;
+                if (ds['f'] === 'gratStyle' && ds['k'] !== 'vp') {
+                    S[ds['k']].graticule = v !== 'none';
+                }
                 draw();
             }
         });
@@ -1415,15 +1782,22 @@
             for (const id of activeIds) a.cancelRender?.(id);
             activeIds.clear();
         };
+        const exportLayers = vp.gratStyle === 'none' ? vp.layers : { ...vp.layers, grid: false };
         const { canvas, stats } = await m.renderViewportExport({
             cx: vp.cx, cy: vp.cy, spanW: vp.spanW, spanH: vp.spanH,
             ow: met.ow, oh: met.oh, logicalW: met.logicalW, logicalH: met.logicalH,
-            fitScale: vp.fitScale, aux: vp.layers, sx: vp.sx,
+            fitScale: vp.fitScale, aux: exportLayers, sx: vp.sx,
             onProgress: (fraction: number, label: string) => status(esc(label), fraction * 0.78),
             checkCancelled: () => check(j),
             onRenderId: (id: number) => activeIds.add(id)
         });
         activeIds.clear();
+        if (vp.gratStyle !== 'none') {
+            const gctx = canvas.getContext('2d');
+            if (gctx) {
+                drawGratCanvas(gctx, met.ow, met.oh, viewportGratBounds(vp), vp.gratStyle, vp.gratCells);
+            }
+        }
         const topic = a.topic();
         const label = TOPIC_NAME[topic + ':' + a.season] || TOPIC_NAME[topic] || '地图';
         const scaleStr = Number.isInteger(met.scale) ? String(met.scale) : String(met.scale).replace(/\.?0+$/, '');
@@ -1541,7 +1915,10 @@
                 if (metres) measuredStrokes[metres] = G.Hydro.riverWidthPixels(metres, w.km * 1000 / m);
         const opts = {
             scale: m, tol: 0.3, minArea: 1.5 * m, smooth: o.smooth, lines: o.lines, lineW, coast: o.coast, legend: o.legend,
-            graticule: o.graticule ? 30 : 0, lakeColor: '#a7d3ea', baseColor: base.color, baseLabel: base.label,
+            graticule: o.gratStyle !== 'none' ? pickGratStep(360, o.gratCells) : 0,
+            graticuleStyle: o.gratStyle,
+            graticuleCells: o.gratCells,
+            lakeColor: '#a7d3ea', baseColor: base.color, baseLabel: base.label,
             title: `${w.name} · 高程图`,
             shift: S.shift,
             desc: `${w.name}；等距圆柱投影 ${ow}×${oh}；中心经度 ${centerLon()}；每像素约 ${(w.km / m).toFixed(2)} km；海拔 ${Math.round(mn)} 至 ${Math.round(mx)} m；${use.length} 个高度档。`,
@@ -1626,16 +2003,19 @@
         save(blob, name);
         status(`已导出 <b>${esc(name)}</b> · ${fmtBytes(blob.size)} · 实际海拔 ${fmtM(mn)} 至 ${fmtM(mx)}${clipped ? ` · ${clipped} 个像素超出黑白点被截平` : ''} · 用时 ${fmtTime((performance.now() - j.t0) / 1000)}`, 1);
     }
-    function overlayPainter(w: any, o: any, ow: number): any {
+    function overlayPainter(w: { W: number; H: number; d: Record<string, unknown> }, o: GratOverlayOptions, ow: number): ((ctx: CanvasRenderingContext2D, y: number, height: number) => void) | null {
         const map = app().map, k = ow / w.W, paths = map?.paths;
         const rivers = o.rivers && paths && map.riverPaths ? map.riverPaths(o.weather?.srivers ? o.weather.season : null) : null;
         const borders = o.borders && paths?.borders ? paths.borders : null;
         const weather = o.weather, flags = weather && (weather.wind || weather.currents || weather.pressure);
-        if (!rivers && !borders && !o.graticule && !flags && !o.magic)
+        const gratStyle = normGratStyle(o.gratStyle, o.graticule);
+        const gratCells = normGratCells(o.gratCells, 12);
+        if (!rivers && !borders && gratStyle === 'none' && !flags && !o.magic)
             return null;
         const zoom = Math.max(1, ow / 2048) ** 0.7;
         const sh = o.shift || 0;
-        return (ctx: any, y: number, height: number) => { for (const dx of sh ? [-sh, w.W - sh] : [0]) {
+        const oh = Math.round((ow * w.H) / w.W);
+        return (ctx: CanvasRenderingContext2D, y: number, height: number) => { for (const dx of sh ? [-sh, w.W - sh] : [0]) {
             ctx.setTransform(k, 0, 0, k, dx * k, -y);
             ctx.lineCap = 'round';
             ctx.lineJoin = 'round';
@@ -1665,24 +2045,10 @@
                 borders.frontier && ctx.stroke(borders.frontier);
                 ctx.setLineDash([]);
             }
-            if (weather?.pressure && paths?.isobars?.[weather.season]) {
+            if (weather?.pressure && weather.season !== undefined && paths?.isobars?.[weather.season]) {
               ctx.strokeStyle = 'rgba(90,100,120,.5)';
               ctx.lineWidth = 0.9 / k;
               ctx.stroke(paths.isobars[weather.season]);
-            }
-            if (o.graticule) {
-                ctx.strokeStyle = o.gratColor || 'rgba(255,255,255,.6)';
-                ctx.lineWidth = 0.9 * zoom / k;
-                ctx.beginPath();
-                for (let lon = 0; lon <= 360; lon += 30) {
-                    ctx.moveTo(lon / 360 * w.W, 0);
-                    ctx.lineTo(lon / 360 * w.W, w.H);
-                }
-                for (let lat = 30; lat < 180; lat += 30) {
-                    ctx.moveTo(0, lat / 180 * w.H);
-                    ctx.lineTo(w.W, lat / 180 * w.H);
-                }
-                ctx.stroke();
             }
             ctx.setTransform(1, 0, 0, 1, 0, 0);
         }
@@ -1690,9 +2056,21 @@
           if (flags) {
             const view = { W: w.W, H: w.H, vw: ow, vh: height, dpr: 1, view: { x: -sh * k, y: -y, s: k } };
             const copies = sh ? [0, 1] : [-1, 0, 1], data = w.d;
-            if (weather.currents && data.currents) G.MapView.drawCurrentPaths(ctx, view, data.currents);
-            if (weather.wind && data.winds?.[weather.season]) G.MapView.drawWindArrows(ctx, view, copies, data.winds[weather.season], data.weatherGridWidth);
-            if (weather.pressure && data.isobars?.[weather.season]) G.MapView.drawPressureMarks(ctx, view, data.isobars[weather.season]?.ext, copies);
+            if (weather.currents && data['currents']) G.MapView.drawCurrentPaths(ctx, view, data['currents']);
+            if (weather.wind && data['winds'] && weather.season !== undefined) {
+                const winds = data['winds'] as Record<number, unknown>;
+                if (winds[weather.season]) G.MapView.drawWindArrows(ctx, view, copies, winds[weather.season], data['weatherGridWidth']);
+            }
+            if (weather.pressure && data['isobars'] && weather.season !== undefined) {
+                const isobars = data['isobars'] as Record<number, { ext?: unknown } | undefined>;
+                if (isobars[weather.season]) G.MapView.drawPressureMarks(ctx, view, isobars[weather.season]?.ext, copies);
+            }
+          }
+          if (gratStyle !== 'none') {
+            drawGratCanvas(ctx, ow, oh, fullWorldGratBounds(sh), gratStyle, gratCells, {
+                yOff: y,
+                lineColor: o.gratColor
+            });
           }
         };
     }
@@ -1823,7 +2201,7 @@
             const label = TOPIC_NAME[key];
             const aux = { ...baseAux, ...a.auxForTopic(topic), dpr: 1, gray: false, humA: topic === 'compo' ? a.aux.humA : 0 };
             if (transparentWater) aux.lakes = true;
-            const ov = { ...o, shift: S.shift, transparentWater, weather, magic: topic === 'magic' && a.magic, season, riverColor: topic === 'compo' ? '#4d7590' : undefined, text: rasterText(w, label) };
+            const ov = { ...o, graticule: o.gratStyle !== 'none', gratStyle: o.gratStyle, gratCells: o.gratCells, shift: S.shift, transparentWater, weather, magic: topic === 'magic' && a.magic, season, riverColor: topic === 'compo' ? '#4d7590' : undefined, text: rasterText(w, label) };
             const file = await rasterImage(j, w, ow, oh, topic, +season || 0, aux, ov, (fraction: number) => {
                 const progress = (index + fraction) / picked.length;
                 const batch = picked.length > 1 ? '第 ' + (index + 1) + '/' + picked.length + ' 张 · ' : '';

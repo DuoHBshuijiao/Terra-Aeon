@@ -971,13 +971,13 @@
       "colonAny": 19
     },
     "src/ui/export-studio.ts": {
-      "colonAny": 92,
+      "colonAny": 85,
       "asAny": 3,
       "arrayAny": 6,
       "genericAny": 5
     },
     "src/ui/export-worker.ts": {
-      "colonAny": 35,
+      "colonAny": 33,
       "asAny": 1
     },
     "src/ui/fort-lifecycle.ts": {

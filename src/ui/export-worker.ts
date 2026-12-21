@@ -280,18 +280,102 @@ function build(m: any) {
     if (coast && opts.coast)
         out.push(`<g id="coastline" inkscape:groupmode="layer" inkscape:label="海岸线" clip-path="url(#mapClip)"><path d="${coast}" fill="none" stroke="#3d5a73" stroke-width="${opts.lineW * 2.2}" stroke-linejoin="round"/></g>\n`);
     if (Number.isFinite(opts.graticule) && opts.graticule > 0) {
-        let d = '';
-        for (let lon = -180; lon < 180; lon += opts.graticule) {
-            const x = wrapX((lon + 180) / 360 * GW) * sc;
-            d += `M${num(x)} 0V${h}`;
+        const gratStyle = opts.graticuleStyle === 'ruler' ? 'ruler' : 'grid';
+        const step = Number(opts.graticule);
+        const normLonSvg = (lon: number): number => {
+            let v = ((lon + 180) % 360 + 360) % 360 - 180;
+            if (v <= -180) v += 360;
+            return Math.abs(v) < 1e-9 ? 0 : v;
+        };
+        const fmtDegSvg = (val: number, isLat: boolean): string => {
+            const v = isLat ? Math.max(-90, Math.min(90, val)) : normLonSvg(val);
+            const abs = Math.abs(v);
+            const hemi = abs < 1e-7 ? '' : isLat ? (v > 0 ? 'N' : 'S') : (v > 0 ? 'E' : 'W');
+            if (step >= 1 - 1e-9) {
+                const deg = Math.round(abs);
+                return deg === 0 ? '0°' : deg === 180 && !isLat ? '180°' : `${deg}°${hemi}`;
+            }
+            const totalMin = Math.round(abs * 60);
+            const deg = Math.floor(totalMin / 60);
+            const min = totalMin % 60;
+            return min === 0 ? `${deg}°${hemi}` : `${deg}°${String(min).padStart(2, '0')}′${hemi}`;
+        };
+        if (gratStyle === 'ruler') {
+            const ruler = Math.max(22, Math.min(96, Math.round(Math.min(w, h) * 0.036)));
+            const band = Math.max(4, Math.round(ruler * 0.2));
+            const fs = Math.max(8, Math.min(34, Math.round(ruler * 0.4)));
+            const sub = step / 4;
+            const lon0 = -180 + (shift / GW) * 360;
+            const parts: string[] = [];
+            parts.push(`<rect x="0" y="0" width="${w}" height="${ruler}" fill="#f8f6f0" fill-opacity="0.94"/>`);
+            parts.push(`<rect x="0" y="0" width="${ruler}" height="${h}" fill="#f8f6f0" fill-opacity="0.94"/>`);
+            const startLon = Math.floor(lon0 / step) * step;
+            let idx = Math.floor(lon0 / step);
+            for (let lon = startLon; lon < lon0 + 360 + 1e-9; lon += step, idx++) {
+                const x0 = Math.max(ruler, ((lon - lon0) / 360) * w);
+                const x1 = Math.min(w, ((lon + step - lon0) / 360) * w);
+                if (x1 > x0)
+                    parts.push(`<rect x="${num(x0)}" y="${ruler - band}" width="${num(x1 - x0)}" height="${band}" fill="${((idx % 2) + 2) % 2 === 0 ? '#1e252e' : '#ffffff'}"/>`);
+            }
+            const startLat = -90;
+            idx = 0;
+            for (let lat = startLat; lat < 90 - 1e-9; lat += step, idx++) {
+                const y0 = Math.max(ruler, ((90 - (lat + step)) / 180) * h);
+                const y1 = Math.min(h, ((90 - lat) / 180) * h);
+                if (y1 > y0)
+                    parts.push(`<rect x="${ruler - band}" y="${num(y0)}" width="${band}" height="${num(y1 - y0)}" fill="${((idx % 2) + 2) % 2 === 0 ? '#1e252e' : '#ffffff'}"/>`);
+            }
+            let tickD = `M0 ${ruler - band}H${w}M0 ${ruler}H${w}M${ruler - band} 0V${h}M${ruler} 0V${h}`;
+            const firstSubLon = Math.ceil((lon0 - 1e-9) / sub) * sub;
+            for (let lon = firstSubLon; lon <= lon0 + 360 + 1e-9; lon += sub) {
+                const x = ((lon - lon0) / 360) * w;
+                if (x < ruler || x > w) continue;
+                const isMaj = Math.abs(lon / step - Math.round(lon / step)) < 1e-5;
+                tickD += `M${num(x)} ${num(ruler - ruler * (isMaj ? 0.42 : 0.28))}V${ruler}`;
+            }
+            for (let lat = -90; lat <= 90 + 1e-9; lat += sub) {
+                const y = ((90 - lat) / 180) * h;
+                if (y < ruler || y > h) continue;
+                const isMaj = Math.abs(lat / step - Math.round(lat / step)) < 1e-5;
+                tickD += `M${num(ruler - ruler * (isMaj ? 0.42 : 0.28))} ${num(y)}H${ruler}`;
+            }
+            parts.push(`<path d="${tickD}" fill="none" stroke="#1e252e" stroke-width="${num(Math.max(0.8, opts.lineW * 1.4))}"/>`);
+            parts.push(`<rect x="0" y="0" width="${ruler}" height="${ruler}" fill="#f8f6f0" stroke="#1e252e" stroke-width="${num(Math.max(0.8, opts.lineW * 1.4))}"/>`);
+            const labelY = (ruler - band) * 0.5;
+            const firstLon = Math.ceil((lon0 - 1e-9) / step) * step;
+            for (let lon = firstLon; lon <= lon0 + 360 + 1e-9; lon += step) {
+                const x = ((lon - lon0) / 360) * w;
+                if (x < ruler + fs * 1.8 || x > w - fs * 1.4) continue;
+                parts.push(`<text x="${num(x)}" y="${num(labelY)}" font-family="sans-serif" font-size="${fs}" font-weight="600" fill="#1e252e" text-anchor="middle" dominant-baseline="central">${xmlEsc(fmtDegSvg(lon, false))}</text>`);
+            }
+            const labelX = (ruler - band) * 0.5;
+            for (let lat = -90 + step; lat < 90 - 1e-9; lat += step) {
+                const y = ((90 - lat) / 180) * h;
+                if (y < ruler + fs * 1.6 || y > h - fs * 1.2) continue;
+                parts.push(`<text x="${num(labelX)}" y="${num(y)}" font-family="sans-serif" font-size="${fs}" font-weight="600" fill="#1e252e" text-anchor="middle" dominant-baseline="central" transform="rotate(-90 ${num(labelX)} ${num(y)})">${xmlEsc(fmtDegSvg(lat, true))}</text>`);
+            }
+            out.push(`<g id="graticule" inkscape:groupmode="layer" inkscape:label="经纬尺">${parts.join('')}</g>\n`);
+        } else {
+            let d = '';
+            let labels = '';
+            const fs = Math.max(9, Math.min(34, Math.round(Math.min(w, h) * 0.014)));
+            const pad = Math.max(4, Math.round(fs * 0.5));
+            for (let lon = -180; lon < 180; lon += step) {
+                const x = wrapX((lon + 180) / 360 * GW) * sc;
+                d += `M${num(x)} 0V${h}`;
+                if (x > fs * 2.4 && x < w - fs * 2.2)
+                    labels += `<text x="${num(x)}" y="${num(pad + fs)}" font-family="sans-serif" font-size="${fs}" font-weight="600" fill="#ffffff" stroke="#000000" stroke-opacity="0.55" stroke-width="${num(fs * 0.18)}" paint-order="stroke" text-anchor="middle">${xmlEsc(fmtDegSvg(lon, false))}</text>`;
+            }
+            if (!shift)
+                d += `M${w} 0V${h}`;
+            for (let lat = -90 + step; lat < 90; lat += step) {
+                const y = (90 - lat) / 180 * h;
+                d += `M0 ${num(y)}H${w}`;
+                if (y > fs * 1.8 && y < h - pad)
+                    labels += `<text x="${num(pad)}" y="${num(y - 3)}" font-family="sans-serif" font-size="${fs}" font-weight="600" fill="#ffffff" stroke="#000000" stroke-opacity="0.55" stroke-width="${num(fs * 0.18)}" paint-order="stroke" text-anchor="start">${xmlEsc(fmtDegSvg(lat, true))}</text>`;
+            }
+            out.push(`<g id="graticule" inkscape:groupmode="layer" inkscape:label="经纬网"><path d="${d}" fill="none" stroke="#ffffff" stroke-opacity="0.58" stroke-width="${opts.lineW * 1.6}"/><path d="M0 ${h / 2}H${w}" fill="none" stroke="#ffffff" stroke-opacity="0.82" stroke-width="${opts.lineW * 2.4}"/>${labels}</g>\n`);
         }
-        if (!shift)
-            d += `M${w} 0V${h}`;
-        for (let lat = -90 + opts.graticule; lat < 90; lat += opts.graticule) {
-            const y = (90 - lat) / 180 * h;
-            d += `M0 ${num(y)}H${w}`;
-        }
-        out.push(`<g id="graticule" inkscape:groupmode="layer" inkscape:label="经纬网"><path d="${d}" fill="none" stroke="#ffffff" stroke-opacity="0.55" stroke-width="${opts.lineW * 1.6}"/><path d="M0 ${h / 2}H${w}" fill="none" stroke="#ffffff" stroke-opacity="0.8" stroke-width="${opts.lineW * 2.4}"/></g>\n`);
     }
     if (opts.legend) {
         const items = [{ color: opts.baseColor, label: opts.baseLabel }, ...levels], pad = legendH * 0.22, fs = Math.round(legendH * 0.16);
@@ -312,12 +396,13 @@ function build(m: any) {
     return new Blob(out, { type: 'image/svg+xml' });
 }
 
-self.onmessage = ({ data }: any) => {
+self.onmessage = ({ data }: MessageEvent) => {
     try {
         const blob = build(data);
         self.postMessage({ type: 'done', blob });
     }
-    catch (error: any) {
-        self.postMessage({ type: 'error', message: String(error && error.message || error) });
+    catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : String(error);
+        self.postMessage({ type: 'error', message: msg });
     }
 };
