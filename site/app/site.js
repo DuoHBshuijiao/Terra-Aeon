@@ -210,6 +210,7 @@
             b.setAttribute('aria-pressed', String(drawerOpen && tabs[mode] === b.dataset.tab));
         renderHome();
         renderStrip();
+        renderTopicDock();
         renderBoot(state);
         $('failure').hidden = state !== 'error';
         if (failure)
@@ -2008,6 +2009,92 @@
             setStorageStatus('更换存档位置失败：' + (err instanceof Error ? err.message : String(err)), 'err');
         }
     });
+
+    /* 快捷专题条（左下角 Google 地图式双层切换：SVG 示意缩略图 + 展开抽屉） */
+    const QUICK_TOPICS = [
+        ['terrain', '地形', '地形与水系'],
+        ['compo', '综合', '综合地图'],
+        ['koppen', '气候', '柯本气候分类'],
+        ['country', '疆域', '国家疆域'],
+        ['pop', '人口', '人口分布'],
+    ];
+    const TOPIC_THUMBS = {
+        terrain: '<svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg"><rect width="64" height="64" fill="#9cc5e4"/><path d="M-2 46c10-12 20-26 32-24 11 2 18 14 36 10v34H-2z" fill="#88b88a"/><path d="M4 52c10-14 20-22 30-16 8 5 16 4 32-4v34H4z" fill="#c7bc88"/><path d="M12 58c8-11 16-17 24-11 8 6 14 2 28-4v22H12z" fill="#b49e72"/><path d="M18 32c6 6 8 10 4 18s-2 10 2 16" fill="none" stroke="#6aa9d8" stroke-width="3.2" stroke-linecap="round"/><path d="M22 20c5-3 10-1 14 4" fill="none" stroke="#eef3ee" stroke-width="2" stroke-linecap="round" opacity=".65"/></svg>',
+        compo: '<svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg"><rect width="64" height="64" fill="#b7d3e8"/><path d="M0 16h26c6 0 10 10 20 12 8 2 12-4 18-4v40H0z" fill="#cfe0bc"/><path d="M0 32c10-6 18 4 28 0s14-14 36-8v40H0z" fill="#a8c99d"/><path d="M0 44c16-4 24 6 40 2s16-8 24-6v24H0z" fill="#d9cca2"/><path d="M6 12c10 12 24 10 34 22s14 14 18 24" fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round" opacity=".8"/><path d="M20 0v22c0 8-8 14-8 24v18" fill="none" stroke="#6c8fa8" stroke-width="1.8" stroke-dasharray="3 3"/></svg>',
+        koppen: '<svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg"><rect width="64" height="12" fill="#d8e6f0"/><rect y="12" width="64" height="14" fill="#7fa87f"/><rect y="26" width="64" height="14" fill="#dfb368"/><rect y="40" width="64" height="12" fill="#4f9d7c"/><rect y="52" width="64" height="12" fill="#d8c08b"/><path d="M0 12q16 5 32 0t32 0M0 26q16-4 32 1t32-1M0 40q16 5 32-1t32 1M0 52q16-3 32 2t32-2" fill="none" stroke="#ffffff" stroke-width="1.2" opacity=".45"/></svg>',
+        country: '<svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg"><rect width="64" height="64" fill="#9bc2e0"/><path d="M0 0h34l-6 26-14 10L0 32z" fill="#e69e8c"/><path d="M34 0h30v28l-18 6-18-8z" fill="#9ac99b"/><path d="M14 36l14-10 18 8-8 22-22 8H0V32z" fill="#e5c87b"/><path d="M46 34l18-6v36H38z" fill="#a9a5d8"/><path d="M34 0l-6 26-14 10L0 32M28 26l18 8 18-6M46 34l-8 22-22 8" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linejoin="round"/><circle cx="24" cy="20" r="2.8" fill="#ffffff" stroke="#8a3d2e" stroke-width="1.2"/><circle cx="48" cy="18" r="2.8" fill="#ffffff" stroke="#2c6b3a" stroke-width="1.2"/></svg>',
+        pop: '<svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg"><rect width="64" height="64" fill="#d9e3ec"/><path d="M4 12c14-8 30-4 44 6 8 6 12 16 10 28-4 14-20 16-34 14-14-2-24-12-22-28 0-8 0-16 2-20z" fill="#eef2f6"/><circle cx="24" cy="26" r="14" fill="#f3a65e" opacity=".42"/><circle cx="24" cy="26" r="8" fill="#e36d3f" opacity=".78"/><circle cx="24" cy="26" r="3.5" fill="#9e2a1f"/><circle cx="42" cy="40" r="11" fill="#f3a65e" opacity=".45"/><circle cx="42" cy="40" r="6" fill="#e36d3f" opacity=".8"/><circle cx="42" cy="40" r="2.5" fill="#9e2a1f"/><circle cx="38" cy="20" r="6" fill="#f0b65e" opacity=".6"/><circle cx="18" cy="44" r="5" fill="#f0b65e" opacity=".55"/></svg>',
+    };
+    const topicDockFallbackThumb = '<svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg"><rect width="64" height="64" fill="#cad8ea"/><path d="M32 14l20 10-20 10-20-10z" fill="#175fb8"/><path d="M12 32l20 10 20-10" fill="none" stroke="#4c78b3" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/><path d="M12 42l20 10 20-10" fill="none" stroke="#7ea0cf" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+    function shortTopicLabel(key) {
+        const hit = QUICK_TOPICS.find(([k]) => k === key);
+        if (hit)
+            return hit[1];
+        const full = topics[key] || '';
+        return full.length > 2 ? full.slice(0, 2) : full || '专题';
+    }
+    let lastDockTopic = '';
+    function renderTopicDock() {
+        const dock = $('topicDock');
+        if (!dock)
+            return;
+        const active = topic || 'terrain';
+        if (lastDockTopic === active && dock.childElementCount)
+            return;
+        lastDockTopic = active;
+        const curBtn = el('button', { type: 'button', class: 'td-current', title: '切换专题（当前：' + (topics[active] || active) + '）', 'aria-label': '切换专题，当前：' + (topics[active] || active), data: { dockToggle: '1' } });
+        const curThumb = el('span', { class: 'td-thumb', 'aria-hidden': 'true' });
+        curThumb.innerHTML = TOPIC_THUMBS[active] || topicDockFallbackThumb;
+        curBtn.append(curThumb, el('span', { class: 'td-current-label', text: shortTopicLabel(active) }));
+        const strip = el('div', { class: 'td-strip', role: 'toolbar', 'aria-label': '常用专题' });
+        for (const [key, shortLabel, fullLabel] of QUICK_TOPICS) {
+            const btn = el('button', { type: 'button', class: 'td-item', title: fullLabel, 'aria-label': fullLabel, 'aria-pressed': String(active === key), data: { topic: key } });
+            const thumb = el('span', { class: 'td-thumb', 'aria-hidden': 'true' });
+            thumb.innerHTML = TOPIC_THUMBS[key];
+            btn.append(thumb, el('span', { text: shortLabel }));
+            strip.append(btn);
+        }
+        const expand = el('button', { type: 'button', class: 'td-item td-expand', title: '展开全部专题', 'aria-label': '展开全部专题', data: { dockExpand: '1' } });
+        const expandThumb = el('span', { class: 'td-thumb', 'aria-hidden': 'true' });
+        expandThumb.append(icon('i-layers'));
+        expand.append(expandThumb, el('span', { text: '展开' }));
+        strip.append(expand);
+        dock.replaceChildren(curBtn, strip);
+    }
+    const topicDockEl = $('topicDock');
+    if (topicDockEl) {
+        topicDockEl.addEventListener('click', event => {
+            const toggle = event.target.closest('[data-dock-toggle]');
+            if (toggle) {
+                topicDockEl.dataset.open = topicDockEl.dataset.open === 'true' ? 'false' : 'true';
+                return;
+            }
+            if (event.target.closest('[data-dock-expand]')) {
+                topicDockEl.dataset.open = 'false';
+                tabs.map = 'topics';
+                setDrawer(true);
+                renderDrawer();
+                return;
+            }
+            const btn = event.target.closest('[data-topic]');
+            if (!btn)
+                return;
+            topicDockEl.dataset.open = 'false';
+            const next = btn.dataset.topic;
+            if (controls?.deep) {
+                issue({ action: 'press', target: 'deep', key: 'topic:' + next });
+                return;
+            }
+            topic = next;
+            render();
+            renderDrawer();
+            driveMode();
+        });
+        document.addEventListener('click', event => {
+            if (topicDockEl.dataset.open === 'true' && !topicDockEl.contains(event.target))
+                topicDockEl.dataset.open = 'false';
+        });
+    }
 
     /* 开场：标题逐字、操作台逐块 */
     document.querySelectorAll('.way').forEach((s, i) => s.style.setProperty('--i', String(i)));
