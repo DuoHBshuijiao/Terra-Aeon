@@ -206,7 +206,368 @@
             report('无法读取地图画布');
         }
     }
-    if (typeof document !== 'undefined') document.getElementById('saveViewport')?.addEventListener('click', saveViewport);
+    if (typeof document !== 'undefined') document.getElementById('saveViewport')?.addEventListener('click', () => open('viewport'));
+    // ---------- 当前视野自定义导出（倍率、自由比例、中心点拖动、图层、共享瓦片缓存） ----------
+    interface ViewportState {
+        cx: number;
+        cy: number;
+        spanW: number;
+        spanH: number;
+        baseS: number;
+        baseDpr: number;
+        fitScale: number;
+        liveVw: number;
+        liveVh: number;
+        ratioMode: string;
+        ratioW: number;
+        ratioH: number;
+        scale: number;
+        layers: Record<string, boolean>;
+        sx: Record<string, boolean>;
+    }
+    interface ViewportMetrics {
+        logicalW: number;
+        logicalH: number;
+        basePxW: number;
+        basePxH: number;
+        maxScale: number;
+        scale: number;
+        ow: number;
+        oh: number;
+        pxPerGrid: number;
+        worldPx: number;
+        bounds: { gx0: number; gy0: number; gx1: number; gy1: number };
+        cache: { z: number; total: number; unique: number; memHits: number; diskHits: number };
+    }
+    const VP_RATIOS: [string, string][] = [
+        ['current', '当前画布'], ['16:9', '16:9'], ['4:3', '4:3'], ['3:2', '3:2'],
+        ['1:1', '1:1'], ['2:1', '2:1'], ['9:16', '9:16'], ['free', '自由比例']
+    ];
+    const VP_RATIO_VAL: Record<string, [number, number]> = {
+        '16:9': [16, 9], '4:3': [4, 3], '3:2': [3, 2], '1:1': [1, 1], '2:1': [2, 1], '9:16': [9, 16]
+    };
+    const VP_LAYER_GROUPS: [string, [string, string][]][] = [
+        ['地表与水文', [['elev', '高程设色'], ['depth', '海深设色'], ['coast', '海岸与等高线'], ['lakes', '湖泊'], ['rivers', '河流'], ['snow', '积雪与海冰'], ['frost', '冻土潜势']]],
+        ['政区与交通', [['borders', '国界与国名'], ['nominal', '名义势力'], ['roads', '交通网络']]],
+        ['注记与符号', [['names', '地理名称'], ['cities', '城市聚落'], ['landform', '地貌符号'], ['works', '重大工程'], ['wonders', '奇观'], ['naturals', '自然胜景'], ['grid', '经纬线'], ['polar', '极圈与极点']]]
+    ];
+    const VP_SEASON_LAYERS: [string, string][] = [['wind', '风向'], ['pressure', '气压'], ['currents', '洋流'], ['srivers', '季节河流']];
+    const VP_LAYER_KEYS = VP_LAYER_GROUPS.flatMap(([, items]) => items.map(([k]) => k));
+    const VP_MAX_SIDE = 16384;
+    function vpMaxPixels(): number {
+        const lowMem = Boolean(G.AndroidDownload) || ((navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 4) < 4;
+        return lowMem ? 64 * 1024 * 1024 : 128 * 1024 * 1024;
+    }
+    function syncViewportLayersFromApp(): { layers: Record<string, boolean>; sx: Record<string, boolean> } {
+        const a = app(), aux = a?.aux || {}, sx0 = a?.sx || {};
+        const layers: Record<string, boolean> = {};
+        for (const k of VP_LAYER_KEYS) layers[k] = k === 'lakes' ? aux.lakes !== false : !!aux[k];
+        const sx: Record<string, boolean> = {};
+        for (const [k] of VP_SEASON_LAYERS) sx[k] = !!sx0[k];
+        return { layers, sx };
+    }
+    function captureViewportState(savedScale?: number): ViewportState {
+        const a = app(), m = a.map, w = world();
+        const liveVw = Math.max(1, m?.vw || 1280);
+        const liveVh = Math.max(1, m?.vh || 720);
+        const baseDpr = Math.max(1, m?.dpr || 1);
+        const baseS = Math.max(1e-4, m?.view?.s || (liveVw / w.W));
+        const fitScale = Math.max(1e-4, typeof m?.fitScale === 'function' ? m.fitScale() : Math.min(liveVw / w.W, liveVh / w.H));
+        const spanW = Math.min(w.W * 1.5, Math.max(4, liveVw / baseS));
+        const spanH = Math.min(w.H, Math.max(4, liveVh / baseS));
+        const rawCx = m?.view ? (liveVw / 2 - m.view.x) / baseS : w.W / 2;
+        const rawCy = m?.view ? (liveVh / 2 - m.view.y) / baseS : w.H / 2;
+        const cx = mod(rawCx, w.W);
+        const cy = clampVpY(rawCy, spanH, w.H);
+        const { layers, sx } = syncViewportLayersFromApp();
+        const scale = Number.isFinite(savedScale) && (savedScale as number) >= 0.5 ? (savedScale as number) : 1;
+        return {
+            cx, cy, spanW, spanH, baseS, baseDpr, fitScale, liveVw, liveVh,
+            ratioMode: 'current', ratioW: Math.round(liveVw), ratioH: Math.round(liveVh),
+            scale, layers, sx
+        };
+    }
+    function clampVpY(cy: number, spanH: number, H: number): number {
+        if (spanH >= H) return H / 2;
+        return Math.max(spanH / 2, Math.min(H - spanH / 2, cy));
+    }
+    function gcdInt(a: number, b: number): number {
+        let x = Math.max(1, Math.round(Math.abs(a))), y = Math.max(1, Math.round(Math.abs(b)));
+        while (y) { const t = x % y; x = y; y = t; }
+        return x || 1;
+    }
+    function updateVpRatioNumbers(vp: ViewportState): void {
+        const w = Math.max(1, Math.round(vp.spanW * 10)), h = Math.max(1, Math.round(vp.spanH * 10));
+        const g = gcdInt(w, h);
+        const rw = Math.round(w / g), rh = Math.round(h / g);
+        if (rw <= 999 && rh <= 999) {
+            vp.ratioW = rw;
+            vp.ratioH = rh;
+        } else {
+            vp.ratioW = Math.max(1, Math.round((vp.spanW / Math.max(1e-4, vp.spanH)) * 100));
+            vp.ratioH = 100;
+        }
+    }
+    function applyViewportRatio(vp: ViewportState, mode: string, customW?: number, customH?: number): void {
+        const w = world();
+        vp.ratioMode = mode;
+        let ratio = vp.liveVw / Math.max(1, vp.liveVh);
+        if (mode === 'current') {
+            vp.ratioW = Math.round(vp.liveVw);
+            vp.ratioH = Math.round(vp.liveVh);
+        } else if (VP_RATIO_VAL[mode]) {
+            const [rw, rh] = VP_RATIO_VAL[mode];
+            vp.ratioW = rw;
+            vp.ratioH = rh;
+            ratio = rw / rh;
+        } else {
+            const rw = Math.max(1, Math.min(9999, Number(customW) || vp.ratioW || 16));
+            const rh = Math.max(1, Math.min(9999, Number(customH) || vp.ratioH || 9));
+            vp.ratioW = rw;
+            vp.ratioH = rh;
+            ratio = rw / rh;
+        }
+        const area = Math.max(16, vp.spanW * vp.spanH);
+        let nextW = Math.sqrt(area * ratio);
+        let nextH = nextW / ratio;
+        if (nextH > w.H) {
+            nextH = w.H;
+            nextW = nextH * ratio;
+        }
+        if (nextW > w.W * 1.5) {
+            nextW = w.W * 1.5;
+            nextH = nextW / ratio;
+        }
+        vp.spanW = Math.max(4, nextW);
+        vp.spanH = Math.max(4, Math.min(w.H, nextH));
+        vp.cy = clampVpY(vp.cy, vp.spanH, w.H);
+    }
+    function viewportMetrics(vp: ViewportState): ViewportMetrics {
+        const w = world(), m = app().map;
+        const logicalW = Math.max(32, vp.spanW * vp.baseS);
+        const logicalH = Math.max(32, vp.spanH * vp.baseS);
+        const basePxW = logicalW * vp.baseDpr;
+        const basePxH = logicalH * vp.baseDpr;
+        const maxPx = vpMaxPixels();
+        const rawMax = Math.min(VP_MAX_SIDE / Math.max(1, basePxW), VP_MAX_SIDE / Math.max(1, basePxH), Math.sqrt(maxPx / Math.max(1, basePxW * basePxH)));
+        const maxScale = Math.max(0.5, Math.min(16, Math.floor(rawMax * 10) / 10));
+        const scale = Math.max(0.5, Math.min(maxScale, Number.isFinite(vp.scale) ? vp.scale : 1));
+        const ow = Math.max(64, Math.min(VP_MAX_SIDE, Math.round(basePxW * scale)));
+        const oh = Math.max(64, Math.min(VP_MAX_SIDE, Math.round(basePxH * scale)));
+        const pxPerGrid = ow / vp.spanW;
+        const worldPx = pxPerGrid * w.W;
+        const bounds = { gx0: vp.cx - vp.spanW / 2, gy0: vp.cy - vp.spanH / 2, gx1: vp.cx + vp.spanW / 2, gy1: vp.cy + vp.spanH / 2 };
+        const cache = typeof m?.tileCacheStats === 'function'
+            ? m.tileCacheStats(bounds, worldPx, { ...app().aux, ...vp.layers })
+            : { z: 0, total: 0, unique: 0, memHits: 0, diskHits: 0 };
+        return { logicalW, logicalH, basePxW, basePxH, maxScale, scale, ow, oh, pxPerGrid, worldPx, bounds, cache };
+    }
+    function fmtVpCoord(vp: ViewportState): string {
+        const w = world();
+        const lon = -180 + (mod(vp.cx, w.W) / w.W) * 360;
+        const lat = 90 - (vp.cy / w.H) * 180;
+        const lonS = Math.abs(lon) < 0.05 ? '0°' : Math.abs(lon).toFixed(1) + '°' + (lon >= 0 ? 'E' : 'W');
+        const latS = Math.abs(lat) < 0.05 ? '0°' : Math.abs(lat).toFixed(1) + '°' + (lat >= 0 ? 'N' : 'S');
+        return `${lonS}, ${latS}`;
+    }
+    interface VpPreviewGeom {
+        cw: number;
+        ch: number;
+        scale: number;
+        ox: number;
+        oy: number;
+        rx: number;
+        ry: number;
+        rw: number;
+        rh: number;
+    }
+    function vpPreviewGeom(vp: ViewportState, cw: number, ch: number): VpPreviewGeom {
+        const w = world();
+        const ctxW = Math.min(w.W * 1.15, Math.max(vp.spanW * 1.65, 12));
+        const ctxH = Math.min(w.H * 1.04, Math.max(vp.spanH * 1.65, 12));
+        const scale = Math.min(cw / ctxW, ch / ctxH);
+        const ox = cw / 2 - vp.cx * scale;
+        const oy = ch / 2 - vp.cy * scale;
+        const rw = vp.spanW * scale;
+        const rh = vp.spanH * scale;
+        const rx = cw / 2 - rw / 2;
+        const ry = ch / 2 - rh / 2;
+        return { cw, ch, scale, ox, oy, rx, ry, rw, rh };
+    }
+    function paintViewportPreview(): void {
+        const cv = dlg && $<HTMLCanvasElement>('canvas[data-vp]', dlg);
+        if (!cv || !S?.vp) return;
+        const vp: ViewportState = S.vp;
+        const w = world(), m = app().map;
+        const rect = cv.getBoundingClientRect();
+        const cw = Math.max(360, Math.round((rect.width || 640) * Math.min(2, window.devicePixelRatio || 1)));
+        const ch = Math.max(180, Math.round((rect.height || 260) * Math.min(2, window.devicePixelRatio || 1)));
+        if (cv.width !== cw || cv.height !== ch) {
+            cv.width = cw;
+            cv.height = ch;
+        }
+        const ctx = cv.getContext('2d');
+        if (!ctx) return;
+        const g = vpPreviewGeom(vp, cw, ch);
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.fillStyle = '#0f141c';
+        ctx.fillRect(0, 0, cw, ch);
+        const worldPxW = w.W * g.scale, worldPxH = w.H * g.scale;
+        const k0 = Math.floor(-g.ox / worldPxW) - 1;
+        const k1 = Math.floor((cw - g.ox) / worldPxW) + 1;
+        const base = m?.backdrop?.();
+        if (base) {
+            ctx.imageSmoothingEnabled = true;
+            ctx.imageSmoothingQuality = 'high';
+            for (let k = k0; k <= k1; k++)
+                ctx.drawImage(base, g.ox + k * worldPxW, g.oy, worldPxW, worldPxH);
+        }
+        // 若共享内存缓存中已有匹配当前专题的瓦片，叠绘到预览里，放大后依然清晰
+        if (m?.tiles?.size && m.texKey && typeof m.tileGeom === 'function') {
+            const wantZ = Math.max(1, Math.min(10, Math.ceil(Math.log2(Math.max(1, worldPxW / 2048)))));
+            for (let z = Math.max(1, wantZ - 1); z <= wantZ; z++) {
+                const tg = m.tileGeom(z);
+                const tilePx = tg.span * g.scale;
+                if (tilePx < 12) continue;
+                const gx0 = -g.ox / g.scale, gx1 = (cw - g.ox) / g.scale;
+                const gy0 = Math.max(0, -g.oy / g.scale), gy1 = Math.min(w.H, (ch - g.oy) / g.scale);
+                const tx0 = Math.floor(gx0 / tg.span), tx1 = Math.floor(gx1 / tg.span);
+                const ty0 = Math.max(0, Math.floor(gy0 / tg.span)), ty1 = Math.min(tg.ny - 1, Math.floor(gy1 / tg.span));
+                for (let ty = ty0; ty <= ty1; ty++) {
+                    for (let tx = tx0; tx <= tx1; tx++) {
+                        const txm = ((tx % tg.nx) + tg.nx) % tg.nx;
+                        const entry = m.tiles.get(m.tileKey(z, txm, ty));
+                        if (entry?.img) ctx.drawImage(entry.img, g.ox + tx * tilePx, g.oy + ty * tilePx, tilePx + 0.5, tilePx + 0.5);
+                    }
+                }
+            }
+        }
+        // 外框暗色遮罩
+        ctx.fillStyle = 'rgba(8, 10, 14, 0.56)';
+        ctx.beginPath();
+        ctx.rect(0, 0, cw, ch);
+        ctx.rect(g.rx, g.ry, g.rw, g.rh);
+        ctx.fill('evenodd');
+        // 三分辅助线
+        ctx.save();
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.24)';
+        ctx.lineWidth = 1;
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        for (const f of [1 / 3, 2 / 3]) {
+            ctx.moveTo(g.rx + g.rw * f, g.ry);
+            ctx.lineTo(g.rx + g.rw * f, g.ry + g.rh);
+            ctx.moveTo(g.rx, g.ry + g.rh * f);
+            ctx.lineTo(g.rx + g.rw, g.ry + g.rh * f);
+        }
+        ctx.stroke();
+        ctx.restore();
+        // 裁剪框主边框
+        ctx.strokeStyle = '#ff6a26';
+        ctx.lineWidth = Math.max(2, Math.round(cw / 320));
+        ctx.strokeRect(g.rx + 0.5, g.ry + 0.5, g.rw - 1, g.rh - 1);
+        // 中心十字标
+        const mx = g.rx + g.rw / 2, my = g.ry + g.rh / 2, cr = Math.max(8, cw / 72);
+        ctx.strokeStyle = 'rgba(0, 0, 0, 0.65)';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(mx - cr, my); ctx.lineTo(mx + cr, my);
+        ctx.moveTo(mx, my - cr); ctx.lineTo(mx, my + cr);
+        ctx.stroke();
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(mx - cr, my); ctx.lineTo(mx + cr, my);
+        ctx.moveTo(mx, my - cr); ctx.lineTo(mx, my + cr);
+        ctx.stroke();
+        // 八向拖拽手柄（四角 + 四边中点）
+        const hs = Math.max(7, Math.round(cw / 90));
+        const handles: [number, number][] = [
+            [g.rx, g.ry], [mx, g.ry], [g.rx + g.rw, g.ry],
+            [g.rx + g.rw, my], [g.rx + g.rw, g.ry + g.rh],
+            [mx, g.ry + g.rh], [g.rx, g.ry + g.rh], [g.rx, my]
+        ];
+        ctx.fillStyle = '#ffffff';
+        ctx.strokeStyle = '#ff4f00';
+        ctx.lineWidth = 1.5;
+        for (const [hx, hy] of handles) {
+            ctx.fillRect(hx - hs / 2, hy - hs / 2, hs, hs);
+            ctx.strokeRect(hx - hs / 2, hy - hs / 2, hs, hs);
+        }
+        cv.parentElement?.classList.add('ready');
+        updateViewportMeta();
+    }
+    function updateViewportMeta(): void {
+        if (!dlg || !S?.vp) return;
+        const vp: ViewportState = S.vp;
+        const met = viewportMetrics(vp);
+        const meta = $('.xp-vp-meta', dlg);
+        if (meta) {
+            const hits = met.cache.memHits + met.cache.diskHits;
+            const cacheText = met.cache.z > 0
+                ? `瓦片 z=${met.cache.z} · 共享缓存命中 <b>${hits}/${met.cache.unique}</b>`
+                : '使用当前全图底图（z=0）';
+            meta.innerHTML = `中心 <b>${esc(fmtVpCoord(vp))}</b> · 输出 <b>${met.ow.toLocaleString('zh-CN')} × ${met.oh.toLocaleString('zh-CN')}</b>（${fmtMP(met.ow * met.oh)}） · ${cacheText}`;
+        }
+        const rwInput = $<HTMLInputElement>('input[data-vp-ratio="w"]', dlg);
+        const rhInput = $<HTMLInputElement>('input[data-vp-ratio="h"]', dlg);
+        if (rwInput && document.activeElement !== rwInput) rwInput.value = String(vp.ratioW);
+        if (rhInput && document.activeElement !== rhInput) rhInput.value = String(vp.ratioH);
+        const scInput = $<HTMLInputElement>('input[data-vp-scale]', dlg);
+        if (scInput && document.activeElement !== scInput) {
+            scInput.max = String(met.maxScale);
+            scInput.value = String(met.scale);
+        }
+    }
+    function vpHitHandle(vp: ViewportState, cv: HTMLCanvasElement, clientX: number, clientY: number): string | null {
+        const rect = cv.getBoundingClientRect();
+        const px = (clientX - rect.left) * (cv.width / Math.max(1, rect.width));
+        const py = (clientY - rect.top) * (cv.height / Math.max(1, rect.height));
+        const g = vpPreviewGeom(vp, cv.width, cv.height);
+        const tol = Math.max(14, cv.width / 42);
+        const mx = g.rx + g.rw / 2, my = g.ry + g.rh / 2;
+        const pts: [string, number, number][] = [
+            ['nw', g.rx, g.ry], ['ne', g.rx + g.rw, g.ry], ['se', g.rx + g.rw, g.ry + g.rh], ['sw', g.rx, g.ry + g.rh],
+            ['n', mx, g.ry], ['s', mx, g.ry + g.rh], ['e', g.rx + g.rw, my], ['w', g.rx, my]
+        ];
+        for (const [id, hx, hy] of pts)
+            if (Math.abs(px - hx) <= tol && Math.abs(py - hy) <= tol) return id;
+        return null;
+    }
+    const VP_HANDLE_CURSOR: Record<string, string> = {
+        nw: 'nwse-resize', se: 'nwse-resize', ne: 'nesw-resize', sw: 'nesw-resize',
+        n: 'ns-resize', s: 'ns-resize', e: 'ew-resize', w: 'ew-resize'
+    };
+    function paneViewport(): string {
+        const vp: ViewportState = S.vp || (S.vp = captureViewportState());
+        const met = viewportMetrics(vp);
+        const scalePresets = [1, 1.5, 2, 3, 4, 6, 8].filter(v => v <= met.maxScale + 1e-6);
+        const scaleButtons = scalePresets.map(v => {
+            const ow = Math.min(VP_MAX_SIDE, Math.round(met.basePxW * v));
+            const oh = Math.min(VP_MAX_SIDE, Math.round(met.basePxH * v));
+            return [v, `${v}×`, `${ow.toLocaleString('zh-CN')} × ${oh.toLocaleString('zh-CN')}`];
+        });
+        const ratioBtns = VP_RATIOS.map(([id, label]) => [id, label, id === 'current' ? `${Math.round(vp.liveVw)}:${Math.round(vp.liveVh)}` : '']);
+        const freeInputs = `<span class="xp-ratio-free">自定义比例 <input type="number" min="1" max="9999" step="1" data-vp-ratio="w" value="${vp.ratioW}" aria-label="比例宽"> : <input type="number" min="1" max="9999" step="1" data-vp-ratio="h" value="${vp.ratioH}" aria-label="比例高"></span>`;
+        const scaleInput = `<label class="xp-num">自定义倍率 <input type="number" min="0.5" max="${met.maxScale}" step="0.25" data-vp-scale value="${met.scale}"> × <small>（最高 ${met.maxScale}×，边长 ≤ ${VP_MAX_SIDE.toLocaleString('zh-CN')} px）</small></label>`;
+        const layerGroups = VP_LAYER_GROUPS.map(([title, items]) =>
+            `<div class="xp-vp-lg"><div class="xp-vp-lgh">${esc(title)}</div><div class="xp-chks">${items.map(([k, label]) => chk('vpLayer', k, label, vp.layers[k])).join('')}</div></div>`
+        ).join('');
+        const seasonGroup = app().tab === 'season'
+            ? `<div class="xp-vp-lg"><div class="xp-vp-lgh">季节叠图</div><div class="xp-chks">${VP_SEASON_LAYERS.map(([k, label]) => chk('vpSx', k, label, vp.sx[k])).join('')}</div></div>`
+            : '';
+        return row('视野预览',
+            `<div class="xp-prev xp-vp-prev"><canvas data-vp aria-label="拖动地图调整中心点，拖动边框手柄调整自由比例"></canvas><span class="xp-wait">正在加载视野预览…</span></div>`
+            + `<div class="xp-panbar"><span class="xp-vp-meta"></span><span class="xp-sp"></span><button type="button" class="xp-link" data-xp="vpSync">同步当前视野</button></div>`,
+            '拖动画面可自由调整中心点，滚轮缩放视野范围，拖动边框八向手柄可自由裁剪比例；高倍率导出直接复用并回填正常浏览的瓦片缓存。')
+            + row('画面比例', seg('vpRatio', 'mode', ratioBtns, vp.ratioMode) + `<div class="xp-vp-subrow">${freeInputs}</div>`)
+            + row('放大倍率', seg('vpScale', 'scale', scaleButtons, vp.scale) + scaleInput,
+                '高倍率会自动按对应瓦片层级加载高清地形，并与主地图共享内存及本地瓦片缓存，避免重复渲染。')
+            + row('图层设置',
+                `<div class="xp-vp-lbar"><button type="button" class="xp-link" data-xp="vpLayersSync">同步当前地图图层</button><button type="button" class="xp-link" data-xp="vpLayersClean">仅地形底图</button><button type="button" class="xp-link" data-xp="vpLayersAll">全部开启</button></div>`
+                + `<div class="xp-vp-layers">${layerGroups}${seasonGroup}</div>`,
+                '仅影响本次导出，不会改动主地图的当前图层开关。仅开关矢量与注记图层时 100% 复用既有瓦片缓存。');
+    }
     // ---------- 世界信息 ----------
     const app = (): any => G.app;
     const imageExport = G.MapImageExport;
@@ -278,18 +639,19 @@
         if (prefs.rate?.[k] > 2e5 && prefs.rate[k] < 3e7)
             rate[k] = prefs.rate[k];
     const keep = () => { try {
-        localStorage.setItem(PREFS, JSON.stringify({ svg: S.svg, gray: S.gray, topics: { ...S.topics, picked: [...S.topics.picked] }, layers: S.layers, tab: S.tab, rate, shift: { key: worldKey(), x: S.shift } }));
+        localStorage.setItem(PREFS, JSON.stringify({ svg: S.svg, gray: S.gray, topics: { ...S.topics, picked: [...S.topics.picked] }, layers: S.layers, vp: S.vp ? { scale: S.vp.scale } : undefined, tab: S.tab, rate, shift: { key: worldKey(), x: S.shift } }));
     }
     catch (e) { } };
     function initState(initialTab?: string): void {
         const w = world();
         const touchDevice = Boolean(G.AndroidDownload) || G.matchMedia('(pointer: coarse)').matches;
-        const defaultScale = touchDevice ? 1 : sizes(w.W, w.H).filter((o: any) => o.w <= 11000).pop()?.m || 1;
+        const defaultScale = touchDevice ? 1 : sizes(w.W, w.H).filter((o: { w: number }) => o.w <= 11000).pop()?.m || 1;
         const p = readPrefs();
-        const validTabs = ['svg', 'gray', 'topics', 'layers', 'pack'];
+        const validTabs = ['viewport', 'svg', 'gray', 'topics', 'layers', 'pack'];
         const chosenTab = initialTab && validTabs.includes(initialTab) ? initialTab : (validTabs.includes(p.tab) ? p.tab : 'svg');
         S = {
             tab: chosenTab,
+            vp: captureViewportState(p.vp?.scale),
             svg: Object.assign({ levels: 'standard', step: 250, detail: touchDevice ? 1 : 2, sea: true, lines: true, smooth: true, lakes: true, rivers: true, coast: true, graticule: false, legend: true }, p.svg),
             gray: Object.assign({ kind: 'relief', sea: 'navy', rivers: true, coast: true, borders: false, graticule: false, depth: 16, range: 'full', m: defaultScale }, p.gray),
             layers: Object.assign({ country: true, province: false, roads: false, cities: false }, p.layers),
@@ -652,6 +1014,8 @@
             + row('版本说明', `<p class="xp-note">本数据包绑定当前引擎与规则版本（应用 <b>${esc(appVer)}</b> · 内核 <b>${esc(engVer)}</b>），仅支持在同版本下免推演导入。<br>跨版本备份或仅分享世界设定，请继续使用菜单中的「保存到世界文件」（.planet.zip 配方包）。</p>`);
     }
     function goLabel(): string {
+        if (S.tab === 'viewport')
+            return '导出当前视野 PNG';
         if (S.tab === 'pack')
             return '导出完整数据包';
         if (S.tab === 'svg')
@@ -668,18 +1032,22 @@
     function draw(): void {
         const body = $('.xp-body', dlg);
         if (!body) return;
-        const paneMap: Record<string, () => string> = { svg: paneSvg, gray: paneGray, topics: paneTopics, layers: paneLayers, pack: panePack };
+        const paneMap: Record<string, () => string> = { viewport: paneViewport, svg: paneSvg, gray: paneGray, topics: paneTopics, layers: paneLayers, pack: panePack };
         body.innerHTML = (paneMap[S.tab] || paneSvg)();
-        if (dlg.open && S.tab !== 'pack') paintPan();
+        if (dlg.open) {
+            if (S.tab === 'viewport') paintViewportPreview();
+            else if (S.tab !== 'pack') paintPan();
+        }
         if (S.tab === 'topics') queueMicrotask(() => loadTopicThumbs().catch(console.warn));
         dlg.querySelectorAll('.xp-tabs button').forEach((b: HTMLButtonElement) => b.setAttribute('aria-selected', String(b.dataset['tab'] === S.tab)));
         const go = $<HTMLButtonElement>('[data-xp="go"]', dlg);
         if (go) {
             go.textContent = goLabel();
             const w = world();
-            const sizeAvailable = S.tab === 'svg' || S.tab === 'pack' || sizes(w.W, w.H, null, rasterFormat(S.tab)).length > 0;
+            const sizeAvailable = S.tab === 'viewport' || S.tab === 'svg' || S.tab === 'pack' || sizes(w.W, w.H, null, rasterFormat(S.tab)).length > 0;
             const packBlocked = S.tab === 'pack' && Boolean(packInfo?.state === 'ready' && packInfo.info?.missingPhotoError);
-            go.disabled = !!job || !sizeAvailable || packBlocked
+            const vpBlocked = S.tab === 'viewport' && Boolean(app().map?.waitingOverview);
+            go.disabled = !!job || !sizeAvailable || packBlocked || vpBlocked
                 || (S.tab === 'topics' && (!S.topics.picked.size || weatherPending()))
                 || (S.tab === 'layers' && (!pickedLayers().length || borderLayersPending()));
         }
@@ -691,8 +1059,9 @@
         dlg = document.createElement('dialog');
         dlg.className = 'xp';
         dlg.innerHTML = `<form method="dialog" class="xp-shell">
-  <header class="xp-head"><div><h2>导出地图</h2><p class="xp-sub"></p></div><button type="button" class="btn ghost" data-xp="viewport" title="按地图画布原始像素保存当前范围与标注">当前视野 PNG</button><button type="button" class="xp-x" data-xp="close" aria-label="关闭">×</button></header>
+  <header class="xp-head"><div><h2>导出地图</h2><p class="xp-sub"></p></div><button type="button" class="btn ghost" data-xp="viewport" title="按地图画布原始像素一键保存当前画面">快速截屏</button><button type="button" class="xp-x" data-xp="close" aria-label="关闭">×</button></header>
   <nav class="xp-tabs" role="tablist">
+    <button type="button" role="tab" data-tab="viewport"><b>当前视野</b><small>PNG · 倍率与图层</small></button>
     <button type="button" role="tab" data-tab="svg"><b>高程图</b><small>SVG 矢量 · 分层设色</small></button>
     <button type="button" role="tab" data-tab="gray"><b>灰度地形</b><small>晕渲底图 / 高程数据</small></button>
     <button type="button" role="tab" data-tab="topics"><b>专题图</b><small>PNG / JPG / WebP · 可批量</small></button>
@@ -706,13 +1075,15 @@
         G.addEventListener('planet-map-overlays', () => {
             if (dlg.open && !job && (S.tab === 'layers' || S.tab === 'topics')) draw();
         });
-        dlg.addEventListener('click', (e: any) => {
-            const t = e.target.closest('button,[data-topic]');
+        dlg.addEventListener('click', (e: MouseEvent) => {
+            const target = e.target instanceof Element ? e.target : null;
+            const t = target?.closest('button,[data-topic]') as HTMLButtonElement | null;
             if (e.target === dlg && !job)
                 return dlg.close();
             if (!t || t.tagName !== 'BUTTON')
                 return;
-            if (t.dataset.xp === 'close') {
+            const ds = t.dataset;
+            if (ds['xp'] === 'close') {
                 if (job) {
                     const old = job;
                     job = null;
@@ -720,61 +1091,201 @@
                 }
                 return dlg.close();
             }
-            if (t.dataset.xp === 'cancel')
+            if (ds['xp'] === 'cancel')
                 return job && job.cancel();
-            if (t.dataset.xp === 'go')
+            if (ds['xp'] === 'go')
                 return run();
             if (job)
                 return;
-            if (t.dataset.xp === 'viewport') return saveViewport();
-            if (t.dataset.xp === 'poiDoc')
+            if (ds['xp'] === 'viewport') return saveViewport();
+            if (ds['xp'] === 'vpSync') {
+                S.vp = captureViewportState(S.vp?.scale);
+                return draw();
+            }
+            if (ds['xp'] === 'vpLayersSync') {
+                const synced = syncViewportLayersFromApp();
+                S.vp.layers = synced.layers;
+                S.vp.sx = synced.sx;
+                return draw();
+            }
+            if (ds['xp'] === 'vpLayersClean') {
+                const keepBase = new Set(['elev', 'depth', 'coast', 'lakes', 'rivers', 'snow']);
+                for (const k of VP_LAYER_KEYS) S.vp.layers[k] = keepBase.has(k);
+                for (const [k] of VP_SEASON_LAYERS) S.vp.sx[k] = false;
+                return draw();
+            }
+            if (ds['xp'] === 'vpLayersAll') {
+                for (const k of VP_LAYER_KEYS) S.vp.layers[k] = true;
+                for (const [k] of VP_SEASON_LAYERS) S.vp.sx[k] = true;
+                return draw();
+            }
+            if (ds['xp'] === 'poiDoc')
                 return exportPoiGazetteer();
-            if (t.dataset.xp === 'reset') {
+            if (ds['xp'] === 'reset') {
                 panRevision++;
                 S.shift = 0;
                 keep();
                 return paintPan();
             }
-            if (t.dataset.xp === 'auto') {
+            if (ds['xp'] === 'auto') {
                 t.disabled = true;
                 const owner = S, revision = ++panRevision;
-                return scanRange().then((sc: any) => {
+                return scanRange().then((sc: { d: unknown; col: Float64Array }) => {
                     if (!dlg.open || job || S !== owner || sc.d !== app().data || revision !== panRevision) return;
                     S.shift = autoShift(sc); keep(); paintPan();
-                }, (error: any) => console.warn(error)).finally(() => { t.disabled = false; });
+                }, (error: unknown) => console.warn(error)).finally(() => { t.disabled = false; });
             }
-            if (t.dataset.tab) {
-                S.tab = t.dataset.tab;
+            if (ds['tab']) {
+                S.tab = ds['tab'];
                 if (S.tab === 'pack') packInfo = null;
+                if (S.tab === 'viewport' && !S.vp) S.vp = captureViewportState();
                 status('');
                 return draw();
             }
-            if (t.dataset.all) {
-                const list = (TOPICS.find(g => g[0] === t.dataset.all)?.[2] || []).filter(available).map(x => x[0]), all = list.every((k: string) => S.topics.picked.has(k));
+            if (ds['all']) {
+                const list = (TOPICS.find(g => g[0] === ds['all'])?.[2] || []).filter(available).map(x => x[0]), all = list.every((k: string) => S.topics.picked.has(k));
                 list.forEach((k: string) => all ? S.topics.picked.delete(k) : S.topics.picked.add(k));
                 return draw();
             }
-            if (t.dataset.k) {
-                const v = t.dataset.v, cur = S[t.dataset.k][t.dataset.f];
-                S[t.dataset.k][t.dataset.f] = typeof cur === 'number' ? +v : v;
-                draw();
-            }
-        });
-        dlg.addEventListener('change', (e: any) => {
-            const t = e.target;
-            if (job)
-                return;
-            if (t.dataset.topic) {
-                t.checked ? S.topics.picked.add(t.dataset.topic) : S.topics.picked.delete(t.dataset.topic);
+            if (ds['k'] === 'vpRatio' && ds['v']) {
+                applyViewportRatio(S.vp, ds['v']);
                 return draw();
             }
-            if (t.dataset.k) {
-                S[t.dataset.k][t.dataset.f] = t.type === 'checkbox' ? t.checked : +t.value;
+            if (ds['k'] === 'vpScale' && ds['v']) {
+                const met = viewportMetrics(S.vp);
+                S.vp.scale = Math.max(0.5, Math.min(met.maxScale, Number(ds['v']) || 1));
+                return draw();
+            }
+            if (ds['k'] && ds['f'] && ds['v'] !== undefined) {
+                const v = ds['v'], cur = S[ds['k']][ds['f']];
+                S[ds['k']][ds['f']] = typeof cur === 'number' ? +v : v;
                 draw();
             }
         });
-        dlg.addEventListener('pointerdown', (e: any) => {
-            const cv: any = e.target.closest('canvas[data-pan]');
+        dlg.addEventListener('change', (e: Event) => {
+            const t = e.target as HTMLInputElement | null;
+            if (!t || job)
+                return;
+            const ds = t.dataset;
+            if (ds['vpRatio']) {
+                const rw = Number($<HTMLInputElement>('input[data-vp-ratio="w"]', dlg)?.value) || S.vp.ratioW;
+                const rh = Number($<HTMLInputElement>('input[data-vp-ratio="h"]', dlg)?.value) || S.vp.ratioH;
+                applyViewportRatio(S.vp, 'free', rw, rh);
+                return draw();
+            }
+            if (ds['vpScale'] !== undefined) {
+                const met = viewportMetrics(S.vp);
+                const val = Number(t.value);
+                S.vp.scale = Number.isFinite(val) ? Math.max(0.5, Math.min(met.maxScale, Math.round(val * 100) / 100)) : 1;
+                return draw();
+            }
+            if (ds['k'] === 'vpLayer' && ds['f']) {
+                S.vp.layers[ds['f']] = t.checked;
+                return draw();
+            }
+            if (ds['k'] === 'vpSx' && ds['f']) {
+                S.vp.sx[ds['f']] = t.checked;
+                return draw();
+            }
+            if (ds['topic']) {
+                t.checked ? S.topics.picked.add(ds['topic']) : S.topics.picked.delete(ds['topic']);
+                return draw();
+            }
+            if (ds['k'] && ds['f']) {
+                S[ds['k']][ds['f']] = t.type === 'checkbox' ? t.checked : +t.value;
+                draw();
+            }
+        });
+        dlg.addEventListener('pointermove', (e: PointerEvent) => {
+            if (job || e.buttons) return;
+            const target = e.target instanceof Element ? e.target : null;
+            const vpCv = target?.closest('canvas[data-vp]') as HTMLCanvasElement | null;
+            if (!vpCv || !S?.vp) return;
+            const h = vpHitHandle(S.vp, vpCv, e.clientX, e.clientY);
+            vpCv.style.cursor = h ? (VP_HANDLE_CURSOR[h] || 'grab') : 'grab';
+        });
+        dlg.addEventListener('wheel', (e: WheelEvent) => {
+            const target = e.target instanceof Element ? e.target : null;
+            const vpCv = target?.closest('canvas[data-vp]') as HTMLCanvasElement | null;
+            if (!vpCv || job || !S?.vp) return;
+            e.preventDefault();
+            const vp: ViewportState = S.vp, w = world();
+            const factor = e.deltaY > 0 ? 1.12 : 1 / 1.12;
+            let nw = vp.spanW * factor, nh = vp.spanH * factor;
+            if (nh > w.H) { const k = w.H / nh; nh = w.H; nw *= k; }
+            if (nw > w.W * 1.5) { const k = (w.W * 1.5) / nw; nw = w.W * 1.5; nh *= k; }
+            if (nw >= 4 && nh >= 4) {
+                vp.spanW = nw;
+                vp.spanH = nh;
+                vp.cy = clampVpY(vp.cy, vp.spanH, w.H);
+                paintViewportPreview();
+            }
+        }, { passive: false });
+        dlg.addEventListener('pointerdown', (e: PointerEvent) => {
+            const target = e.target instanceof Element ? e.target : null;
+            const vpCv = target?.closest('canvas[data-vp]') as HTMLCanvasElement | null;
+            if (vpCv && !job && e.button === 0 && S?.vp) {
+                e.preventDefault();
+                vpCv.setPointerCapture(e.pointerId);
+                const vp: ViewportState = S.vp, w = world();
+                const handle = vpHitHandle(vp, vpCv, e.clientX, e.clientY);
+                const rect = vpCv.getBoundingClientRect();
+                const dprScale = vpCv.width / Math.max(1, rect.width);
+                const g0 = vpPreviewGeom(vp, vpCv.width, vpCv.height);
+                const x0 = e.clientX, y0 = e.clientY;
+                const cx0 = vp.cx, cy0 = vp.cy, sw0 = vp.spanW, sh0 = vp.spanH;
+                vpCv.classList.add('drag');
+                const move = (ev: PointerEvent) => {
+                    const dxGrid = ((ev.clientX - x0) * dprScale) / g0.scale;
+                    const dyGrid = ((ev.clientY - y0) * dprScale) / g0.scale;
+                    if (!handle) {
+                        // 拖动地图，平滑调整视野中心点
+                        vp.cx = mod(cx0 - dxGrid, w.W);
+                        vp.cy = clampVpY(cy0 - dyGrid, vp.spanH, w.H);
+                        paintViewportPreview();
+                        return;
+                    }
+                    let nw = sw0, nh = sh0;
+                    const hasE = handle.includes('e'), hasW = handle.includes('w');
+                    const hasS = handle.includes('s'), hasN = handle.includes('n');
+                    const isCorner = (hasE || hasW) && (hasN || hasS);
+                    if (isCorner && vp.ratioMode !== 'free') {
+                        const sx = hasE ? 1 : -1, sy = hasS ? 1 : -1;
+                        const rx = (sw0 + 2 * sx * dxGrid) / Math.max(1, sw0);
+                        const ry = (sh0 + 2 * sy * dyGrid) / Math.max(1, sh0);
+                        const k = Math.max(0.1, (rx + ry) / 2);
+                        nw = sw0 * k;
+                        nh = sh0 * k;
+                        if (nh > w.H) { const c = w.H / nh; nh = w.H; nw *= c; }
+                        if (nw > w.W * 1.5) { const c = (w.W * 1.5) / nw; nw = w.W * 1.5; nh *= c; }
+                    } else {
+                        if (hasE) nw = sw0 + 2 * dxGrid;
+                        if (hasW) nw = sw0 - 2 * dxGrid;
+                        if (hasS) nh = sh0 + 2 * dyGrid;
+                        if (hasN) nh = sh0 - 2 * dyGrid;
+                        nw = Math.max(4, Math.min(w.W * 1.5, nw));
+                        nh = Math.max(4, Math.min(w.H, nh));
+                        vp.ratioMode = 'free';
+                    }
+                    vp.spanW = Math.max(4, nw);
+                    vp.spanH = Math.max(4, Math.min(w.H, nh));
+                    vp.cy = clampVpY(cy0, vp.spanH, w.H);
+                    if (vp.ratioMode === 'free') updateVpRatioNumbers(vp);
+                    paintViewportPreview();
+                };
+                const up = () => {
+                    vpCv.classList.remove('drag');
+                    vpCv.removeEventListener('pointermove', move);
+                    vpCv.removeEventListener('pointerup', up);
+                    vpCv.removeEventListener('pointercancel', up);
+                    draw();
+                };
+                vpCv.addEventListener('pointermove', move);
+                vpCv.addEventListener('pointerup', up);
+                vpCv.addEventListener('pointercancel', up);
+                return;
+            }
+            const cv = target?.closest('canvas[data-pan]') as HTMLCanvasElement | null;
             if (!cv || job || e.button > 0)
                 return;
             e.preventDefault();
@@ -782,7 +1293,7 @@
             cv.setPointerCapture(e.pointerId);
             const x0 = e.clientX, s0 = S.shift, W = world().W, cw = cv.getBoundingClientRect().width || 1;
             cv.classList.add('drag');
-            const move = (ev: any) => { S.shift = mod(Math.round(s0 - (ev.clientX - x0) / cw * W), W); paintPan(); };
+            const move = (ev: PointerEvent) => { S.shift = mod(Math.round(s0 - (ev.clientX - x0) / cw * W), W); paintPan(); };
             const up = () => { cv.classList.remove('drag'); cv.removeEventListener('pointermove', move); cv.removeEventListener('pointerup', up); cv.removeEventListener('pointercancel', up); keep(); };
             cv.addEventListener('pointermove', move);
             cv.addEventListener('pointerup', up);
@@ -795,7 +1306,7 @@
             previewWorld = null;
             scan = null;
         });
-        dlg.addEventListener('cancel', (e: any) => { if (job)
+        dlg.addEventListener('cancel', (e: Event) => { if (job)
             e.preventDefault(); });
     }
     function status(text: string, p?: number | null): void {
@@ -832,9 +1343,10 @@
             status('');
         if (!dlg.open) {
             dlg.showModal();
-            if (S.tab !== 'pack') paintPan();
+            if (S.tab === 'viewport') paintViewportPreview();
+            else if (S.tab !== 'pack') paintPan();
         }
-        if (S.tab !== 'layers' && S.tab !== 'pack' && (!scan || scan.d !== w.d))
+        if (S.tab !== 'viewport' && S.tab !== 'layers' && S.tab !== 'pack' && (!scan || scan.d !== w.d))
             scanRange().then(() => { if (dlg.open && !job)
                 draw(); }, (error: unknown) => console.warn(error));
     }
@@ -888,12 +1400,82 @@
         const elapsed = fmtTime((performance.now() - j.t0) / 1000);
         status(`已导出完整世界数据包 <b>${esc(saved.fileName)}</b> · ${fmtBytes(result.blob.size)} · 用时 ${elapsed}`, 1);
     }
+    async function exportViewport(j: { id: number; d: unknown; cancelled: boolean; t0: number; cancel(): void }, w: { name: string }): Promise<void> {
+        const a = app(), m = a?.map;
+        if (!m || typeof m.renderViewportExport !== 'function')
+            throw new Error('当前视野高倍率导出接口未就绪');
+        if (m.waitingOverview)
+            throw new Error('正在切换专题，请稍后再导出');
+        const vp: ViewportState = S.vp || (S.vp = captureViewportState());
+        const met = viewportMetrics(vp);
+        const activeIds = new Set<number>();
+        const origCancel = j.cancel.bind(j);
+        j.cancel = () => {
+            origCancel();
+            for (const id of activeIds) a.cancelRender?.(id);
+            activeIds.clear();
+        };
+        const { canvas, stats } = await m.renderViewportExport({
+            cx: vp.cx, cy: vp.cy, spanW: vp.spanW, spanH: vp.spanH,
+            ow: met.ow, oh: met.oh, logicalW: met.logicalW, logicalH: met.logicalH,
+            fitScale: vp.fitScale, aux: vp.layers, sx: vp.sx,
+            onProgress: (fraction: number, label: string) => status(esc(label), fraction * 0.78),
+            checkCancelled: () => check(j),
+            onRenderId: (id: number) => activeIds.add(id)
+        });
+        activeIds.clear();
+        const topic = a.topic();
+        const label = TOPIC_NAME[topic + ':' + a.season] || TOPIC_NAME[topic] || '地图';
+        const scaleStr = Number.isInteger(met.scale) ? String(met.scale) : String(met.scale).replace(/\.?0+$/, '');
+        const text = {
+            Title: `${w.name} · ${label} · 视野导出`,
+            Description: `Viewport export ${met.ow}x${met.oh} (${scaleStr}x), center ${fmtVpCoord(vp)}.`,
+            Software: '星球推演 · 世界生成器'
+        };
+        const png = new PngStream(met.ow, met.oh, { depth: 8, color: 2, text });
+        try {
+            const ctx = canvas.getContext('2d', { willReadFrequently: true });
+            if (!ctx) throw new Error('无法读取导出画布像素');
+            const rows = bandRows(met.ow);
+            for (let y = 0; y < met.oh; y += rows) {
+                check(j);
+                const n = Math.min(rows, met.oh - y);
+                const rgba = ctx.getImageData(0, y, met.ow, n).data;
+                const rgb = new Uint8Array(met.ow * n * 3);
+                for (let i = 0, q = 0; q < rgb.length; i += 4, q += 3) {
+                    rgb[q] = rgba[i];
+                    rgb[q + 1] = rgba[i + 1];
+                    rgb[q + 2] = rgba[i + 2];
+                }
+                await png.write(rgb, n);
+                const p = (y + n) / met.oh;
+                status(`编码 PNG ${Math.round(p * 100)}%`, 0.78 + p * 0.2);
+            }
+            check(j);
+            status('写入文件…', 0.99);
+            const { blob } = await png.finish();
+            check(j);
+            const name = `${safeName(w.name)}-${safeName(label)}-视野-${met.ow}x${met.oh}-${scaleStr}x.png`;
+            save(blob, name);
+            const hits = stats.memHits + stats.diskHits;
+            const cacheNote = stats.total > 0 ? ` · 瓦片缓存命中 ${hits}/${stats.total}` : '';
+            status(`已导出 <b>${esc(name)}</b> · ${fmtBytes(blob.size)}${cacheNote} · 用时 ${fmtTime((performance.now() - j.t0) / 1000)}`, 1);
+        } catch (error) {
+            png.abort();
+            throw error;
+        } finally {
+            canvas.width = 0;
+            canvas.height = 0;
+        }
+    }
     async function run(): Promise<void> {
         if (job)
             return;
         const j = startJob(), w = world();
         try {
-            if (S.tab === 'pack')
+            if (S.tab === 'viewport')
+                await exportViewport(j, w);
+            else if (S.tab === 'pack')
                 await exportWorldPackTask(j);
             else if (S.tab === 'svg')
                 await exportSvg(j, w);
@@ -1371,5 +1953,5 @@
         save(blob, `${safeWName}-奇观大工志.md`);
         status(`已导出《${esc(wName)} · 奇观大工志.md》`, 1);
     }
-    G.ExportStudio = { open, _png: PngStream, _zip: zipStore, _state: () => S };
+    G.ExportStudio = { open, saveViewport, _png: PngStream, _zip: zipStore, _state: () => S };
 })(window);

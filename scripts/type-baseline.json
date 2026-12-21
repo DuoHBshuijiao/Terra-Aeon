@@ -971,7 +971,7 @@
       "colonAny": 19
     },
     "src/ui/export-studio.ts": {
-      "colonAny": 101,
+      "colonAny": 92,
       "asAny": 3,
       "arrayAny": 6,
       "genericAny": 5
@@ -1086,7 +1086,7 @@
       "asAny": 3
     },
     "src/ui/parts/map/01-body.ts": {
-      "colonAny": 214,
+      "colonAny": 198,
       "asAny": 1
     },
     "src/ui/parts/map/02-body.ts": {

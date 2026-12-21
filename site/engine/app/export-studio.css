@@ -19,9 +19,9 @@ html[data-theme="light"] dialog.xp::backdrop { background-color: #e9e6dde6; back
 .xp-x { flex: none; width: 32px; height: 32px; border: 1px solid var(--rule); background: transparent; color: var(--secondary, #c2c3c2); font-size: 20px; line-height: 1; cursor: pointer; border-radius: 1px; }
 .xp-x:hover { background: var(--raised, #242830); color: var(--type); }
 
-.xp-tabs { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); border-bottom: 1px solid var(--soft-rule); }
+.xp-tabs { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); border-bottom: 1px solid var(--soft-rule); }
 .xp-tabs button {
-  display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 10px 18px 11px;
+  display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 10px 14px 11px;
   background: transparent; border: 0; border-right: 1px solid var(--soft-rule); border-bottom: 3px solid transparent;
   color: var(--secondary); cursor: pointer; text-align: left; font-family: inherit; min-width: 0;
 }
@@ -91,7 +91,8 @@ html[data-theme="light"] dialog.xp::backdrop { background-color: #e9e6dde6; back
 .xp-foot .btn.ghost { background: transparent; border: 1px solid var(--rule); color: var(--type); }
 
 @media (max-width: 560px) {
-  .xp-tabs button { padding: 8px; min-height: 44px; justify-content: center; }
+  .xp-tabs { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .xp-tabs button { padding: 8px; min-height: 44px; justify-content: center; border-bottom: 1px solid var(--soft-rule); }
   .xp-tabs button b { font-size: 13px; }
   .xp-chk { min-height: 44px; }
   .xp-tabs button small { display: none; }
@@ -133,3 +134,16 @@ html[data-theme="light"] .xp-pack-err { color: #b3261e; background: rgba(217, 48
 @media (max-width: 560px) {
   .xp-pack-grid { grid-template-columns: 1fr; }
 }
+
+/* 当前视野自定义导出：预览、自由比例与图层分组 */
+dialog.xp .xp-vp-prev { aspect-ratio: 16 / 9; max-height: 280px; }
+dialog.xp .xp-vp-meta { color: var(--secondary); line-height: 1.45; }
+dialog.xp .xp-vp-meta b { color: var(--type); font-family: var(--mono, monospace); font-weight: 600; }
+dialog.xp .xp-vp-subrow { margin-top: 8px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+dialog.xp .xp-ratio-free { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--secondary); }
+dialog.xp .xp-ratio-free input { width: 68px; height: 28px; padding: 0 7px; background: var(--inset, #0c0d10); border: 1px solid var(--rule); border-radius: 1px; color: var(--type); font: 12px var(--mono, monospace); }
+dialog.xp .xp-num small { font-size: 11px; color: var(--muted); }
+dialog.xp .xp-vp-lbar { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 8px; }
+dialog.xp .xp-vp-layers { display: flex; flex-direction: column; gap: 10px; }
+dialog.xp .xp-vp-lg { padding: 8px 10px; background: var(--console); border: 1px solid var(--soft-rule); border-radius: 1px; }
+dialog.xp .xp-vp-lgh { font-size: 11px; font-weight: 600; color: var(--muted); margin-bottom: 6px; letter-spacing: .03em; }

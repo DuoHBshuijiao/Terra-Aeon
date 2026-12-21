@@ -617,8 +617,12 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
         this.draw();
         this.scheduleFrame();
     };
-    MP.fitScale = function (this: any) { if (!this.d || this.vw <= 0 || this.vh <= 0)
-        return 1; const f = Math.min(this.vw / this.W, this.vh / this.H); return this.vw < this.vh ? Math.max(f, this.vh / this.H * 0.62) : f; };
+    MP.fitScale = function (this: { d: unknown; vw: number; vh: number; W: number; H: number; exportFitScale?: number }) {
+        if (this.exportFitScale && this.exportFitScale > 0) return this.exportFitScale;
+        if (!this.d || this.vw <= 0 || this.vh <= 0) return 1;
+        const f = Math.min(this.vw / this.W, this.vh / this.H);
+        return this.vw < this.vh ? Math.max(f, this.vh / this.H * 0.62) : f;
+    };
     MP.fit = function (this: any) { if (!this.d || this.vw <= 0 || this.vh <= 0)
         return; this.stopMotion(); this.detail.release(); const s = this.fitScale(); this.view.s = s; this.view.x = (this.vw - this.W * s) / 2; this.view.y = (this.vh - this.H * s) / 2; };
     MP.minScale = function (this: any) { return this.fitScale() * 0.85; };
@@ -765,7 +769,8 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
     MP.rasterTopic = function (this: any) {
         return G.Studio?.territoryDraft ? 'terrain' : this.app.topic();
     };
-    MP.rasterKey = function (this: any) { const a = this.app, x = a.aux; return JSON.stringify([this.gen || 0, this.rasterTopic(), a.topic() === 'magic' ? [a.magic?.mode, a.season] : 0, a.tab === 'season' && (this.rasterTopic() !== 'scurrent' || x.snow) ? a.season : 0, a.data?.magic && x.naturals, x.elev, x.depth, x.lakes, x.snow, x.frost, x.landform, x.rivers, x.coast, x.nominal, G.Render.analyticalTopics.has(this.rasterTopic()) ? 'thematic' : x.style, !!x.gray, !!this.surfaceEnabled, G.Studio?.terrainPreview?.key, a.topic() === 'compo' ? [x.hum, x.humA] : 0, !!a.djRoot]); };
+    MP.rasterKey = function (this: any, auxOverride?: Record<string, unknown>, surfaceEnabled: boolean = !!this.surfaceEnabled): string { const a = this.app, x = auxOverride || a.aux; return JSON.stringify([this.gen || 0, this.rasterTopic(), a.topic() === 'magic' ? [a.magic?.mode, a.season] : 0, a.tab === 'season' && (this.rasterTopic() !== 'scurrent' || x.snow) ? a.season : 0, a.data?.magic && x.naturals, x.elev, x.depth, x.lakes, x.snow, x.frost, x.landform, x.rivers, x.coast, x.nominal, G.Render.analyticalTopics.has(this.rasterTopic()) ? 'thematic' : x.style, !!x.gray, !!surfaceEnabled, G.Studio?.terrainPreview?.key, a.topic() === 'compo' ? [x.hum, x.humA] : 0, !!a.djRoot]); };
+    MP.rasterKeyFor = function (this: any, auxOverride?: Record<string, unknown>, surfaceEnabled: boolean = false): string { return this.rasterKey(auxOverride, surfaceEnabled); };
     MP.setSurfaceMaskEnabled = function (this: any, enabled: any, refresh: any = true) {
         enabled = !!enabled;
         if (this.surfaceEnabled === enabled)
@@ -946,20 +951,132 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
         return Math.max(1, Math.min(this.detail?.active ? 10 : MAX_TILE_Z, Math.ceil(Math.log2(need) - 0.08)));
     };
     MP.tileGeom = function (this: any, z: number) { const g = (this.W / 2048) / Math.pow(2, z); return { g, span: TILE * g, nx: Math.ceil(this.W / (TILE * g)), ny: Math.ceil(this.H / (TILE * g)) }; };
-    MP.visibleTiles = function (this: { view: { x: number; y: number; s: number }; tileGeom(z: number): { span: number; nx: number; ny: number }; vw: number; vh: number; H: number }, z: number, prioritize: boolean = true): MapTileCoord[] {
-        const v = this.view;
-        if (!(v.s > 0) || !Number.isFinite(v.s)) return [];
+    MP.tilesForBounds = function (this: { tileGeom(z: number): { span: number; nx: number; ny: number }; H: number }, z: number, gx0: number, gy0: number, gx1: number, gy1: number, prioritize: boolean = true): MapTileCoord[] {
         const { span, nx, ny } = this.tileGeom(z);
         if (!(span > 0) || !Number.isFinite(span)) return [];
-        const gx0 = -v.x / v.s, gx1 = (this.vw - v.x) / v.s, gy0 = Math.max(0, -v.y / v.s), gy1 = Math.min(this.H, (this.vh - v.y) / v.s);
-        const out: MapTileCoord[] = [], cx = (gx0 + gx1) / 2, cy = (gy0 + gy1) / 2;
-        for (let ty = Math.max(0, Math.floor(gy0 / span)); ty <= Math.min(ny - 1, Math.floor(gy1 / span)); ty++)
+        const y0 = Math.max(0, gy0), y1 = Math.min(this.H, gy1);
+        if (y1 < y0) return [];
+        const out: MapTileCoord[] = [], cx = (gx0 + gx1) / 2, cy = (y0 + y1) / 2;
+        for (let ty = Math.max(0, Math.floor(y0 / span)); ty <= Math.min(ny - 1, Math.floor(y1 / span)); ty++)
             for (let tx = Math.floor(gx0 / span); tx <= Math.floor(gx1 / span); tx++)
                 out.push({ z, tx, ty, txm: ((tx % nx) + nx) % nx, d: Math.hypot((tx + 0.5) * span - cx, (ty + 0.5) * span - cy) });
         if (prioritize) out.sort((a, b) => a.d - b.d);
         return out;
     };
-    MP.tileKey = function (this: { texKey: string }, z: number, txm: number, ty: number): string { return this.texKey + '|relief1|' + z + '|' + txm + '|' + ty; };
+    MP.visibleTiles = function (this: { view: { x: number; y: number; s: number }; tilesForBounds(z: number, gx0: number, gy0: number, gx1: number, gy1: number, prioritize?: boolean): MapTileCoord[]; vw: number; vh: number; H: number }, z: number, prioritize: boolean = true): MapTileCoord[] {
+        const v = this.view;
+        if (!(v.s > 0) || !Number.isFinite(v.s)) return [];
+        return this.tilesForBounds(z, -v.x / v.s, -v.y / v.s, (this.vw - v.x) / v.s, (this.vh - v.y) / v.s, prioritize);
+    };
+    MP.tileKeyFor = function (rasterKey: string, z: number, txm: number, ty: number): string { return rasterKey + '|relief1|' + z + '|' + txm + '|' + ty; };
+    MP.tileKey = function (this: { texKey: string; tileKeyFor(rk: string, z: number, txm: number, ty: number): string }, z: number, txm: number, ty: number): string { return this.tileKeyFor(this.texKey, z, txm, ty); };
+    MP.exportTileZoom = function (this: any, worldPx: number, exactBaseMatch: boolean): number {
+        if (!this.d || !(this.W > 0)) return 0;
+        if (exactBaseMatch) {
+            const readyBase = this.texDataKey === this.texKey && this.tex ? this.tex.width : (this.backdrop?.()?.width || 0);
+            const effectiveOverview = readyBase > 0 ? readyBase : (this.fullOverviewWidth || 2048);
+            if (worldPx <= effectiveOverview * 1.04) return 0;
+        }
+        const need = worldPx / 2048;
+        return Math.max(1, Math.min(MAX_TILE_Z, Math.ceil(Math.log2(Math.max(1, need)) - 0.08)));
+    };
+    MP.tileCacheStats = function (this: any, bounds: { gx0: number; gy0: number; gx1: number; gy1: number }, worldPx: number, auxOverride?: Record<string, unknown>) {
+        const rasterKey = this.rasterKeyFor(auxOverride, false);
+        const exactBaseMatch = rasterKey === this.texKey && this.texDataKey === this.texKey && !!this.tex;
+        const z = this.exportTileZoom(worldPx, exactBaseMatch);
+        if (!z) return { z: 0, total: 0, unique: 0, memHits: 0, diskHits: 0, rasterKey, exactBaseMatch };
+        const list: MapTileCoord[] = this.tilesForBounds(z, bounds.gx0, bounds.gy0, bounds.gx1, bounds.gy1, false);
+        const store = !G.Studio?.isOpen && !G.Studio?.terrainPreview ? this.tileStore : null;
+        const seen = new Set<string>();
+        let memHits = 0, diskHits = 0;
+        for (const t of list) {
+            const key = this.tileKeyFor(rasterKey, z, t.txm, t.ty);
+            if (seen.has(key)) continue;
+            seen.add(key);
+            if (this.tiles?.has(key)) memHits++;
+            else if (store && store.has(store.prefix + key.slice(key.indexOf(',')))) diskHits++;
+        }
+        return { z, total: list.length, unique: seen.size, memHits, diskHits, rasterKey, exactBaseMatch };
+    };
+    MP.acquireSharedTile = async function (this: any, z: number, txm: number, ty: number, opts: {
+        rasterKey: string;
+        auxObj: Record<string, unknown>;
+        topic: string;
+        season: number;
+        checkCancelled?: () => void;
+        pinSet?: Set<string>;
+        onRenderId?: (id: number) => void;
+    }): Promise<{ img: CanvasImageSource & MapTileResource; source: 'memory' | 'disk' | 'render' }> {
+        this.tiles ||= new Map();
+        const key = this.tileKeyFor(opts.rasterKey, z, txm, ty);
+        const cached: MapTileEntry | undefined = this.tiles.get(key);
+        if (cached?.img) {
+            this.tiles.delete(key);
+            this.tiles.set(key, cached);
+            opts.pinSet?.add(key);
+            return { img: cached.img, source: 'memory' };
+        }
+        const store = !G.Studio?.isOpen && !G.Studio?.terrainPreview ? this.tileStore : null;
+        const diskKey = store ? store.prefix + key.slice(key.indexOf(',')) : null;
+        if (store && diskKey && store.has(diskKey)) {
+            const pixels: Uint8ClampedArray | null = await store.read(diskKey);
+            opts.checkCancelled?.();
+            if (pixels) {
+                this.diskHits = (this.diskHits || 0) + 1;
+                const again: MapTileEntry | undefined = this.tiles.get(key);
+                if (again?.img) {
+                    opts.pinSet?.add(key);
+                    return { img: again.img, source: 'disk' };
+                }
+                const imgCv = document.createElement('canvas');
+                imgCv.width = imgCv.height = TILE;
+                imgCv.getContext('2d')!.putImageData(
+                    new ImageData(new Uint8ClampedArray(pixels.buffer as ArrayBuffer, pixels.byteOffset, pixels.byteLength), TILE, TILE),
+                    0, 0
+                );
+                const entry: MapTileEntry = { img: imgCv, mask: null, z, txm, ty };
+                this.tiles.set(key, entry);
+                opts.pinSet?.add(key);
+                this.tileLimit = Math.max(this.tileLimit || 0, 512, this.tilePins?.size || 0);
+                this.trimTiles();
+                return { img: imgCv, source: 'disk' };
+            }
+        }
+        const { g, span } = this.tileGeom(z);
+        const pixels = new Uint8ClampedArray(TILE * TILE * 4);
+        const onPixels = (m: MapTileStripMsg) => {
+            const y = m.y || 0;
+            pixels.set(new Uint8ClampedArray(m.buf.buffer, m.buf.byteOffset, m.buf.byteLength), y * TILE * 4);
+        };
+        const renderJob = this.app.render({
+            w: TILE, h: TILE, pad: 1, surfaceMask: false,
+            terrainKey: G.Studio?.terrainPreview?.key,
+            x0: txm * span, y0: ty * span, s: g,
+            topic: opts.topic, season: opts.season, aux: opts.auxObj,
+            strips: 1, nativeBands: true
+        }, onPixels);
+        if (opts.onRenderId && renderJob?.renderId != null) opts.onRenderId(renderJob.renderId);
+        await renderJob;
+        opts.checkCancelled?.();
+        if (store && diskKey) store.write(diskKey, pixels);
+        const again: MapTileEntry | undefined = this.tiles.get(key);
+        if (again?.img) {
+            opts.pinSet?.add(key);
+            return { img: again.img, source: 'render' };
+        }
+        const imgCv = document.createElement('canvas');
+        imgCv.width = imgCv.height = TILE;
+        imgCv.getContext('2d')!.putImageData(
+            new ImageData(new Uint8ClampedArray(pixels.buffer as ArrayBuffer, pixels.byteOffset, pixels.byteLength), TILE, TILE),
+            0, 0
+        );
+        const entry: MapTileEntry = { img: imgCv, mask: null, z, txm, ty };
+        this.tiles.set(key, entry);
+        opts.pinSet?.add(key);
+        this.tileLimit = Math.max(this.tileLimit || 0, 512, this.tilePins?.size || 0);
+        this.trimTiles();
+        return { img: imgCv, source: 'render' };
+    };
     MP.cappedTileZoom = function (this: any, rawZ?: number): number {
         let z = rawZ ?? this.tileZoom();
         if (!(z > 0)) return 0;
@@ -1246,7 +1363,7 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
         // The displayed fallback stays pinned until its replacement is ready.
         for (const key of this.tiles.keys()) {
             if (this.tiles.size <= this.tileLimit) break;
-            if (!this.tilePins?.has(key)) {
+            if (!this.tilePins?.has(key) && !this.exportPins?.has(key)) {
                 releaseTile(this.tiles.get(key));
                 this.tiles.delete(key);
             }
@@ -1638,11 +1755,40 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
                 this.overlayCacheKey = '';
             }
         try {
+            this.renderOverlayPass(c, ks, VS, !cachingOverlay);
+            if (cachingOverlay) {
+                this.overlayCacheKey = ovKey;
+                this.overlayCachePaths = this.paths;
+                this.overlayCacheData = this.d;
+            }
+        } finally {
+            this.ctx = mainCtx;
+        }
+        if (cachingOverlay) {
+            mainCtx.setTransform(1, 0, 0, 1, 0, 0);
+            mainCtx.drawImage(this.overlayCacheCanvas, 0, 0);
+            mainCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            app.drawTools && app.drawTools(mainCtx, this, ks);
+        }
+        }
+        // A moving camera invalidates its snapshot before it can ever be reused.
+        // Build the full-resolution cache only once the same static view is drawn again.
+        if (this.lastFrameKey === frameKey)
+            this.saveFrame(styled, frameKey);
+        this.lastFrameKey = frameKey;
+        this.presentFrame(ks, VS, false);
+        if(allowPreview) this.stillView={key:this.texKey,d:this.d,w:this.cv.width,h:this.cv.height,dpr,x:v.x,y:v.y,s:v.s};
+        app.onViewChange && app.onViewChange();
+        this.scheduleTiles(moving);
+    };
+    MP.renderOverlayPass = function (this: any, ctx: CanvasRenderingContext2D, ks: number[], VS: { filter: string; bg: string; coast?: string; font?: string; river?: string; political?: boolean }, drawTools: boolean) {
+        let c = ctx;
+        const app = this.app, dpr: number = this.dpr, v = this.view, W: number = this.W, s: number = v.s;
         const aux = app.aux, tab = app.tab, zr = this.zoomRel(), lv = levelOf(zr), topic = app.topic(), px = 1 / s, d = this.d, terrainDraft = G.Studio?.terrainDraft;
-        let curK: any = 0; // 当前世界副本：V(path) 取该副本视口附近的子路径
-        const V = (P: any) => P && P._view ? P._view(-v.x / s - curK * W, -v.y / s, (this.vw - v.x) / s - curK * W, (this.vh - v.y) / s) : P;
-        const lineCopies = this.lineCopies();
-        const each = (fn: any) => { for (const k of lineCopies) {
+        let curK = 0; // 当前世界副本：V(path) 取该副本视口附近的子路径
+        const V = (P: Path2D & { _view?: (x0: number, y0: number, x1: number, y1: number) => Path2D }) => P && P._view ? P._view(-v.x / s - curK * W, -v.y / s, (this.vw - v.x) / s - curK * W, (this.vh - v.y) / s) : P;
+        const lineCopies: number[] = this.lineCopies();
+        const each = (fn: (k: number) => void) => { for (const k of lineCopies) {
             curK = k;
             c.setTransform(dpr * s, 0, 0, dpr * s, dpr * (v.x + k * W * s), dpr * v.y);
             fn(k);
@@ -1657,53 +1803,47 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
                 c.strokeStyle = VS.coast || 'rgba(110,150,185,.3)';
                 c.lineWidth = 0.7 * px;
                 c.stroke(V(draftGeo?.sea || this.paths.cont.sea));
-                // 陆地 35 层等高线改在栅格里按设色地表逐像素描出（core/render.js），与海岸线、色带同源，不再在此叠矢量线
             });
-        // 城市建成区（新城市生成器）：在原位绘制建成区、街区、干道、城墙
-        // 小型湖泊：区域级起显示较大的，地方级起显示全部（全图不画，节省绘制）
-        const compo = topic === 'compo', ovT: any = compo && aux.humA > 0.04 ? aux.hum : null; // 综合地图：叠了哪张人文图
+        const compo = topic === 'compo', ovT: string | null = compo && aux.humA > 0.04 ? aux.hum : null;
         if (aux.lakes !== false && lv >= 1 && tab !== 'plates')
             each(() => {
                 c.fillStyle = compo ? '#cec5b5' : '#a9d2e6';
                 c.strokeStyle = compo ? 'rgba(110,89,57,.85)' : 'rgba(72,122,160,.55)';
                 c.lineWidth = 1.2 * px;
-                const ks: any = lv >= 2 ? [0, 1] : [0];
-                for (const k of ks)
+                const lakeLevels: number[] = lv >= 2 ? [0, 1] : [0];
+                for (const k of lakeLevels)
                     c.stroke(V(smallLakes[k]));
-                for (const k of ks)
+                for (const k of lakeLevels)
                     c.fill(V(smallLakes[k]));
-            }); // 先描边后填色：相邻小湖融为一体，不出现内部轮廓
+            });
         if (compo && G.CompoMap)
-            G.CompoMap.draw(this, c, app); // 山、林、草、沙符号：在河流与交通之下
-        // 1.6.6 重大工程融合绘制辅助：按原版地图图层顺序分 4 层自然嵌入（运河→河流后、长城→界线后、驰道/铁路→路网后、点标→符号层）
+            G.CompoMap.draw(this, c, app);
         const isPoiTopic = tab === 'human' && (topic === 'poi' || topic === 'heritage');
         const pf = app.poiFilter || { wonders: 1, works: 1, naturals: 1, heritage: 1, status: 'all' };
         const showWorksLayer = !terrainDraft && !(G.Timeline && G.Timeline.on) && tab !== 'plates' && d.works && d.works.length && (isPoiTopic ? pf.works !== 0 : !!aux.works);
         const riverCol = compo ? '#4d7590' : ((VSTYLE[aux.style] || VSTYLE['default']).river || '#4b8fc6');
-        const workView: any = showWorksLayer && G.PoiRender ? { W, vx: v.x, vy: v.y, s, vw: this.vw, vh: this.vh, lv, zr, copies: lineCopies } : null;
-        const workBaseOpts: any = workView ? {
+        const workView = showWorksLayer && G.PoiRender ? { W, vx: v.x, vy: v.y, s, vw: this.vw, vh: this.vh, lv, zr, copies: lineCopies } : null;
+        const workBaseOpts = workView ? {
             detailed: isPoiTopic,
             catFilter: isPoiTopic ? (app.workCat || null) : null,
             onlyAlive: isPoiTopic && pf.status === 'alive',
             compo,
             riverColor: riverCol
         } : null;
-        const workCache: any = workView ? { workHits: [], workPoints: [] } : null;
-        const drawWorkLayer = (layers: any) => {
-            if (!workView) return;
+        const workCache: { workHits: unknown[]; workPoints: unknown[] } | null = workView ? { workHits: [], workPoints: [] } : null;
+        const drawWorkLayer = (layers: string[]) => {
+            if (!workView || !workCache) return;
             c.setTransform(dpr, 0, 0, dpr, 0, 0);
             const res = G.PoiRender.drawWorks(c, workView, d.works, { ...workBaseOpts, layers });
             if (res.workHits.length) workCache.workHits.push(...res.workHits);
             if (res.workPoints.length) workCache.workPoints.push(...res.workPoints);
         };
-        // 河流
         const seasonal = tab === 'season' && app.sx.srivers;
         if ((aux.rivers || seasonal) && !G.Studio?.replacesMapRivers) {
             const rp = this.riverPaths(seasonal ? app.season : null), wf = Math.min(2.4, 0.85 + 0.35 * Math.log2(Math.max(1, zr)));
-            // 视觉层次：全图只显示世界级干流；放大逐级显示区域、地方、细部支流（细一级的河更细更淡）
-            const widths: any = [0.55, 0.8, 1.15, 1.6, 2.3], tierMax = Math.min(3, lv);
+            const widths: number[] = [0.55, 0.8, 1.15, 1.6, 2.3], tierMax = Math.min(3, lv);
             each(() => {
-                for (let t: any = tierMax; t >= 0; t--) {
+                for (let t = tierMax; t >= 0; t--) {
                     const T = rp.byTier[t], fade = t < tierMax ? 1 : lv === 0 ? 1 : 0.8;
                     const RC = compo ? '#4d7590' : (VSTYLE[this.app.aux.style] || VSTYLE['default']).river;
                     c.strokeStyle = historical ? (fade < 1 ? 'rgba(78,129,154,.53)' : 'rgba(69,122,152,.73)') : RC ? (fade < 1 ? RC + 'd9' : RC) : fade < 1 ? 'rgba(75,143,198,.85)' : '#4b8fc6';
@@ -1711,14 +1851,14 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
                         c.save();
                         c.translate(0.8 * px, 0.9 * px);
                         c.strokeStyle = 'rgba(244,237,224,.8)';
-                        for (let i: any = 0; i < 5; i++) {
+                        for (let i = 0; i < 5; i++) {
                             c.lineWidth = Math.max(lv === 0 ? 0.8 : 0.6, widths[i] * wf * 0.75) * px;
                             c.stroke(V(T.cls[i]));
                         }
                         c.restore();
                         c.strokeStyle = fade < 1 ? 'rgba(77,117,144,.85)' : '#4d7590';
-                    } // 压印高光
-                    for (let i: any = 0; i < 5; i++) {
+                    }
+                    for (let i = 0; i < 5; i++) {
                         c.lineWidth = Math.max(lv === 0 ? 0.9 : 0.5, widths[i] * wf * (lv === 0 ? 1.3 : 1) * (historical ? .76 : compo ? .7 : 1)) * px;
                         c.stroke(V(T.cls[i]));
                     }
@@ -1734,16 +1874,14 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
                 this.strokeMeasuredRivers(c, rp, s, 1, V);
             });
         }
-        // 运河紧随原版河流层绘制，色宽同源、自然位于边界与桥梁之下
         drawWorkLayer(['canal']);
-        // 边界（矢量）：省界 < 名义宣称 < 部族边疆 < 国界
         const human = tab === 'human' || !!ovT, bTopic = ovT || topic, polTopic = human && POLITICAL_TOPIC[bTopic], showStates = !historical && (aux.borders || polTopic || (human && bTopic === 'system') || POL);
         if (tab !== 'plates' && tab !== 'season' && !terrainDraft && !G.Studio?.politicalDraft)
             each(() => {
                 if (polTopic && (bTopic === 'province' || (lv >= 2 && !compo))) {
                     this.strokeProvinces(c, px, V(this.paths.borders.province));
                 }
-                if (human && bTopic === 'dejure') { // 法理疆域：头衔之间是深色实线，法理与无法理之地之间是细虚线
+                if (human && bTopic === 'dejure') {
                     const DB = this.app.djRoot && this.paths.borders.dejureRoot ? this.paths.borders.dejureRoot : this.paths.borders.dejure;
                     if (this.app.djRoot) {
                         c.setLineDash([2.5 * px, 2 * px]);
@@ -1751,7 +1889,7 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
                         c.lineWidth = 0.8 * px;
                         c.stroke(V(this.paths.borders.dejure));
                         c.setLineDash([]);
-                    } // 按法统看：法统内部各帝国之间是淡虚线
+                    }
                     c.strokeStyle = 'rgba(255,255,255,.55)';
                     c.lineWidth = 2.6 * px;
                     c.stroke(V(DB));
@@ -1771,10 +1909,10 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
                     c.stroke(V(this.paths.borders.claim));
                     c.setLineDash([]);
                 }
-                if (showStates && POL) { // 政区图：细而清晰的深灰国界，部族边疆用细虚线
+                if (showStates && POL) {
                     this.strokeCountries(c, px, V(this.paths.borders.country), V(this.paths.borders.frontier));
                 }
-                else if (showStates && compo) { // 综合地图：棕墨细国界，外侧一道淡淡的纸色，像旧地图集上手描的界线
+                else if (showStates && compo) {
                     c.strokeStyle = 'rgba(240,232,212,.45)';
                     c.lineWidth = 2.4 * px;
                     c.stroke(V(this.paths.borders.country));
@@ -1803,29 +1941,26 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
                     c.setLineDash([]);
                 }
             });
-        // 长城 / 烽燧 / 海防紧随界线层绘制，与疆界协调共生
         drawWorkLayer(['defense']);
-        // 交通（按分级显示）
         const showTransport = aux.roads && tab !== 'plates' && !terrainDraft && !G.Studio?.roadDraft;
-        if (showTransport && compo && this.cv.width > 0 && this.cv.height > 0) { // 综合地图：道路先画在单独一层，再用正片叠底“吃”进纸里——墨色随底下的地形深浅变化，不浮在上面
-            const L = this.roadLayer || (this.roadLayer = document.createElement('canvas'));
+        if (showTransport && compo && this.cv.width > 0 && this.cv.height > 0) {
+            const L: HTMLCanvasElement = this.roadLayer || (this.roadLayer = document.createElement('canvas'));
             if (L.width !== this.cv.width || L.height !== this.cv.height) {
                 L.width = this.cv.width;
                 L.height = this.cv.height;
             }
-            const lc: any = L.getContext('2d'), main = c, R = this.paths.roads, rw = Math.min(1.45, 0.85 + 0.17 * Math.log2(Math.max(1, zr)));
+            const lc = L.getContext('2d')!, main = c, R = this.paths.roads, rw = Math.min(1.45, 0.85 + 0.17 * Math.log2(Math.max(1, zr)));
             lc.setTransform(1, 0, 0, 1, 0, 0);
             lc.clearRect(0, 0, L.width, L.height);
             c = lc;
             c.lineJoin = 'round';
-            const st = (P: any, col: any, w: any, d: any, cap?: any, op?: any) => { c.globalCompositeOperation = op || 'source-over'; c.lineCap = cap || 'round'; c.setLineDash(d ? d.map((x: any) => x * rw * px) : []); c.strokeStyle = col; c.lineWidth = w * rw * px; c.stroke(V(P)); c.setLineDash([]); c.globalCompositeOperation = 'source-over'; };
+            const st = (P: Path2D & { _view?: (x0: number, y0: number, x1: number, y1: number) => Path2D }, col: string, w: number, dash: number[] | null, cap?: CanvasLineCap, op?: GlobalCompositeOperation) => { c.globalCompositeOperation = op || 'source-over'; c.lineCap = cap || 'round'; c.setLineDash(dash ? dash.map((x: number) => x * rw * px) : []); c.strokeStyle = col; c.lineWidth = w * rw * px; c.stroke(V(P)); c.setLineDash([]); c.globalCompositeOperation = 'source-over'; };
             each(() => {
                 st(R.sea, lv ? 'rgba(60,92,112,.68)' : 'rgba(48,84,107,.50)', lv ? 0.8 : 0.75, lv ? [3, 3.5] : [2.5, 3]);
                 st(R.seaTrunk, 'rgba(52,84,106,.82)', 1.25, [5, 3.5]);
                 if (R.seaMonsoon)
                     st(R.seaMonsoon, 'rgba(34,104,114,.82)', 1.15, [6, 2.5, 2, 2.5]);
                 st(lv >= 1 ? R.river : R.riverTrunk, 'rgba(46,78,104,.75)', 1.2, [4, 3]);
-                // 驿道、官道、乡道用生成的手绘路面贴图，画在山林符号层里（见 compo-map.js）；这里只留航线与内河航道
             });
             c = main;
             c.save();
@@ -1844,7 +1979,6 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
                 const R = this.paths.roads;
                 c.save();
                 if (light) c.globalAlpha = .56;
-                // 海运航线：区域航线细虚线，干线航线（顺洋流/信风主航道）粗一些，季风航道以青碧点划线区分
                 c.setLineDash(lv ? [4 * px, 3.5 * px] : [2.5 * px, 3 * px]);
                 c.strokeStyle = lv ? 'rgba(47,100,152,.58)' : 'rgba(39,85,129,.51)';
                 c.lineWidth = (lv ? 1 : 0.78) * px;
@@ -1878,7 +2012,6 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
             });
             this.drawSeaArrows(ks, lv, false);
         }
-        // 手绘底图也使用真实铁路路径。路基与深色轨道间的浅色枕木独立于工程开关。
         if (showTransport) each(() => {
             const tracks = V(this.paths.roads.rail);
             c.save();
@@ -1889,7 +2022,6 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
             c.strokeStyle = '#fcf5e2'; c.lineWidth = 1.45 * px; c.stroke(tracks);
             c.restore();
         });
-        // 驰道 / 栈道 / 铁路干线紧随路网层、位于桥梁之前
         drawWorkLayer(['transport']);
         if (showTransport && lv >= 1)
             this.drawBridges(ks, lv);
@@ -1912,10 +2044,9 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
         }
         c.setTransform(dpr, 0, 0, dpr, 0, 0);
         if (d.magic && topic === 'magic' && !terrainDraft && !app.aux.gray) {
-            G.MagicMap.weather(c,d,this,app.magic,app.season,ks);
+            G.MagicMap.weather(c, d, this, app.magic, app.season, ks);
             G.MagicMap.draw(c, d, v, this.vw, this.vh, lv, app.magic, app.season);
         }
-        // 点状重大工程坐标标（大坝、河堤枢纽、渠首、梯田、大桥、隧道等）
         drawWorkLayer(['point']);
         this.workHitCache = workCache;
         if (aux.grid || POL)
@@ -1924,31 +2055,207 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
             this.drawPolar();
         if (aux.landform && tab !== 'plates')
             this.drawSymbols(ks, zr);
-        if (!cachingOverlay) app.drawTools && app.drawTools(c, this, ks);
+        if (drawTools) app.drawTools && app.drawTools(c, this, ks);
         if (!this.detail.active || !this.detail.regionFade) this.drawLabels(ks, zr, lv);
-        if (cachingOverlay) {
-            this.overlayCacheKey = ovKey;
-            this.overlayCachePaths = this.paths;
-            this.overlayCacheData = this.d;
+    };
+    MP.renderViewportExport = async function (this: any, opts: {
+        cx: number;
+        cy: number;
+        spanW: number;
+        spanH: number;
+        ow: number;
+        oh: number;
+        logicalW: number;
+        logicalH: number;
+        fitScale: number;
+        aux: Record<string, unknown>;
+        sx?: Record<string, unknown>;
+        onProgress?: (fraction: number, label: string) => void;
+        checkCancelled?: () => void;
+        onRenderId?: (id: number) => void;
+    }): Promise<{ canvas: HTMLCanvasElement; stats: { z: number; total: number; memHits: number; diskHits: number; rendered: number } }> {
+        const app = this.app;
+        const mergedAux: Record<string, unknown> = { ...app.aux, ...opts.aux };
+        const mergedSx: Record<string, unknown> = { ...app.sx, ...(opts.sx || {}) };
+        const topic: string = this.rasterTopic();
+        const season: number = app.season || 0;
+        const rasterKey = this.rasterKeyFor(mergedAux, false);
+        const exactBaseMatch = rasterKey === this.texKey && this.texDataKey === this.texKey && !!this.tex;
+        const pxPerGrid = opts.ow / opts.spanW;
+        const worldPx = pxPerGrid * this.W;
+        const z = this.exportTileZoom(worldPx, exactBaseMatch);
+        const gx0 = opts.cx - opts.spanW / 2, gx1 = opts.cx + opts.spanW / 2;
+        const gy0 = opts.cy - opts.spanH / 2, gy1 = opts.cy + opts.spanH / 2;
+        const workerAux: Record<string, unknown> = {
+            magicMode: app.magic?.mode,
+            naturals: mergedAux['naturals'], elev: mergedAux['elev'], depth: mergedAux['depth'], lakes: mergedAux['lakes'],
+            snow: mergedAux['snow'], frost: mergedAux['frost'], landform: mergedAux['landform'], rivers: mergedAux['rivers'],
+            style: mergedAux['style'], coast: mergedAux['coast'], borders: mergedAux['borders'], nominal: mergedAux['nominal'],
+            gray: !!mergedAux['gray'], djRoot: !!app.djRoot,
+            hum: mergedAux['hum'], humA: app.topic() === 'compo' ? mergedAux['humA'] : 0,
+            dpr: Math.min(3, window.devicePixelRatio || 1)
+        };
+        const outCv = document.createElement('canvas');
+        outCv.width = opts.ow;
+        outCv.height = opts.oh;
+        const outCtx = outCv.getContext('2d');
+        if (!outCtx) {
+            outCv.width = outCv.height = 0;
+            throw new Error('无法创建导出画布，请降低倍率或尺寸后重试');
         }
+        const VS = G.Render.analyticalTopics.has(app.topic()) ? VSTYLE['default'] : VSTYLE[String(mergedAux['style'] || 'default')] || VSTYLE['default'];
+        const tileImages = new Map<string, CanvasImageSource & MapTileResource>();
+        const pinSet = new Set<string>();
+        const prevExportPins = this.exportPins;
+        this.exportPins = pinSet;
+        let memHits = 0, diskHits = 0, rendered = 0, uniqueCount = 0;
+        let tileList: MapTileCoord[] = [];
+        try {
+            if (z > 0) {
+                tileList = this.tilesForBounds(z, gx0, gy0, gx1, gy1, true);
+                const uniqueTiles: MapTileCoord[] = [];
+                const seen = new Set<string>();
+                for (const t of tileList) {
+                    const uk = t.txm + ':' + t.ty;
+                    if (seen.has(uk)) continue;
+                    seen.add(uk);
+                    uniqueTiles.push(t);
+                }
+                uniqueCount = uniqueTiles.length;
+                let cursor = 0, done = 0;
+                const concurrency = G.AtlasViewport?.android ? 2 : 4;
+                const worker = async () => {
+                    while (cursor < uniqueTiles.length) {
+                        opts.checkCancelled?.();
+                        const t = uniqueTiles[cursor++];
+                        const res = await this.acquireSharedTile(z, t.txm, t.ty, {
+                            rasterKey, auxObj: workerAux, topic, season,
+                            checkCancelled: opts.checkCancelled, pinSet, onRenderId: opts.onRenderId
+                        });
+                        tileImages.set(t.txm + ':' + t.ty, res.img);
+                        if (res.source === 'memory') memHits++;
+                        else if (res.source === 'disk') diskHits++;
+                        else rendered++;
+                        done++;
+                        const hits = memHits + diskHits;
+                        opts.onProgress?.(0.72 * (done / Math.max(1, uniqueCount)),
+                            `加载瓦片 ${done}/${uniqueCount}` + (hits ? `（共享缓存命中 ${hits}）` : ''));
+                    }
+                };
+                await Promise.all(Array.from({ length: Math.min(concurrency, uniqueTiles.length) }, worker));
+            }
+            opts.checkCancelled?.();
+            opts.onProgress?.(0.75, '合成矢量图层与注记…');
+            // 1. 底色与栅格瓦片（复用共享缓存）
+            outCtx.setTransform(1, 0, 0, 1, 0, 0);
+            outCtx.filter = 'none';
+            outCtx.fillStyle = app.topic() === 'magic' ? '#101523' : VS.bg;
+            outCtx.fillRect(0, 0, opts.ow, opts.oh);
+            outCtx.imageSmoothingEnabled = true;
+            outCtx.imageSmoothingQuality = 'high';
+            const originX = opts.ow / 2 - opts.cx * pxPerGrid;
+            const originY = opts.oh / 2 - opts.cy * pxPerGrid;
+            const worldSpanPx = this.W * pxPerGrid;
+            const k0 = Math.floor(-originX / worldSpanPx);
+            const k1 = Math.floor((opts.ow - originX) / worldSpanPx);
+            const ks: number[] = [];
+            for (let k = k0; k <= k1; k++) ks.push(k);
+            const overview = exactBaseMatch ? this.backdrop() : null;
+            if (overview) {
+                for (const k of ks)
+                    outCtx.drawImage(overview, originX + k * worldSpanPx, originY, worldSpanPx, this.H * pxPerGrid);
+            }
+            if (z > 0) {
+                const { span } = this.tileGeom(z);
+                const tilePx = span * pxPerGrid;
+                for (const t of tileList) {
+                    const img = tileImages.get(t.txm + ':' + t.ty);
+                    if (!img) continue;
+                    const left = Math.round(originX + t.tx * tilePx);
+                    const top = Math.round(originY + t.ty * tilePx);
+                    const width = Math.round(originX + (t.tx + 1) * tilePx) - left;
+                    const height = Math.round(originY + (t.ty + 1) * tilePx) - top;
+                    if (width > 0 && height > 0) outCtx.drawImage(img, left, top, width, height);
+                }
+            }
+            // 2. 矢量图层、符号与注记（同步切换上下文，零副作用）
+            const exportDpr = opts.ow / opts.logicalW;
+            const logicalS = opts.logicalW / opts.spanW;
+            const exportView = { s: logicalS, x: opts.logicalW / 2 - opts.cx * logicalS, y: opts.logicalH / 2 - opts.cy * logicalS };
+            const styled = VS.filter !== 'none';
+            let exportVcv: HTMLCanvasElement | null = null;
+            let vecCtx: CanvasRenderingContext2D = outCtx;
+            if (styled) {
+                exportVcv = document.createElement('canvas');
+                exportVcv.width = opts.ow;
+                exportVcv.height = opts.oh;
+                const vctx = exportVcv.getContext('2d');
+                if (vctx) vecCtx = vctx;
+            }
+            const saved = {
+                cv: this.cv, ctx: this.ctx, vw: this.vw, vh: this.vh, dpr: this.dpr, view: this.view,
+                vcv: this.vcv, roadLayer: this.roadLayer, exportFitScale: this.exportFitScale,
+                hits: this.hits, cityDots: this.cityDots, fortDots: this.fortDots, heritageDots: this.heritageDots,
+                holySites: this.holySites, wonderDots: this.wonderDots, naturalDots: this.naturalDots,
+                workHitCache: this.workHitCache, font: FONT, aux: app.aux, sx: app.sx
+            };
+            try {
+                FONT = VS.font || SERIFMap;
+                this.cv = outCv;
+                this.ctx = vecCtx;
+                this.vw = opts.logicalW;
+                this.vh = opts.logicalH;
+                this.dpr = exportDpr;
+                this.view = exportView;
+                this.vcv = exportVcv;
+                this.roadLayer = null;
+                this.exportFitScale = opts.fitScale;
+                app.aux = mergedAux;
+                app.sx = mergedSx;
+                if (app.drawHistory) app.drawHistory(outCtx, this, this.lineCopies());
+                this.renderOverlayPass(vecCtx, ks, VS, false);
+                app.drawHistoryDynamic?.(vecCtx, this, ks);
+                if (exportVcv && vecCtx !== outCtx) {
+                    outCtx.setTransform(1, 0, 0, 1, 0, 0);
+                    outCtx.filter = VS.filter;
+                    outCtx.drawImage(exportVcv, 0, 0);
+                    outCtx.filter = 'none';
+                }
+                if (!G.Render.analyticalTopics.has(app.topic()))
+                    this.drawDecor(outCtx, String(mergedAux['style'] || 'default'));
+            } finally {
+                if (this.roadLayer && this.roadLayer !== saved.roadLayer) {
+                    this.roadLayer.width = this.roadLayer.height = 0;
+                }
+                if (exportVcv) exportVcv.width = exportVcv.height = 0;
+                this.cv = saved.cv;
+                this.ctx = saved.ctx;
+                this.vw = saved.vw;
+                this.vh = saved.vh;
+                this.dpr = saved.dpr;
+                this.view = saved.view;
+                this.vcv = saved.vcv;
+                this.roadLayer = saved.roadLayer;
+                this.exportFitScale = saved.exportFitScale;
+                this.hits = saved.hits;
+                this.cityDots = saved.cityDots;
+                this.fortDots = saved.fortDots;
+                this.heritageDots = saved.heritageDots;
+                this.holySites = saved.holySites;
+                this.wonderDots = saved.wonderDots;
+                this.naturalDots = saved.naturalDots;
+                this.workHitCache = saved.workHitCache;
+                FONT = saved.font;
+                app.aux = saved.aux;
+                app.sx = saved.sx;
+            }
+            return { canvas: outCv, stats: { z, total: uniqueCount, memHits, diskHits, rendered } };
+        } catch (err) {
+            outCv.width = outCv.height = 0;
+            throw err;
         } finally {
-            this.ctx = mainCtx;
+            this.exportPins = prevExportPins;
+            this.trimTiles();
         }
-        if (cachingOverlay) {
-            mainCtx.setTransform(1, 0, 0, 1, 0, 0);
-            mainCtx.drawImage(this.overlayCacheCanvas, 0, 0);
-            mainCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-            app.drawTools && app.drawTools(mainCtx, this, ks);
-        }
-        }
-        // A moving camera invalidates its snapshot before it can ever be reused.
-        // Build the full-resolution cache only once the same static view is drawn again.
-        if (this.lastFrameKey === frameKey)
-            this.saveFrame(styled, frameKey);
-        this.lastFrameKey = frameKey;
-        this.presentFrame(ks, VS, false);
-        if(allowPreview) this.stillView={key:this.texKey,d:this.d,w:this.cv.width,h:this.cv.height,dpr,x:v.x,y:v.y,s:v.s};
-        app.onViewChange && app.onViewChange();
-        this.scheduleTiles(moving);
     };
     // 海运航线沿线航向标：环流/顺流单向航道画单向航标，季风往返航道画双向换季标

@@ -228,17 +228,20 @@ test('viewport PNG captures the current canvas once and protects against stale t
             return { click() { saved = this.download; }, remove() {} };
         },
     };
+    const win = { app };
     vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../site/engine/app/export-studio.js'), 'utf8'), {
-        window: { app }, document, HTMLCanvasElement: Canvas, URL, TextEncoder, setTimeout: fn => fn(),
+        window: win, document, HTMLCanvasElement: Canvas, URL, TextEncoder, setTimeout: fn => fn(),
     });
-    click();
+    assert.equal(typeof click, 'function');
+    const quickSave = win.ExportStudio.saveViewport;
+    quickSave();
     assert.equal(count, 0);
     app.map.waitingOverview = false;
-    click();
-    click();
+    quickSave();
+    quickSave();
     assert.equal(count, 1);
     encode(null);
-    click();
+    quickSave();
     app.season = 2;
     encode(new Blob());
     assert.equal(saved, '海_陆-气温 · 夏至-当前视野.png');
