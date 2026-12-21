@@ -449,42 +449,36 @@
                 }
             }
     };
-    // ---------- 注记：原版优先级 + 屏幕避让 ----------
-    MP.drawLabels = function (this: any, ks: any, zr: any, lv: any) {
-        const c = this.ctx, v = this.view, s = v.s, d = this.d, app = this.app, aux = app.aux, tab = app.tab, topic = app.topic();
+    // ---------- 注记：原版优先级 + 世界坐标定距标绘（取消每帧屏幕网格碰撞避让） ----------
+    MP.drawLabels = function (this: any, ks: number[], zr: number, lv: number) {
+        const c: CanvasRenderingContext2D = this.ctx, v = this.view, s: number = v.s, d = this.d, app = this.app, aux = app.aux, tab: string = app.tab, topic: string = app.topic();
         c.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-        // Screen rows narrow the collision search. Reserve the original rectangles in priority order.
-        const rows = new Array(Math.max(1, Math.ceil(this.vh / 32)));
-        const rowAt = (y: any) => Math.max(0, Math.min(rows.length - 1, Math.floor(y / 32)));
-        const reserve = (box: any) => {
-            for (let row: any = rowAt(box[1]), end: any = rowAt(box[3]); row <= end; row++)
-                (rows[row] ||= []).push(box);
+        // 取消动态屏幕网格碰撞避让，保留空操作接口以兼容点状符号与历史顶层调用
+        const reserve = (_box: number[]): void => {};
+        const overlaps = (_x0: number, _y0: number, _x1: number, _y1: number): boolean => false;
+        const free = (_x0: number, _y0: number, _x1: number, _y1: number): boolean => true;
+        const widthCache: Map<string, number> = this._textWidthCache || (this._textWidthCache = new Map<string, number>());
+        const measureWidth = (str: string, font: string, lsPx: string = '0px'): number => {
+            const key = font + '\0' + lsPx + '\0' + str;
+            const cached = widthCache.get(key);
+            if (cached !== undefined)
+                return cached;
+            c.font = font;
+            if ('letterSpacing' in c)
+                (c as CanvasRenderingContext2D & { letterSpacing?: string }).letterSpacing = lsPx;
+            const w = c.measureText(str).width;
+            if (widthCache.size >= 4096)
+                widthCache.clear();
+            widthCache.set(key, w);
+            return w;
         };
-        const overlaps = (x0: any, y0: any, x1: any, y1: any) => {
-            for (let row: any = rowAt(y0), end: any = rowAt(y1); row <= end; row++) {
-                const boxes = rows[row];
-                if (boxes)
-                    for (const b of boxes)
-                        if (x0 < b[2] && x1 > b[0] && y0 < b[3] && y1 > b[1])
-                            return true;
-            }
-            return false;
-        };
-        for (const box of app.toolBoxes?.() || [])
-            reserve(box);
-        const free = (x0: any, y0: any, x1: any, y1: any) => {
-            if (overlaps(x0, y0, x1, y1))
-                return false;
-            reserve([x0, y0, x1, y1]);
-            return true;
-        };
-        const onScreen = (sx: any, sy: any, m: any = 40) => sx > -m && sy > -m && sx < this.vw + m && sy < this.vh + m;
-        const each = (gx: any, gy: any, fn: any, margin: any=40) => { for (const k of ks) {
+        const onScreen = (sx: number, sy: number, m: number = 40): boolean => sx > -m && sy > -m && sx < this.vw + m && sy < this.vh + m;
+        const each = (gx: number, gy: number, fn: (sx: number, sy: number) => void, margin: number = 40): void => { for (const k of ks) {
             const sx = v.x + (gx + k * this.W) * s, sy = v.y + gy * s;
             if (onScreen(sx, sy, margin))
                 fn(sx, sy);
         } };
-        const pointInView = (gx: any, gy: any) => {
+        const pointInView = (gx: number, gy: number): boolean => {
             const sy = v.y + gy * s;
             if (sy <= -40 || sy >= this.vh + 40)
                 return false;
@@ -494,12 +488,12 @@
             return false;
         };
         const left = (-v.x - 20) / s, right = (this.vw - v.x + 20) / s;
-        const boundsCache = this.bbCache ||= new WeakMap();
-        const pathBounds = (pts: any) => {
-            let box: any = boundsCache.get(pts);
+        const boundsCache: WeakMap<number[], [number, number, number, number]> = this.bbCache ||= new WeakMap();
+        const pathBounds = (pts: number[]): [number, number, number, number] => {
+            let box = boundsCache.get(pts);
             if (!box) {
                 box = [Infinity, Infinity, -Infinity, -Infinity];
-                for (let i: any = 0; i < pts.length; i += 2) {
+                for (let i = 0; i < pts.length; i += 2) {
                     box[0] = Math.min(box[0], pts[i]);
                     box[1] = Math.min(box[1], pts[i + 1]);
                     box[2] = Math.max(box[2], pts[i]);
@@ -509,7 +503,7 @@
             }
             return box;
         };
-        const pathInView = (pts: any) => {
+        const pathInView = (pts: number[]): boolean => {
             const box = pathBounds(pts);
             return v.y + box[3] * s >= -20 && v.y + box[1] * s <= this.vh + 20 &&
                 Math.ceil((left - box[2]) / this.W) <= Math.floor((right - box[0]) / this.W);
@@ -557,10 +551,10 @@
                     this.naturalDots.push({natural:n, x,y, r:radius, glyph});
                     if (ocean) reserve([x-radius,y-radius*.64,x+radius,y+radius*.64]);
                     if (!aux.names) return;
-                    const id='natural:'+n.id, name=N_(id,n.name), w=c.measureText(name).width/2+3;
-                    const cy = glyph ? glyph.box[3]+10 : y+(y+radius+17>v.y+this.H*s ? -1 : 1)*(radius*.88+9);
-                    const box: any = [x-w,cy-8,x+w,cy+8];
-                    if (!free(...(box as [any, any, any, any]))) return;
+                    const id = 'natural:' + n.id, name = N_(id, n.name), w = measureWidth(name, c.font) / 2 + 3;
+                    const cy = glyph ? glyph.box[3] + 10 : y + (y + radius + 17 > v.y + this.H * s ? -1 : 1) * (radius * .88 + 9);
+                    const box: [number, number, number, number] = [x - w, cy - 8, x + w, cy + 8];
+                    if (!free(box[0], box[1], box[2], box[3])) return;
                     c.lineWidth=3.3;
                     c.strokeStyle='rgba(254,250,232,.94)'; c.strokeText(name,x,cy);
                     c.fillStyle=n.metrics.ancient ? n.col : ocean?'#23536b':n.metrics.region===2?'#8e3f23':'#365e83';
@@ -889,26 +883,34 @@
         items.sort((a: any, b: any) => a[0] - b[0] || (b[2].pop || b[2].size || 0) - (a[2].pop || a[2].size || 0));
         const PH = this.vw < 600, LS = PH ? 1.12 : 1, LP = PH ? 4 : 2; // 手机：标注放大 12%、避让间距加倍，字更清楚、不挤
         const HALO = topic === 'compo' ? 'rgba(240,233,214,.9)' : 'rgba(255,255,255,.88)'; // 综合地图：纸色描边
-        const text = (str: any, sx: any, sy: any, o: any) => {
-            o = PH ? { ...o, size: o.size * LS } : o;
-            c.font = `${o.weight || 500} ${o.size}px ${FONT}`;
-            if ('letterSpacing' in c)
-                c.letterSpacing = (o.ls || 0) + 'px';
-            const w = c.measureText(str).width, h = o.size, ang = o.angle || 0;
+        interface LabelTextOpts {
+            size: number;
+            weight?: number | string;
+            color: string;
+            ls?: number;
+            angle?: number;
+            align?: 'left' | 'center';
+            halo?: number;
+            haloColor?: string;
+            id?: string;
+        }
+        const text = (str: string, sx: number, sy: number, o: LabelTextOpts): boolean => {
+            const fontSize = PH ? o.size * LS : o.size;
+            const font = `${o.weight || 500} ${fontSize}px ${FONT}`;
+            const lsPx = (o.ls || 0) + 'px';
+            const w = measureWidth(str, font, lsPx), h = fontSize, ang = o.angle || 0;
             const bw = Math.abs(Math.cos(ang)) * w + Math.abs(Math.sin(ang)) * h, bh = Math.abs(Math.sin(ang)) * w + Math.abs(Math.cos(ang)) * h;
-            const left = o.align === 'left';
-            const bx0 = sx - (left ? 0 : bw / 2) - LP, by0 = sy - bh / 2 - LP, bx1 = sx + (left ? bw : bw / 2) + LP, by1 = sy + bh / 2 + LP;
-            if (!free(bx0, by0, bx1, by1)) {
-                if ('letterSpacing' in c)
-                    c.letterSpacing = '0px';
-                return false;
-            }
+            const leftAlign = o.align === 'left';
+            const bx0 = sx - (leftAlign ? 0 : bw / 2) - LP, by0 = sy - bh / 2 - LP, bx1 = sx + (leftAlign ? bw : bw / 2) + LP, by1 = sy + bh / 2 + LP;
             if (o.id)
                 this.hits.push({ id: o.id, box: [bx0, by0, bx1, by1], name: str, x: sx, y: sy });
+            c.font = font;
+            if ('letterSpacing' in c)
+                (c as CanvasRenderingContext2D & { letterSpacing?: string }).letterSpacing = lsPx;
             c.save();
             c.translate(sx, sy);
             c.rotate(ang);
-            c.textAlign = left ? 'left' : 'center';
+            c.textAlign = leftAlign ? 'left' : 'center';
             c.textBaseline = 'middle';
             c.lineJoin = 'round';
             c.lineWidth = o.halo || 3;
@@ -918,111 +920,185 @@
             c.fillText(str, 0, 0);
             c.restore();
             if ('letterSpacing' in c)
-                c.letterSpacing = '0px';
+                (c as CanvasRenderingContext2D & { letterSpacing?: string }).letterSpacing = '0px';
             return true;
         };
-        // 沿线排字：河名沿河道、山名沿山脊。逐字取路径切线方向，保持从左往右读；弯得太急或被别的注记占住就换位置
-        const pathText = (str: any, gpts: any, o: any) => {
-            const chars: any = [...str], n = chars.length;
+        interface WorldPathMetric {
+            pts: number[];
+            cum: number[];
+            totalLen: number;
+        }
+        const worldPathCache: WeakMap<number[], WorldPathMetric> = this._worldPathCache || (this._worldPathCache = new WeakMap());
+        const getWorldPathMetric = (gpts: number[]): WorldPathMetric | null => {
+            const cached = worldPathCache.get(gpts);
+            if (cached)
+                return cached;
+            const raw: number[] = [];
+            const rawCum: number[] = [];
+            let acc = 0;
+            for (let i = 0; i + 1 < gpts.length; i += 2) {
+                const gx = gpts[i], gy = gpts[i + 1];
+                if (raw.length) {
+                    const dl = Math.hypot(gx - raw[raw.length - 2], gy - raw[raw.length - 1]);
+                    if (dl < 1e-4)
+                        continue;
+                    acc += dl;
+                }
+                raw.push(gx, gy);
+                rawCum.push(acc);
+            }
+            const ptCount = raw.length >> 1;
+            if (ptCount < 2 || acc <= 1e-4)
+                return null;
+            // 在世界坐标下仅做一次等距重采样与 5 点滑动平均，拖动/缩放期间零重采样
+            const stepW = Math.max(0.5, Math.min(4, acc / 240));
+            const rs: number[] = [];
+            let j = 0;
+            for (let dd = 0; dd <= acc; dd += stepW) {
+                while (j < ptCount - 2 && rawCum[j + 1] < dd)
+                    j++;
+                const t = (dd - rawCum[j]) / Math.max(1e-6, rawCum[j + 1] - rawCum[j]);
+                rs.push(
+                    raw[j * 2] + (raw[(j + 1) * 2] - raw[j * 2]) * t,
+                    raw[j * 2 + 1] + (raw[(j + 1) * 2 + 1] - raw[j * 2 + 1]) * t
+                );
+            }
+            const lastX = raw[raw.length - 2], lastY = raw[raw.length - 1];
+            if (Math.hypot(lastX - rs[rs.length - 2], lastY - rs[rs.length - 1]) > 1e-3)
+                rs.push(lastX, lastY);
+            const rCount = rs.length >> 1;
+            const K = 2;
+            const smoothPts: number[] = rCount > 2 * K + 1 ? new Array<number>(rs.length) : rs;
+            if (rCount > 2 * K + 1) {
+                for (let i = 0; i < rCount; i++) {
+                    if (i < K || i >= rCount - K) {
+                        smoothPts[i * 2] = rs[i * 2];
+                        smoothPts[i * 2 + 1] = rs[i * 2 + 1];
+                        continue;
+                    }
+                    let sxW = 0, syW = 0;
+                    for (let q = -K; q <= K; q++) {
+                        sxW += rs[(i + q) * 2];
+                        syW += rs[(i + q) * 2 + 1];
+                    }
+                    smoothPts[i * 2] = sxW / (2 * K + 1);
+                    smoothPts[i * 2 + 1] = syW / (2 * K + 1);
+                }
+            }
+            const cum: number[] = [0];
+            for (let i = 1; i < rCount; i++)
+                cum.push(cum[i - 1] + Math.hypot(smoothPts[i * 2] - smoothPts[(i - 1) * 2], smoothPts[i * 2 + 1] - smoothPts[(i - 1) * 2 + 1]));
+            const metric: WorldPathMetric = { pts: smoothPts, cum, totalLen: cum[cum.length - 1] };
+            worldPathCache.set(gpts, metric);
+            return metric;
+        };
+        interface PathTextOpts {
+            size: number;
+            weight?: number | string;
+            color: string;
+            minGap: number;
+            maxGap: number;
+            fill: number;
+            maxTurn: number;
+            tilt?: number;
+            offset?: number;
+            smooth?: number;
+            repeat?: boolean;
+            halo?: number;
+            haloColor?: string;
+            id?: string;
+            workHit?: unknown;
+        }
+        // 沿线排字（世界坐标固定锚点 + 按当前比例尺定距重复标绘，不做动态屏幕碰撞避让）
+        const pathText = (str: string, gpts: number[], o: PathTextOpts): number => {
+            const chars = [...str], n = chars.length;
             if (!n)
                 return 0;
-            const size = o.size * (PH ? LS : 1);
-            c.font = `${o.weight || 500} ${size}px ${FONT}`;
-            let cw: any = null, tw: any = 0;
-            const measure = () => { if (!cw) {
-                cw = chars.map((ch: any) => c.measureText(ch).width);
-                tw = cw.reduce((a: any, b: any) => a + b, 0);
-            } };
-            let placed: any = 0;
             const box = pathBounds(gpts);
             if (v.y + box[3] * s < -20 || v.y + box[1] * s > this.vh + 20)
                 return 0;
-            for (const k of MapView.lineCopies(this.W, box[0], box[2], left, right)) {
-                // 屏幕坐标下、视口内（含边距）的最长连续一段
-                let run: any = [], best: any = [];
-                for (let i: any = 0; i < gpts.length; i += 2) {
-                    const sx = v.x + (gpts[i] + k * this.W) * s, sy = v.y + gpts[i + 1] * s;
-                    if (sx > -20 && sy > -20 && sx < this.vw + 20 && sy < this.vh + 20) {
-                        const q = run[run.length - 1];
-                        if (!q || Math.hypot(sx - q[0], sy - q[1]) > 1.2)
-                            run.push([sx, sy]);
-                    }
-                    else {
-                        if (run.length > best.length)
-                            best = run;
-                        run = [];
-                    }
-                }
-                if (run.length > best.length)
-                    best = run;
-                if (best.length < 2)
-                    continue;
-                { // 按字号等距重采样并滑动平均：注记沿“抹平了小河曲”的走向排，不被每个小弯打断
-                    const c0: any = [0];
-                    for (let i: any = 1; i < best.length; i++)
-                        c0.push(c0[i - 1] + Math.hypot(best[i][0] - best[i - 1][0], best[i][1] - best[i - 1][1]));
-                    const L0 = c0[c0.length - 1], step = Math.max(2, size * 0.5), rs: any = [];
-                    let j: any = 0;
-                    for (let dd: any = 0; dd <= L0; dd += step) {
-                        while (j < c0.length - 2 && c0[j + 1] < dd)
-                            j++;
-                        const t = (dd - c0[j]) / Math.max(1e-6, c0[j + 1] - c0[j]);
-                        rs.push([best[j][0] + (best[j + 1][0] - best[j][0]) * t, best[j][1] + (best[j + 1][1] - best[j][1]) * t]);
-                    }
-                    const K = Math.max(1, Math.round(size * o.smooth / step));
-                    if (rs.length > 2 * K + 1)
-                        best = rs.map((p: any, i: any) => { if (i < K || i >= rs.length - K)
-                            return p; let sx: any = 0, sy: any = 0; for (let q: any = -K; q <= K; q++) {
-                            sx += rs[i + q][0];
-                            sy += rs[i + q][1];
-                        } return [sx / (2 * K + 1), sy / (2 * K + 1)]; });
-                }
-                const cum: any = [0];
-                for (let i: any = 1; i < best.length; i++)
-                    cum.push(cum[i - 1] + Math.hypot(best[i][0] - best[i - 1][0], best[i][1] - best[i - 1][1]));
-                const L = cum[cum.length - 1];
-                measure();
-                const gap = n > 1 ? Math.max(o.minGap * size, Math.min(o.maxGap * size, (L * o.fill - tw) / (n - 1))) : 0, span = tw + gap * (n - 1);
-                if (span > L * 0.92)
-                    continue;
-                const at = (d: any) => { d = Math.max(0, Math.min(L, d)); let lo: any = 0, hi: any = cum.length - 1; while (hi - lo > 1) {
+            const metric = getWorldPathMetric(gpts);
+            if (!metric)
+                return 0;
+            const size = o.size * (PH ? LS : 1);
+            const font = `${o.weight || 500} ${size}px ${FONT}`;
+            const totalPx = metric.totalLen * s;
+            const cw = chars.map((ch: string) => measureWidth(ch, font));
+            const tw = cw.reduce((a: number, b: number) => a + b, 0);
+            const gap = n > 1 ? Math.max(o.minGap * size, Math.min(o.maxGap * size, (totalPx * o.fill - tw) / (n - 1))) : 0;
+            const span = tw + gap * (n - 1);
+            if (span > totalPx * 0.92)
+                return 0;
+            const spanW = span / s;
+            const { pts, cum, totalLen } = metric;
+            const atW = (dw: number): [number, number] => {
+                const dClamped = Math.max(0, Math.min(totalLen, dw));
+                let lo = 0, hi = cum.length - 1;
+                while (hi - lo > 1) {
                     const m = (lo + hi) >> 1;
-                    if (cum[m] <= d)
+                    if (cum[m] <= dClamped)
                         lo = m;
                     else
                         hi = m;
-                } const t = (d - cum[lo]) / Math.max(1e-6, cum[hi] - cum[lo]); return [best[lo][0] + (best[hi][0] - best[lo][0]) * t, best[lo][1] + (best[hi][1] - best[lo][1]) * t]; };
-                const tries: any = o.repeat && L > span * 4.5 ? [0.25, 0.75, 0.5, 0.15, 0.85, 0.35, 0.65] : [0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8, 0.1, 0.9];
-                let got: any = 0;
-                const used: any = [];
-                for (const f of tries) {
-                    if (got >= (o.repeat && L > span * 4.5 ? 2 : 1))
-                        break;
-                    const d0 = L * f - span / 2;
-                    if (d0 < 0 || d0 + span > L)
+                }
+                const t = (dClamped - cum[lo]) / Math.max(1e-6, cum[hi] - cum[lo]);
+                return [
+                    pts[lo * 2] + (pts[hi * 2] - pts[lo * 2]) * t,
+                    pts[lo * 2 + 1] + (pts[hi * 2 + 1] - pts[lo * 2 + 1]) * t
+                ];
+            };
+            // 按缩放档位离散化重复步长：拖动平移时锚点 100% 锁定在世界坐标，移出屏幕一端时另一段仍有标签可见
+            const scaleBucket = Math.pow(2, Math.floor(Math.log2(Math.max(0.25, s))));
+            const repeatPx = Math.max(280, span * 2.5);
+            const stepW = repeatPx / scaleBucket;
+            const centersW: number[] = [];
+            if (totalLen <= stepW * 1.15) {
+                centersW.push(totalLen * 0.5);
+            } else {
+                const marginW = spanW * 0.55;
+                for (let dw = stepW * 0.5; dw <= totalLen - marginW; dw += stepW) {
+                    if (dw >= marginW)
+                        centersW.push(dw);
+                }
+                if (!centersW.length)
+                    centersW.push(totalLen * 0.5);
+            }
+            const hW = Math.max(size * 0.7, 3) / s;
+            const maxTilt = Math.min(o.tilt ?? 1.05, Math.PI / 3);
+            const marginPx = span * 0.65 + 24;
+            let placed = 0;
+            c.font = font;
+            c.textAlign = 'center';
+            c.textBaseline = 'middle';
+            c.lineJoin = 'round';
+            for (const k of MapView.lineCopies(this.W, box[0], box[2], left, right)) {
+                const xOff = k * this.W;
+                for (const centerW of centersW) {
+                    const [cxW, cyW] = atW(centerW);
+                    const cxS = v.x + (cxW + xOff) * s, cyS = v.y + cyW * s;
+                    if (cxS < -marginPx || cxS > this.vw + marginPx || cyS < -marginPx || cyS > this.vh + marginPx)
                         continue;
-                    if (used.some((u: any) => Math.abs(u - L * f) < span * 1.6))
+                    const d0W = centerW - spanW * 0.5;
+                    if (d0W < 0 || d0W + spanW > totalLen)
                         continue;
-                    // 5 点主轴回归向量强制确定读序：横排恒从左往右，竖排恒从上往下，杜绝锯齿翻向导致倒字
-                    const sPts: any = [at(d0), at(d0 + span * 0.25), at(d0 + span * 0.5), at(d0 + span * 0.75), at(d0 + span)];
-                    let vxMain: any = 0, vyMain: any = 0;
-                    for (let q: any = 1; q < sPts.length; q++) {
+                    // 5 点主轴回归向量确定读序：横排从左到右，竖排从上到下，字头恒朝上
+                    const sPts = [atW(d0W), atW(d0W + spanW * 0.25), atW(d0W + spanW * 0.5), atW(d0W + spanW * 0.75), atW(d0W + spanW)];
+                    let vxMain = 0, vyMain = 0;
+                    for (let q = 1; q < sPts.length; q++) {
                         vxMain += sPts[q][0] - sPts[q - 1][0];
                         vyMain += sPts[q][1] - sPts[q - 1][1];
                     }
                     const steep = Math.abs(vyMain) > Math.abs(vxMain) * 1.15;
                     const rev = steep ? vyMain < 0 : vxMain < 0;
-                    const maxTilt = Math.min(o.tilt ?? 1.05, Math.PI / 3); // 严格钳位 ±60°，字头恒朝上
-                    const glyph: any = [];
-                    let pos: any = 0, ok: any = true, prevAng: any = null, prevPt: any = null;
-                    for (let j: any = 0; j < n; j++) {
-                        const jj = j, mid = rev ? d0 + span - (pos + cw[jj] / 2) : d0 + pos + cw[jj] / 2, h = Math.max(size * 0.7, 3);
-                        const p0 = at(mid - h), p1 = at(mid + h);
-                        let dx: any = p1[0] - p0[0], dy: any = p1[1] - p0[1];
+                    const glyph: [string, number, number, number, [number, number, number, number]][] = [];
+                    let pos = 0, ok = true, prevAng: number | null = null, prevPt: [number, number] | null = null;
+                    for (let j = 0; j < n; j++) {
+                        const midW = d0W + (rev ? span - (pos + cw[j] * 0.5) : pos + cw[j] * 0.5) / s;
+                        const p0 = atW(midW - hW), p1 = atW(midW + hW);
+                        let dx = p1[0] - p0[0], dy = p1[1] - p0[1];
                         if (rev) { dx = -dx; dy = -dy; }
-                        let ang: any;
+                        let ang: number;
                         if (steep) {
-                            // 竖排以垂直向下 (0, +1) 为零基准计算偏离角，彻底杜绝 ±90° 符号跳变！
                             const tiltFromVert = Math.atan2(dx, Math.abs(dy) < 1e-4 ? 1e-4 : dy);
                             ang = Math.max(-0.42, Math.min(0.42, -tiltFromVert * 0.45));
                         } else {
@@ -1032,7 +1108,7 @@
                             ang = Math.max(-maxTilt, Math.min(maxTilt, ang));
                         }
                         if (prevAng !== null) {
-                            let da: any = ang - prevAng;
+                            let da = ang - prevAng;
                             while (da > Math.PI) da -= 2 * Math.PI;
                             while (da < -Math.PI) da += 2 * Math.PI;
                             if (Math.abs(da) > o.maxTurn) {
@@ -1041,8 +1117,8 @@
                             }
                         }
                         prevAng = ang;
-                        let [x, y]: any = at(mid);
-                        // 读序单调保护：若曲线剧烈折返导致下一字明显倒退则放弃该位置换段重排
+                        const [gx, gy] = atW(midW);
+                        let x = v.x + (gx + xOff) * s, y = v.y + gy * s;
                         if (prevPt) {
                             if (!steep && x < prevPt[0] - size * 0.35) { ok = false; break; }
                             if (steep && y < prevPt[1] - size * 0.35) { ok = false; break; }
@@ -1050,29 +1126,22 @@
                         prevPt = [x, y];
                         if (o.offset) {
                             const tx = p1[0] - p0[0], ty = p1[1] - p0[1], tl = Math.hypot(tx, ty) || 1;
-                            let nx: any = ty / tl, ny: any = -tx / tl;
+                            let nx = ty / tl, ny = -tx / tl;
                             if (ny > 0 || (Math.abs(ny) < 0.2 && nx < 0)) {
                                 nx = -nx;
                                 ny = -ny;
                             }
                             x += nx * o.offset * size;
                             y += ny * o.offset * size;
-                        } // 河名放在河道上方（竖向河段放右侧）
-                        const r = size * 0.62;
-                        const bx: any = [x - r, y - r, x + r, y + r];
-                        if (overlaps(bx[0], bx[1], bx[2], bx[3])) {
-                            ok = false;
-                            break;
                         }
-                        glyph.push([chars[jj], x, y, ang, bx]);
-                        pos += cw[jj] + gap;
+                        const r = size * 0.62;
+                        glyph.push([chars[j], x, y, ang, [x - r, y - r, x + r, y + r]]);
+                        pos += cw[j] + gap;
                     }
                     if (!ok)
                         continue;
-                    // 读序：首字总在左端（竖排在上端），绘制顺序无关
-                    let ux0: any = 1e9, uy0: any = 1e9, ux1: any = -1e9, uy1: any = -1e9;
+                    let ux0 = 1e9, uy0 = 1e9, ux1 = -1e9, uy1 = -1e9;
                     for (const g of glyph) {
-                        reserve(g[4]);
                         ux0 = Math.min(ux0, g[4][0]);
                         uy0 = Math.min(uy0, g[4][1]);
                         ux1 = Math.max(ux1, g[4][2]);
@@ -1080,10 +1149,7 @@
                     }
                     if (o.id)
                         this.hits.push({ id: o.id, box: [ux0, uy0, ux1, uy1], name: str, x: (ux0 + ux1) / 2, y: (uy0 + uy1) / 2,
-                            workHit:o.workHit, glyphBoxes:o.workHit && glyph.map((g: any)=>g[4]) });
-                    c.textAlign = 'center';
-                    c.textBaseline = 'middle';
-                    c.lineJoin = 'round';
+                            workHit: o.workHit, glyphBoxes: o.workHit && glyph.map((g) => g[4]) });
                     for (const [ch, x, y, ang] of glyph) {
                         c.save();
                         c.translate(x, y);
@@ -1095,8 +1161,6 @@
                         c.fillText(ch, 0, 0);
                         c.restore();
                     }
-                    used.push(L * f);
-                    got++;
                     placed++;
                 }
             }

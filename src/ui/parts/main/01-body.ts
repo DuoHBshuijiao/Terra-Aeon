@@ -75,7 +75,7 @@
     function countryProfile(d: any, k: any) {
         const {identity, polity} = countryFacts(d, k);
         const facts = [...identity, ...polity, ['行政制度', G.AdminSys.NAME[G.AdminSys.mapClass(k)]]];
-        const subjects = d.countries.filter((c: any) => d.countries[c.liege] === k);
+        const subjects = d.countries.filter((c: { liege: number }) => d.countries[c.liege] === k);
         if (subjects.length) facts.push(['附庸国', subjects.map((c: any) => c.name).join('、')]);
         return factsList(facts);
     }
@@ -365,7 +365,7 @@
             toastMain(error.message, 9000);
     }
     function startWorker() {
-        worker = new Worker('core/worker.js?build=1711r26');
+        worker = new Worker('core/worker.js?build=1711r32');
         worker.onmessage = (e: MessageEvent) => onMsg(e.data);
         worker.onerror = (e: ErrorEvent) => failWorkerPending(new Error('推演线程失败：' + (e.message || '未知错误')));
         worker.onmessageerror = () => failWorkerPending(new Error('推演线程消息反序列化失败'));
@@ -1103,6 +1103,8 @@
             activateTool: () => setTool('inscribe'),
             toast: toastMain
         });
+    let lastScaleBarScale = -1;
+    let lastScaleBarKmPerGrid = -1;
     appMain.onViewChange = () => {
         if (!appMain.data)
             return;
@@ -1110,6 +1112,11 @@
             G.Evidence.sync();
         if (G.Inscribe)
             G.Inscribe.syncZoom();
+        // 纯平移时缩放倍率与比例尺未变，跳过重复 DOM 读写
+        if (map.view.s === lastScaleBarScale && map.kmPerGrid === lastScaleBarKmPerGrid)
+            return;
+        lastScaleBarScale = map.view.s;
+        lastScaleBarKmPerGrid = map.kmPerGrid;
         const kmPerPx = map.kmPerGrid / map.view.s;
         const nice = [.001, .002, .005, .01, .02, .05, .1, .2, .5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000];
         let km: number = nice[0];
@@ -1123,8 +1130,8 @@
     mainDollar('zout').onclick = () => map.zoomAt(map.vw / 2, map.vh / 2, 1 / 1.6);
     mainDollar('zfit').onclick = () => { map.stopMotion(); map.fit(); map.draw(); map.scheduleFrame(); };
     // ---------- 专题图单独重摇：每张专题图都可在生成后单独重新随机；上游不变，下游随之重算 ----------
-    const ROLL_GROUP: any = { magic: 'm', terrain: 't', plates: 't', basin: 't', koppen: 'c', biome: 'c', soil: 'c', agri: 'c', habit: 'c', veg: 'c', sprecip: 'c', stemp: 'c', smonsoon: 'c', scurrent: 'c', pop: 's', species: 's', culture: 's', language: 's', religion: 's', country: 'h', govern: 'h', system: 'h', province: 'h', dejure: 'h', poi: 'h', heritage: 'h' };
-    const ROLL_INFO: any = {
+    const ROLL_GROUP: Record<string, string> = { magic: 'm', terrain: 't', plates: 't', basin: 't', koppen: 'c', biome: 'c', soil: 'c', agri: 'c', habit: 'c', veg: 'c', sprecip: 'c', stemp: 'c', smonsoon: 'c', scurrent: 'c', pop: 's', species: 's', culture: 's', language: 's', religion: 's', country: 'h', govern: 'h', system: 'h', province: 'h', dejure: 'h', poi: 'h', heritage: 'h' };
+    const ROLL_INFO: Record<string, [string, string]> = {
         m: ['魔法之风', '改变魔法种子，重新推演灵脉、胜景、文明与历史。手动指定的中心不变。特殊地貌可能改变海岸、地势和水系。'],
         t: ['地形与水系', '大陆、山川、海岸与河流整体重塑；气候、人文与历史随新地形重新推演。'],
         c: ['气候', '地形与河流不变；重摇大气环流与降水格局，气候带、植被、农业潜力随之改变，人文与历史据此重新推演。'],
@@ -1132,8 +1139,8 @@
         h: ['列国历史', '自然环境与文明、语言、宗教的分布不变；重摇各文明兴起的先后与列国兴亡，国家疆域、省份与遗迹随之改变。']
     };
     // 编辑过的世界：读出底稿里你画过、改过的图层。重摇时这些图保留，其余专题图照常可以重摇
-    const EDIT_LAYER: any = { country: 'country', province: 'province', culture: 'culture', language: 'language', religion: 'religion' };
-    const LAYER_LABEL: any = { country: '国家疆域', province: '省份', culture: '文明', language: '语言', religion: '宗教', cities: '城市', roads: '陆路', waterways: '水路', terrain: '地形' };
+    const EDIT_LAYER: Record<string, string> = { country: 'country', province: 'province', culture: 'culture', language: 'language', religion: 'religion' };
+    const LAYER_LABEL: Record<string, string> = { country: '国家疆域', province: '省份', culture: '文明', language: '语言', religion: '宗教', cities: '城市', roads: '陆路', waterways: '水路', terrain: '地形' };
     appMain.editInfo = null;
     const editRefOf = (st: any) => st && (st.humanEdit || st.creation) || null;
     appMain.loadEditInfo = async () => {

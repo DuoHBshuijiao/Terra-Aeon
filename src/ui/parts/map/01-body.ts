@@ -75,9 +75,12 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
         this.paths = null;
         this.overlayCacheCanvas = null;
         this.overlayCacheKey = '';
+        this.overlayCacheStaticKey = '';
+        this.overlayCacheView = null;
         this.overlayCachePaths = null;
         this.overlayCacheData = null;
         this.overlayDataVersion = 0;
+        this.isDragging = false;
         this.fitted = false;
         this.detail = new G.MapDetail(this);
         this.bindInput();
@@ -428,6 +431,8 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
         this.paths = paths;
         this.overlayDataVersion = (this.overlayDataVersion || 0) + 1;
         this.overlayCacheKey = '';
+        this.overlayCacheStaticKey = '';
+        this.overlayCacheView = null;
         const { contours, plateSegs, isobars, smallLakes, rivers, works, qth, borders, roads, seaFlow, bridges, roadLayers } = d;
         this.pathSources = { contours, plateSegs, isobars, smallLakes, rivers, works, qth, borders, roads, seaFlow, bridges, roadLayers };
     };
@@ -638,8 +643,8 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
             v.y = Math.min(0, Math.max(this.vh - mh, v.y));
     };
     MP.zoomRel = function (this: any) { return this.view.s / this.fitScale(); };
-    MP.toGrid = function (this: any, sx: any, sy: any) { return [(sx - this.view.x) / this.view.s, (sy - this.view.y) / this.view.s]; };
-    MP.toScreen = function (this: any, gx: any, gy: any) { return [this.view.x + gx * this.view.s, this.view.y + gy * this.view.s]; };
+    MP.toGrid = function (this: { view: { x: number; y: number; s: number } }, sx: number, sy: number): [number, number] { return [(sx - this.view.x) / this.view.s, (sy - this.view.y) / this.view.s]; };
+    MP.toScreen = function (this: { view: { x: number; y: number; s: number } }, gx: number, gy: number): [number, number] { return [this.view.x + gx * this.view.s, this.view.y + gy * this.view.s]; };
     MP.clearMotionPreview = function (this: any) {
         this.stillView = null;
         this.motionFrame = false;
@@ -1115,6 +1120,9 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
         }
     };
     MP.requestTileDraw = function (this: any, immediate: boolean = false) {
+        // 主动拖拽期间瓦片只写入内存缓存，随下一拖动帧自然带出，不强插额外整帧重绘争抢主线程
+        if (this.isDragging && !immediate && !this.waitingOverview)
+            return;
         const now = performance.now();
         if (immediate || now - (this.lastTileDrawAt || 0) >= 55) {
             if (this.tileDrawTimer) {
@@ -1482,7 +1490,7 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
         });
     };
     MP.frameKey = function (this: any) { const v = this.view; return [this.baseRevision || 0, this.cv.width, this.cv.height, this.dpr, v.x, v.y, v.s].join(':'); };
-    MP.overlayKey = function (this: any): string {
+    MP.overlayStaticKey = function (this: any): string {
         const app = this.app, aux = app.aux || {}, v = this.view, tab = app.tab, topic = app.topic();
         const pf = app.poiFilter;
         const sx = app.sx;
@@ -1495,7 +1503,7 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
         return JSON.stringify([
             this.gen || 0,
             this.cv.width, this.cv.height, this.dpr,
-            v.x, v.y, v.s,
+            v.s,
             tab, overlayTopic,
             app.season || 0,
             this.selCity ?? -1,
@@ -1518,6 +1526,10 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
             this.d?.cities?.length || 0,
             this.overlayDataVersion || 0
         ]);
+    };
+    MP.overlayKey = function (this: any): string {
+        const v = this.view;
+        return this.overlayStaticKey() + '|' + v.x + '|' + v.y;
     };
     MP.saveFrame = function (this: any, styled: boolean, key: string) {
         const copy = (name: 'baseCanvas' | 'vectorCanvas', source: HTMLCanvasElement) => { const cv: HTMLCanvasElement = this[name] || (this[name] = document.createElement('canvas')); if (cv.width !== this.cv.width || cv.height !== this.cv.height) {
@@ -1722,22 +1734,45 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
                 styled = false;
             }
         }
-        // 瓦片到达与同矢量层专题切换只更新底层栅格，直接复用离屏矢量+注记层缓存，省去重复描边与注记碰撞布局。
+        // 瓦片到达、同矢量层专题切换及纯平移拖动复用离屏矢量+注记层缓存，省去重复描边与注记绘制。
         const canUseOverlayCache = !styled && appTopic !== 'compo' && !this.surfaceEnabled &&
             (!app.tool || app.tool === 'info') &&
             !G.Studio?.isOpen && !G.Studio?.terrainDraft && !G.Studio?.politicalDraft && !G.Studio?.roadDraft && !G.Studio?.replacesMapRivers &&
             !G.Timeline?.on && !G.DeepMap?.layer && this.cv.width > 0 && this.cv.height > 0;
-        const ovKey = canUseOverlayCache ? this.overlayKey() : '';
-        const overlayCacheHit = canUseOverlayCache && !!this.overlayCacheCanvas &&
-            this.overlayCacheKey === ovKey && this.overlayCachePaths === this.paths && this.overlayCacheData === this.d;
+        const ovStaticKey = canUseOverlayCache ? this.overlayStaticKey() : '';
+        const ovKey = canUseOverlayCache ? (ovStaticKey + '|' + v.x + '|' + v.y) : '';
+        const cacheMatchesMeta = canUseOverlayCache && !!this.overlayCacheCanvas &&
+            this.overlayCachePaths === this.paths && this.overlayCacheData === this.d &&
+            this.overlayCacheStaticKey === ovStaticKey;
+        const overlayCacheHit = cacheMatchesMeta && this.overlayCacheKey === ovKey;
+        let overlayPanDx = 0, overlayPanDy = 0;
+        let overlayPanReuse = false;
+        if (!overlayCacheHit && moving && cacheMatchesMeta && this.overlayCacheView && this.overlayCacheView.s === v.s) {
+            const period = W * s;
+            let dx = v.x - this.overlayCacheView.x;
+            if (period > 0)
+                dx -= Math.round(dx / period) * period;
+            const dy = v.y - this.overlayCacheView.y;
+            if (Math.abs(dx) < this.vw * 0.45 && Math.abs(dy) < this.vh * 0.45) {
+                overlayPanDx = dx;
+                overlayPanDy = dy;
+                overlayPanReuse = true;
+            }
+        }
         let cachingOverlay = false;
         if (overlayCacheHit) {
             mainCtx.setTransform(1, 0, 0, 1, 0, 0);
             mainCtx.drawImage(this.overlayCacheCanvas, 0, 0);
             mainCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
             app.drawTools && app.drawTools(mainCtx, this, ks);
+        } else if (overlayPanReuse) {
+            mainCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            mainCtx.drawImage(this.overlayCacheCanvas, overlayPanDx, overlayPanDy, this.vw, this.vh);
+            app.drawTools && app.drawTools(mainCtx, this, ks);
         } else {
-            if (canUseOverlayCache) {
+            // 缩放运动中每帧比例都在变，不写注定下一帧作废的离屏缓存；静止帧或纯平移超界时刷新离屏缓存供后续平移复用
+            const writeOverlayCache = canUseOverlayCache && (!moving || !this.overlayCacheView || this.overlayCacheView.s === v.s);
+            if (writeOverlayCache) {
                 const ovCv: HTMLCanvasElement = this.overlayCacheCanvas || (this.overlayCacheCanvas = document.createElement('canvas'));
                 if (ovCv.width !== this.cv.width || ovCv.height !== this.cv.height) {
                     ovCv.width = this.cv.width;
@@ -1753,11 +1788,15 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
                 }
             } else {
                 this.overlayCacheKey = '';
+                this.overlayCacheStaticKey = '';
+                this.overlayCacheView = null;
             }
         try {
             this.renderOverlayPass(c, ks, VS, !cachingOverlay);
             if (cachingOverlay) {
                 this.overlayCacheKey = ovKey;
+                this.overlayCacheStaticKey = ovStaticKey;
+                this.overlayCacheView = { x: v.x, y: v.y, s: v.s };
                 this.overlayCachePaths = this.paths;
                 this.overlayCacheData = this.d;
             }

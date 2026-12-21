@@ -1,8 +1,8 @@
-    const HER_COL: any = { religious: '#6b3fa0', war: '#a8322a', culture: '#8a6a2e' };
+    const HER_COL: Record<string, string> = { religious: '#6b3fa0', war: '#a8322a', culture: '#8a6a2e' };
     // 遗迹图标与城市符号：与历史时间线共用 app/icons.js
     const HER_ICON = G.MapIcons.GLYPH;
-    const herKey = (o: any) => o.cat === 'war' && o.kind === 'ruin' ? 'burned' : o.kind;
-    const herSvg = (k: any, col: any, size: any = 20) => G.MapIcons.svgBadge(k, col, size);
+    const herKey = (o: { cat?: string; kind: string }): string => o.cat === 'war' && o.kind === 'ruin' ? 'burned' : o.kind;
+    const herSvg = (k: string, col: string, size: number = 20): string => G.MapIcons.svgBadge(k, col, size);
     MapView.HER_COL = HER_COL;
     MapView.HER_ICON = HER_ICON;
     MapView.herKey = herKey;
@@ -318,6 +318,17 @@
     MP.bindInput = function (this: any) {
         const cv: HTMLCanvasElement = this.cv, ptrs = new Map<number, [number, number, number, number]>(), samples: [number, number, number][] = [];
         let moved = false, multi = false, downAt: [number, number] | null = null, customDrag: number | null = null, wheelExp = 0;
+        const setDragging = (active: boolean): void => {
+            this.isDragging = active;
+            if (active) {
+                if (!cv.classList.contains('dragging')) {
+                    cv.classList.add('dragging');
+                    this.app.onHover?.(null);
+                }
+            } else {
+                cv.classList.remove('dragging');
+            }
+        };
         const commit = () => {
             this.clearMotionPreview?.();
             this.scheduleFrame();
@@ -407,21 +418,23 @@
                 this.app.onHover && this.app.onHover(e);
                 return;
             }
+            const wasMoved = moved;
             const before = gesture();
             p[0] = e.offsetX;
             p[1] = e.offsetY;
             const after = gesture();
-            if (Math.hypot(e.offsetX - p[2], e.offsetY - p[3]) > 5)
+            const dragThreshold = e.pointerType === 'mouse' ? 3 : 5;
+            if (Math.hypot(e.offsetX - p[2], e.offsetY - p[3]) > dragThreshold)
                 moved = true;
             if (!moved && !multi)
                 return;
-            if (!cv.classList.contains('dragging')) {
-                cv.classList.add('dragging');
-                this.app.onHover?.(null);
-            }
+            setDragging(true);
+            // 首次越过起拖阈值时从按下点起算位移，消除前 3~5px 空行程
+            const fromX = !wasMoved && !multi ? p[2] : before[0];
+            const fromY = !wasMoved && !multi ? p[3] : before[1];
             const ratio = before[2] > 0 && after[2] > 0 ? after[2] / before[2] : 1;
-            const ns = this.detail.scale(this.view.s * ratio, before[0], before[1]);
-            const gx = (before[0] - this.view.x) / this.view.s, gy = (before[1] - this.view.y) / this.view.s;
+            const ns = this.detail.scale(this.view.s * ratio, fromX, fromY);
+            const gx = (fromX - this.view.x) / this.view.s, gy = (fromY - this.view.y) / this.view.s;
             this.view.s = ns;
             this.view.x = after[0] - gx * ns;
             this.view.y = after[1] - gy * ns;
@@ -441,7 +454,7 @@
             ptrs.delete(e.pointerId);
             if (ptrs.size)
                 return;
-            cv.classList.remove('dragging');
+            setDragging(false);
             if (!(e.type === 'pointerup' && moved && !multi && coast())) {
                 if (moved || multi) {
                     this.clearMotionPreview?.();

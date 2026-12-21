@@ -424,3 +424,205 @@ test('overlayCacheCanvas decouples raster tile arrivals from vector and label re
     assert.equal(labelDraws, 2);
     assert.equal(toolDraws, 4);
 });
+
+test('pure pan reuses shifted overlayCacheCanvas without redrawing labels, while zoom skips useless offscreen writes', () => {
+    const drawImageCalls = [];
+    const makeCtx = (tag) => ({
+        setTransform() {},
+        clearRect() {},
+        fillRect() {},
+        drawImage(...args) {
+            drawImageCalls.push({ tag, args });
+        },
+        save() {},
+        restore() {},
+        beginPath() {},
+        rect() {},
+        clip() {},
+        stroke() {},
+        fill() {},
+        setLineDash() {}
+    });
+    let createdCanvases = 0;
+    const makeCanvas = (tag) => ({
+        tag,
+        width: 800,
+        height: 600,
+        getContext: () => makeCtx(tag)
+    });
+    const G = loadMapModule({
+        document: {
+            createElement: () => makeCanvas('offscreen-' + ++createdCanvases)
+        }
+    });
+    const map = Object.create(G.MapView.prototype);
+    let labelDraws = 0;
+    const cv = makeCanvas('main');
+    Object.assign(map, {
+        cv,
+        ctx: cv.getContext('2d'),
+        d: { W: 1088, H: 544, works: [], cities: [], zones: {} },
+        paths: { cont: { sea: {} }, smallLakes: [], borders: {}, roads: {} },
+        W: 1088,
+        H: 544,
+        vw: 800,
+        vh: 600,
+        dpr: 1,
+        gen: 1,
+        selCity: -1,
+        view: { x: 0, y: 0, s: 2 },
+        detail: { active: false, regionFade: false },
+        texKey: 'terrain',
+        texDataKey: 'terrain',
+        tex: { width: 1088, height: 544 },
+        waitingOverview: false,
+        baseRevision: 1,
+        zoomRel: () => 2,
+        minScale: () => 0.5,
+        copies: () => [0],
+        lineCopies: () => [0],
+        backdrop: () => null,
+        drawTiles() {},
+        draftGeography: () => null,
+        drawGraticule() {},
+        drawPolar() {},
+        drawSymbols() {},
+        drawDecor() {},
+        scheduleTiles() {},
+        drawLabels() {
+            labelDraws++;
+        },
+        app: {
+            tab: 'geo',
+            topic: () => 'tann',
+            season: 0,
+            aux: { style: 'default', coast: false, lakes: false, rivers: false, borders: false, roads: false },
+            drawTools() {},
+            onViewChange() {}
+        }
+    });
+
+    // Static initial frame populates overlayCacheCanvas
+    map.render();
+    assert.equal(labelDraws, 1);
+    assert.deepEqual({ ...map.overlayCacheView }, { x: 0, y: 0, s: 2 });
+
+    // Pure pan within 0.45 viewport reuses overlayCacheCanvas with (dx, dy) offset and skips drawLabels
+    drawImageCalls.length = 0;
+    map.view.x = -80;
+    map.view.y = 40;
+    map.baseRevision++;
+    map.render();
+    assert.equal(labelDraws, 1);
+    const panBlit = drawImageCalls.find((c) => c.tag === 'main' && c.args[0] === map.overlayCacheCanvas);
+    assert.ok(panBlit);
+    assert.equal(panBlit.args[1], -80);
+    assert.equal(panBlit.args[2], 40);
+
+    // Settled frame (same viewKey -> moving=false) refreshes full overlay at new coordinates
+    map.baseRevision++;
+    map.render();
+    assert.equal(labelDraws, 2);
+    assert.deepEqual({ ...map.overlayCacheView }, { x: -80, y: 40, s: 2 });
+
+    // Zoom motion frame (s changes while moving) draws directly to main canvas and avoids writing throwaway cache
+    map.view.s = 2.5;
+    map.baseRevision++;
+    map.render();
+    assert.equal(labelDraws, 3);
+    assert.equal(map.overlayCacheView, null);
+    clearTimeout(map.settleTimer);
+});
+
+test('path labels place fixed world-space repeats along long rivers without screen-grid collision drift', () => {
+    const drawn = [];
+    const ctx = {
+        font: '',
+        textAlign: '',
+        textBaseline: '',
+        lineJoin: '',
+        lineWidth: 0,
+        strokeStyle: '',
+        fillStyle: '',
+        setTransform() {},
+        measureText(str) {
+            return { width: [...str].length * 10 };
+        },
+        save() {},
+        restore() {},
+        translate(x, y) {
+            this._tx = x;
+            this._ty = y;
+        },
+        rotate() {},
+        strokeText() {},
+        fillText(ch) {
+            drawn.push({ ch, x: this._tx, y: this._ty });
+        }
+    };
+    const G = loadMapModule();
+    const map = Object.create(G.MapView.prototype);
+    // Straight horizontal river spanning x=0..600 in world grid coords
+    const pts = [];
+    for (let x = 0; x <= 600; x += 20) {
+        pts.push(x, 120, 0, 0, 0, 0, 0);
+    }
+    Object.assign(map, {
+        ctx,
+        W: 1088,
+        H: 544,
+        vw: 800,
+        vh: 600,
+        dpr: 1,
+        view: { x: 0, y: 0, s: 2 },
+        detail: { active: false, regionFade: false },
+        draftGeography: () => null,
+        d: {
+            cfg: { radius: 6371 },
+            plates: [],
+            countries: [],
+            provinces: [],
+            tribes: [],
+            jimis: [],
+            labels: [],
+            cities: [],
+            forts: [],
+            wonders: [],
+            naturals: [],
+            works: [],
+            heritage: [],
+            rivers: {
+                offs: [0, 31],
+                pts,
+                stems: [{ r: [0] }]
+            },
+            riverNames: [{ stem: 0, name: '长河', tier: 0, x: 300, y: 120 }]
+        },
+        app: {
+            tab: 'geo',
+            topic: () => 'terrain',
+            aux: { names: true, rivers: true, style: 'default' }
+        }
+    });
+
+    // At s=2, river screen length is 1200px -> multiple fixed world-space repeats appear
+    map.drawLabels([0], 2, 1);
+    const firstPassXs = drawn.filter((d) => d.ch === '长').map((d) => d.x);
+    assert.ok(firstPassXs.length >= 2, 'long river should place multiple repeated labels along world length');
+
+    // Pan horizontally by -100px: surviving anchors shift by exact -100px (locked to world coords, zero drift)
+    drawn.length = 0;
+    map.view.x = -100;
+    map.drawLabels([0], 2, 1);
+    const secondPassXs = drawn.filter((d) => d.ch === '长').map((d) => d.x);
+    assert.ok(secondPassXs.length >= 2);
+    for (const x1 of firstPassXs) {
+        const expected = x1 - 100;
+        if (expected > 40 && expected < 760) {
+            assert.ok(
+                secondPassXs.some((x2) => Math.abs(x2 - expected) < 0.01),
+                `expected world-locked anchor at ${expected}, got ${secondPassXs.join(', ')}`
+            );
+        }
+    }
+});
