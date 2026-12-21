@@ -441,10 +441,10 @@
         label: '海岭表音语',
         category: 'maritime',
         consonants: 'ptkbdgmnrlsv',
-        codas: ['n', 'r', 'l', 's', 't', 'k'],
+        codas: ['n', 'r', 'l', 's', 't', 'k', 'm'],
         roots: [
             { raw: 'tel', cat: 'water' }, { raw: 'mar', cat: 'water' }, { raw: 'sel', cat: 'water' }, { raw: 'nori', cat: 'water' },
-            { raw: 'palo', cat: 'water' }, { raw: 'kemi', cat: 'water' }, { raw: 'dore', cat: 'water' }, { raw: 'tava', cat: 'water' },
+            { raw: 'palo', cat: 'water' }, { raw: 'kemi', cat: 'water' }, { raw: 'nira', cat: 'water' }, { raw: 'tava', cat: 'water' },
             { raw: 'rena', cat: 'water' }, { raw: 'luma', cat: 'water' }, { raw: 'saru', cat: 'water' }, { raw: 'vena', cat: 'water' },
             { raw: 'sali', cat: 'coast' }, { raw: 'pata', cat: 'coast' }, { raw: 'kora', cat: 'coast' }, { raw: 'navi', cat: 'coast' },
             { raw: 'bela', cat: 'coast' }, { raw: 'turi', cat: 'coast' }, { raw: 'molo', cat: 'coast' }, { raw: 'soka', cat: 'coast' },
@@ -493,7 +493,7 @@
             va: '瓦', ve: '韦', vi: '维', vo: '沃', vu: '乌'
         },
         cvnMap: maritimeCvn,
-        codaMap: { n: '恩', r: '尔', l: '勒', s: '斯', t: '特', k: '克' },
+        codaMap: { n: '恩', r: '尔', l: '勒', s: '斯', t: '特', k: '克', m: '姆' },
         deny: ['巴黎', '罗马', '雅典', '伦敦', '柏林', '马德里', '东京', '北京', '上海', '帕马', '巴库', '苏丹', '卡塔', '萨拉'],
         salt: 17
     };
@@ -1020,24 +1020,32 @@
         label: '东洲混用风',
         category: 'agrarian',
         maxLen: 4,
-        consonants: 'kstmnhry',
+        consonants: 'kstmnhryw',
         codas: ['n'],
         roots: [
-            { raw: 'kasa', cat: 'hill' }, { raw: 'mori', cat: 'wood' }, { raw: 'hama', cat: 'coast' }, { raw: 'tani', cat: 'water' },
-            { raw: 'saka', cat: 'hill' }, { raw: 'noma', cat: 'plain' }, { raw: 'kawa', cat: 'water' }, { raw: 'yori', cat: 'clan' },
-            { raw: 'taka', cat: 'hill' }, { raw: 'sato', cat: 'plain' }, { raw: 'mika', cat: 'water' }, { raw: 'naka', cat: 'clan' },
-            { raw: 'haru', cat: 'plain' }, { raw: 'kuro', cat: 'stone' }, { raw: 'siro', cat: 'stone' }, { raw: 'mine', cat: 'hill' },
-            { raw: 'kiri', cat: 'wood' }, { raw: 'tosa', cat: 'coast' }, { raw: 'suna', cat: 'coast' }, { raw: 'nara', cat: 'wood' },
-            { raw: 'koma', cat: 'clan' }, { raw: 'yuma', cat: 'water' }, { raw: 'tama', cat: 'stone' }, { raw: 'somi', cat: 'plain' }
+            { raw: 'tani', cat: 'water' }, { raw: 'kawa', cat: 'water' }, { raw: 'mika', cat: 'water' }, { raw: 'yuma', cat: 'water' },
+            { raw: 'numa', cat: 'water' }, { raw: 'sawa', cat: 'water' }, { raw: 'seki', cat: 'water' }, { raw: 'kene', cat: 'water' },
+            { raw: 'hama', cat: 'coast' }, { raw: 'tosa', cat: 'coast' }, { raw: 'suna', cat: 'coast' }, { raw: 'waka', cat: 'coast' },
+            { raw: 'minu', cat: 'coast' }, { raw: 'nawa', cat: 'coast' }, { raw: 'yura', cat: 'coast' }, { raw: 'ruri', cat: 'coast' },
+            { raw: 'kasa', cat: 'hill' }, { raw: 'saka', cat: 'hill' }, { raw: 'taka', cat: 'hill' }, { raw: 'mine', cat: 'hill' },
+            { raw: 'hira', cat: 'hill' }, { raw: 'yomi', cat: 'hill' }, { raw: 'tera', cat: 'hill' }, { raw: 'kame', cat: 'hill' },
+            { raw: 'kuro', cat: 'stone' }, { raw: 'siro', cat: 'stone' }, { raw: 'tama', cat: 'stone' }, { raw: 'kiso', cat: 'stone' },
+            { raw: 'toku', cat: 'stone' }, { raw: 'reki', cat: 'stone' }, { raw: 'kaki', cat: 'stone' }, { raw: 'nima', cat: 'stone' },
+            { raw: 'mori', cat: 'wood' }, { raw: 'kiri', cat: 'wood' }, { raw: 'nara', cat: 'wood' }, { raw: 'suki', cat: 'wood' },
+            { raw: 'mera', cat: 'wood' }, { raw: 'hono', cat: 'wood' }, { raw: 'yuri', cat: 'wood' }, { raw: 'kono', cat: 'wood' },
+            { raw: 'noma', cat: 'plain' }, { raw: 'sato', cat: 'plain' }, { raw: 'haru', cat: 'plain' }, { raw: 'somi', cat: 'plain' },
+            { raw: 'mura', cat: 'plain' }, { raw: 'sena', cat: 'plain' }, { raw: 'nema', cat: 'plain' }, { raw: 'turu', cat: 'plain' },
+            { raw: 'yori', cat: 'clan' }, { raw: 'naka', cat: 'clan' }, { raw: 'koma', cat: 'clan' }, { raw: 'hime', cat: 'clan' },
+            { raw: 'nina', cat: 'clan' }, { raw: 'sora', cat: 'clan' }, { raw: 'yako', cat: 'clan' }, { raw: 'wamo', cat: 'clan' }
         ],
         suffixes: {
-            city: ['no', 'ma', 'to', 'ka', 'ri'],
-            water: ['ka', 'no', 'ma'],
-            coast: ['ma', 'sa', 'to'],
-            hill: ['ka', 'mi', 'ta'],
-            plain: ['no', 'to', 'sa'],
-            wood: ['ri', 'no', 'ka'],
-            state: ['ma', 'to', 'no', 'ka'],
+            city: ['no', 'ma', 'to', 'ka', 'ri', 'wa', 'n'],
+            water: ['ka', 'no', 'ma', 'se'],
+            coast: ['ma', 'sa', 'to', 'wa'],
+            hill: ['ka', 'mi', 'ta', 'ne'],
+            plain: ['no', 'to', 'sa', 'n'],
+            wood: ['ri', 'no', 'ka', 'me'],
+            state: ['ma', 'to', 'no', 'ka', 'wa'],
             province: ['no', 'ma', 'ka', 'to'],
             river: ['ka', 'mi', 'ri', 'no'],
             mountain: ['ka', 'ta', 'mi', 'ro'],
@@ -1054,10 +1062,10 @@
             ha: '滨', he: '平', hi: '日', ho: '穗', hu: '富',
             ra: '良', re: '礼', ri: '里', ro: '路', ru: '留',
             ya: '山', ye: '江', yi: '伊', yo: '吉', yu: '由',
-            wa: '和'
+            wa: '和', wi: '井', wo: '尾'
         },
         codaMap: { n: '原' },
-        deny: ['东京', '大阪', '京都', '奈良', '福冈'],
+        deny: ['东京', '大阪', '京都', '奈良', '福冈', '仙台', '神户', '横滨', '长崎', '日高', '三原'],
         salt: 1009
     };
 

@@ -60,6 +60,13 @@
     // 古名仅作专名使用，不据字面推定当地物产。按来源分组，限制修饰词的搭配。
     const oldNames =
         '棠弦舒洄泠枳蔚桓绥岑郁容余允阆雍旻郇邰郜鄢邶郯宛祁夷茹陶裴邵郗融虞邺皋黎庐纪文应缙雒箕宿孟宗绎宓虔冉庚俞召夙韶奚邹阮尹梁晏卓韦钟衡亘璋昙晖昭绛罗微元朱雅迢斐简淳映灵繁延扶弋霁蒙章景';
+    // 字面不透明的双字古语底层专名（仿邯郸/姑苏/琅琊/会稽之音形，仅用内置读音表常字，零网文陈词）
+    const substrates = [
+        '溯涂', '洄蒙', '泠余', '枳皋', '蔚棠', '桓沛', '岑邹', '允梁',
+        '阆晏', '雍邵', '郇蒙', '邰皋', '郜黎', '鄢卢', '邶陶', '郯穆',
+        '宛祁', '夷弋', '茹韦', '郗孟', '融冉', '宿俞', '奚召', '阮尹',
+        '扶章', '曲余', '乌余', '邹虞', '寒陶', '余穆', '琅涂', '棠黎'
+    ];
     const nature =
         '槐梧桐榆苇蒲柘藤菱荻蕙禾桑柏枫蓼葭蓬桃栎楠荀薛蕲荃芝蓁樊芒荆蔺蘅兰茅桢榛梨梅竹荷荫棘榕栖樟芦菖栗杏茂柯芷苍茗柞梓茜棣稷苓柳苕芮蔓荇萧鹿雁鸢鹤雉雀鹭麟鸿鹄龙云鹊鸥翼凤';
     const waters =
@@ -188,7 +195,8 @@
                 .sort((a, b) => a.key - b.key)
                 .map((item) => item.word);
         }
-        const cityPool = order([...compounds(settlements), ...roots.slice(0, 48)], 731).slice(0, 4400);
+        const substrateList = (level === 'light' ? substrates.slice(0, 12) : substrates).filter(allowed);
+        const cityPool = order([...compounds(settlements), ...substrateList, ...roots.slice(0, 48)], 731).slice(0, 4400);
         function pool(tails: string[], count: number, salt: number, patterns: Pattern[], singles = 0): string[] {
             const out = new Set<string>();
             const stems = new Set<string>();
