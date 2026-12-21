@@ -637,26 +637,28 @@
         consonants: 'mnlktprsv',
         codas: [],
         roots: [
-            { raw: 'manu', cat: 'clan' }, { raw: 'tali', cat: 'coast' }, { raw: 'kora', cat: 'coast' }, { raw: 'pami', cat: 'wood' },
-            { raw: 'varu', cat: 'water' }, { raw: 'seka', cat: 'plain' }, { raw: 'lova', cat: 'coast' }, { raw: 'nupi', cat: 'stone' },
-            { raw: 'mara', cat: 'water' }, { raw: 'lona', cat: 'water' }, { raw: 'tava', cat: 'coast' }, { raw: 'kepa', cat: 'hill' },
-            { raw: 'salo', cat: 'water' }, { raw: 'puna', cat: 'water' }, { raw: 'raka', cat: 'stone' }, { raw: 'mela', cat: 'wood' },
-            { raw: 'nalo', cat: 'coast' }, { raw: 'kila', cat: 'hill' }, { raw: 'tupa', cat: 'hill' }, { raw: 'siva', cat: 'clan' },
-            { raw: 'pora', cat: 'coast' }, { raw: 'luka', cat: 'plain' }, { raw: 'mota', cat: 'hill' }, { raw: 'nara', cat: 'plain' },
-            { raw: 'kolo', cat: 'stone' }, { raw: 'veta', cat: 'wood' }, { raw: 'sura', cat: 'coast' }, { raw: 'tola', cat: 'wood' },
-            { raw: 'pala', cat: 'plain' }, { raw: 'rima', cat: 'clan' }, { raw: 'mako', cat: 'clan' }, { raw: 'lati', cat: 'wood' },
-            { raw: 'kava', cat: 'plain' }, { raw: 'nela', cat: 'water' }, { raw: 'sora', cat: 'hill' }, { raw: 'tumi', cat: 'stone' },
-            { raw: 'peko', cat: 'clan' }, { raw: 'vaka', cat: 'coast' }, { raw: 'lila', cat: 'water' }, { raw: 'nona', cat: 'plain' },
-            { raw: 'mori', cat: 'wood' }, { raw: 'kuna', cat: 'stone' }, { raw: 'sapa', cat: 'plain' }, { raw: 'tara', cat: 'hill' },
-            { raw: 'pilo', cat: 'coast' }, { raw: 'rava', cat: 'water' }, { raw: 'loka', cat: 'stone' }, { raw: 'neva', cat: 'clan' }
+            { raw: 'varu', cat: 'water' }, { raw: 'mara', cat: 'water' }, { raw: 'lona', cat: 'water' }, { raw: 'salo', cat: 'water' },
+            { raw: 'puna', cat: 'water' }, { raw: 'nela', cat: 'water' }, { raw: 'lila', cat: 'water' }, { raw: 'rava', cat: 'water' },
+            { raw: 'tali', cat: 'coast' }, { raw: 'kora', cat: 'coast' }, { raw: 'lova', cat: 'coast' }, { raw: 'tava', cat: 'coast' },
+            { raw: 'nalo', cat: 'coast' }, { raw: 'pora', cat: 'coast' }, { raw: 'vaka', cat: 'coast' }, { raw: 'pilo', cat: 'coast' },
+            { raw: 'kepa', cat: 'hill' }, { raw: 'kila', cat: 'hill' }, { raw: 'tupa', cat: 'hill' }, { raw: 'mota', cat: 'hill' },
+            { raw: 'sora', cat: 'hill' }, { raw: 'tara', cat: 'hill' }, { raw: 'rupi', cat: 'hill' }, { raw: 'naki', cat: 'hill' },
+            { raw: 'nupi', cat: 'stone' }, { raw: 'raka', cat: 'stone' }, { raw: 'kolo', cat: 'stone' }, { raw: 'tumi', cat: 'stone' },
+            { raw: 'kuna', cat: 'stone' }, { raw: 'loka', cat: 'stone' }, { raw: 'pato', cat: 'stone' }, { raw: 'siku', cat: 'stone' },
+            { raw: 'pami', cat: 'wood' }, { raw: 'mela', cat: 'wood' }, { raw: 'veta', cat: 'wood' }, { raw: 'tola', cat: 'wood' },
+            { raw: 'lati', cat: 'wood' }, { raw: 'mori', cat: 'wood' }, { raw: 'kero', cat: 'wood' }, { raw: 'suni', cat: 'wood' },
+            { raw: 'seka', cat: 'plain' }, { raw: 'luka', cat: 'plain' }, { raw: 'nara', cat: 'plain' }, { raw: 'pala', cat: 'plain' },
+            { raw: 'kava', cat: 'plain' }, { raw: 'nona', cat: 'plain' }, { raw: 'sapa', cat: 'plain' }, { raw: 'milo', cat: 'plain' },
+            { raw: 'manu', cat: 'clan' }, { raw: 'siva', cat: 'clan' }, { raw: 'rima', cat: 'clan' }, { raw: 'mako', cat: 'clan' },
+            { raw: 'peko', cat: 'clan' }, { raw: 'neva', cat: 'clan' }, { raw: 'turo', cat: 'clan' }, { raw: 'vona', cat: 'clan' }
         ],
         suffixes: {
             city: ['ma', 'lo', 'na', 'ra', 'va', 'ta', 'ko', 'ni'],
-            water: ['na', 'ma', 'lo'],
-            coast: ['va', 'ra', 'ko'],
-            hill: ['ta', 'ma', 'ko'],
-            plain: ['na', 'la', 'va'],
-            wood: ['lo', 'ma', 'ni'],
+            water: ['na', 'ma', 'lo', 'ra'],
+            coast: ['va', 'ra', 'ko', 'na'],
+            hill: ['ta', 'ma', 'ko', 'ro'],
+            plain: ['na', 'la', 'va', 'ma'],
+            wood: ['lo', 'ma', 'ni', 'ra'],
             state: ['na', 'va', 'ra', 'lo'],
             province: ['ma', 'la', 'ko', 'ni'],
             river: ['na', 'va', 'la', 'ma'],
@@ -672,7 +674,7 @@
             ka: '卡', ke: '凯', ki: '基', ko: '科', ku: '库',
             ta: '塔', te: '特', ti: '蒂', to: '托', tu: '图',
             pa: '帕', pe: '佩', pi: '皮', po: '波', pu: '普',
-            ra: '兰', re: '雷', ri: '瑞', ro: '罗', ru: '鲁',
+            ra: '朗', re: '雷', ri: '瑞', ro: '罗', ru: '鲁',
             sa: '萨', se: '塞', si: '西', so: '索', su: '苏',
             va: '瓦', ve: '韦', vi: '维', vo: '沃', vu: '乌'
         },
@@ -916,20 +918,28 @@
         consonants: 'bdkgmnlrszvp',
         codas: [],
         roots: [
-            { raw: 'kama', cat: 'plain' }, { raw: 'zalu', cat: 'hill' }, { raw: 'mala', cat: 'water' }, { raw: 'buna', cat: 'wood' },
-            { raw: 'dara', cat: 'plain' }, { raw: 'sana', cat: 'coast' }, { raw: 'kopa', cat: 'stone' }, { raw: 'luba', cat: 'clan' },
-            { raw: 'nema', cat: 'wood' }, { raw: 'palo', cat: 'plain' }, { raw: 'raka', cat: 'stone' }, { raw: 'sima', cat: 'water' },
-            { raw: 'tava', cat: 'coast' }, { raw: 'zema', cat: 'clan' }, { raw: 'kula', cat: 'hill' }, { raw: 'mora', cat: 'wood' },
-            { raw: 'bela', cat: 'water' }, { raw: 'duna', cat: 'stone' }, { raw: 'gama', cat: 'clan' }, { raw: 'lona', cat: 'coast' },
-            { raw: 'nala', cat: 'plain' }, { raw: 'sura', cat: 'hill' }, { raw: 'keba', cat: 'clan' }, { raw: 'mela', cat: 'water' }
+            { raw: 'mala', cat: 'water' }, { raw: 'sima', cat: 'water' }, { raw: 'bela', cat: 'water' }, { raw: 'mela', cat: 'water' },
+            { raw: 'ziba', cat: 'water' }, { raw: 'kemi', cat: 'water' }, { raw: 'dila', cat: 'water' }, { raw: 'lira', cat: 'water' },
+            { raw: 'sana', cat: 'coast' }, { raw: 'lona', cat: 'coast' }, { raw: 'bura', cat: 'coast' }, { raw: 'vuma', cat: 'coast' },
+            { raw: 'somo', cat: 'coast' }, { raw: 'pira', cat: 'coast' }, { raw: 'gira', cat: 'coast' }, { raw: 'zova', cat: 'coast' },
+            { raw: 'zalu', cat: 'hill' }, { raw: 'kula', cat: 'hill' }, { raw: 'sura', cat: 'hill' }, { raw: 'goma', cat: 'hill' },
+            { raw: 'nuba', cat: 'hill' }, { raw: 'dama', cat: 'hill' }, { raw: 'koma', cat: 'hill' }, { raw: 'boga', cat: 'hill' },
+            { raw: 'kopa', cat: 'stone' }, { raw: 'raka', cat: 'stone' }, { raw: 'duna', cat: 'stone' }, { raw: 'paka', cat: 'stone' },
+            { raw: 'rako', cat: 'stone' }, { raw: 'muna', cat: 'stone' }, { raw: 'bako', cat: 'stone' }, { raw: 'zumo', cat: 'stone' },
+            { raw: 'buna', cat: 'wood' }, { raw: 'nema', cat: 'wood' }, { raw: 'mora', cat: 'wood' }, { raw: 'sula', cat: 'wood' },
+            { raw: 'kasa', cat: 'wood' }, { raw: 'vema', cat: 'wood' }, { raw: 'gola', cat: 'wood' }, { raw: 'pela', cat: 'wood' },
+            { raw: 'kama', cat: 'plain' }, { raw: 'dara', cat: 'plain' }, { raw: 'palo', cat: 'plain' }, { raw: 'nala', cat: 'plain' },
+            { raw: 'sava', cat: 'plain' }, { raw: 'nako', cat: 'plain' }, { raw: 'gala', cat: 'plain' }, { raw: 'beda', cat: 'plain' },
+            { raw: 'luba', cat: 'clan' }, { raw: 'zema', cat: 'clan' }, { raw: 'gama', cat: 'clan' }, { raw: 'keba', cat: 'clan' },
+            { raw: 'bama', cat: 'clan' }, { raw: 'daga', cat: 'clan' }, { raw: 'maba', cat: 'clan' }, { raw: 'naza', cat: 'clan' }
         ],
         suffixes: {
-            city: ['ma', 'ba', 'za', 'na', 'la', 'ra'],
-            water: ['na', 'ma', 'la'],
-            coast: ['sa', 'va', 'na'],
-            hill: ['zu', 'ma', 'ka'],
-            plain: ['da', 'ba', 'na'],
-            wood: ['bu', 'ma', 'la'],
+            city: ['ma', 'ba', 'za', 'na', 'la', 'ra', 'ga'],
+            water: ['na', 'ma', 'la', 'za'],
+            coast: ['sa', 'va', 'na', 'ba'],
+            hill: ['zu', 'ma', 'ka', 'ga'],
+            plain: ['da', 'ba', 'na', 'la'],
+            wood: ['bu', 'ma', 'la', 'ra'],
             state: ['za', 'na', 'ba', 'la'],
             province: ['ma', 'na', 'za', 'ka'],
             river: ['na', 'ma', 'ba', 'la'],
@@ -940,11 +950,20 @@
         hybridSuffixes: ['ma', 'ba', 'za', 'na'],
         cvMap: {
             ...maritimeProfile.cvMap,
+            la: '拉', le: '莱', li: '利', lo: '洛', lu: '卢',
+            ri: '里',
             za: '扎', ze: '泽', zi: '齐', zo: '佐', zu: '祖'
         },
         codaMap: {},
-        deny: ['马里', '加纳', '肯尼', '赞比', '尼日'],
+        deny: ['马里', '加纳', '肯尼', '赞比', '尼日', '卢旺', '达卡', '巴马', '库马', '戈马'],
         salt: 829
+    };
+
+    const cordilleraCvn: Record<string, string> = {
+        ...maritimeCvn,
+        pan: '潘', tan: '坦', kan: '坎', lan: '兰', man: '曼', nan: '南', san: '桑',
+        qan: '坎', pin: '平', tin: '廷', kin: '金', qin: '钦', min: '明', sin: '辛',
+        pon: '蓬', ton: '通', kon: '孔', qon: '孔', mon: '蒙', son: '松'
     };
 
     const cordilleraProfile: PhonoProfile = {
@@ -954,21 +973,29 @@
         consonants: 'ptkqlmns',
         codas: ['n', 'l', 't', 'k'],
         roots: [
-            { raw: 'tola', cat: 'hill' }, { raw: 'kuma', cat: 'hill' }, { raw: 'paka', cat: 'stone' }, { raw: 'qali', cat: 'water' },
-            { raw: 'maka', cat: 'plain' }, { raw: 'nata', cat: 'water' }, { raw: 'sula', cat: 'wood' }, { raw: 'tapa', cat: 'coast' },
-            { raw: 'kela', cat: 'clan' }, { raw: 'loma', cat: 'hill' }, { raw: 'puna', cat: 'plain' }, { raw: 'qora', cat: 'stone' },
-            { raw: 'tama', cat: 'clan' }, { raw: 'mali', cat: 'wood' }, { raw: 'sapa', cat: 'plain' }, { raw: 'kupa', cat: 'coast' },
-            { raw: 'naka', cat: 'stone' }, { raw: 'lapa', cat: 'water' }, { raw: 'tala', cat: 'wood' }, { raw: 'poma', cat: 'hill' },
-            { raw: 'qata', cat: 'clan' }, { raw: 'saka', cat: 'stone' }, { raw: 'mola', cat: 'coast' }, { raw: 'kila', cat: 'water' }
+            { raw: 'qali', cat: 'water' }, { raw: 'nata', cat: 'water' }, { raw: 'lapa', cat: 'water' }, { raw: 'kila', cat: 'water' },
+            { raw: 'mali', cat: 'water' }, { raw: 'sila', cat: 'water' }, { raw: 'pilu', cat: 'water' }, { raw: 'tuki', cat: 'water' },
+            { raw: 'tapa', cat: 'coast' }, { raw: 'kupa', cat: 'coast' }, { raw: 'mola', cat: 'coast' }, { raw: 'pilo', cat: 'coast' },
+            { raw: 'sena', cat: 'coast' }, { raw: 'loka', cat: 'coast' }, { raw: 'nupa', cat: 'coast' }, { raw: 'qepa', cat: 'coast' },
+            { raw: 'tola', cat: 'hill' }, { raw: 'kuma', cat: 'hill' }, { raw: 'loma', cat: 'hill' }, { raw: 'poma', cat: 'hill' },
+            { raw: 'tepa', cat: 'hill' }, { raw: 'mula', cat: 'hill' }, { raw: 'qima', cat: 'hill' }, { raw: 'sopa', cat: 'hill' },
+            { raw: 'paka', cat: 'stone' }, { raw: 'qala', cat: 'stone' }, { raw: 'naka', cat: 'stone' }, { raw: 'saka', cat: 'stone' },
+            { raw: 'kela', cat: 'stone' }, { raw: 'mika', cat: 'stone' }, { raw: 'tika', cat: 'stone' }, { raw: 'luka', cat: 'stone' },
+            { raw: 'sula', cat: 'wood' }, { raw: 'tala', cat: 'wood' }, { raw: 'pina', cat: 'wood' }, { raw: 'kolo', cat: 'wood' },
+            { raw: 'mila', cat: 'wood' }, { raw: 'nola', cat: 'wood' }, { raw: 'lita', cat: 'wood' }, { raw: 'quta', cat: 'wood' },
+            { raw: 'maka', cat: 'plain' }, { raw: 'puna', cat: 'plain' }, { raw: 'sapa', cat: 'plain' }, { raw: 'pama', cat: 'plain' },
+            { raw: 'laka', cat: 'plain' }, { raw: 'nema', cat: 'plain' }, { raw: 'tina', cat: 'plain' }, { raw: 'qena', cat: 'plain' },
+            { raw: 'keta', cat: 'clan' }, { raw: 'tama', cat: 'clan' }, { raw: 'qata', cat: 'clan' }, { raw: 'molo', cat: 'clan' },
+            { raw: 'pita', cat: 'clan' }, { raw: 'sita', cat: 'clan' }, { raw: 'nima', cat: 'clan' }, { raw: 'luma', cat: 'clan' }
         ],
         suffixes: {
-            city: ['pan', 'tal', 'ko', 'na', 'la'],
-            water: ['na', 'la', 'ko'],
-            coast: ['pa', 'ta', 'na'],
-            hill: ['ko', 'tal', 'ma'],
-            plain: ['pan', 'la', 'na'],
-            wood: ['ta', 'la', 'ko'],
-            state: ['tan', 'ko', 'pa', 'na'],
+            city: ['pan', 'tal', 'ko', 'na', 'la', 'tan'],
+            water: ['na', 'la', 'ko', 'ma'],
+            coast: ['pa', 'ta', 'na', 'la'],
+            hill: ['ko', 'tal', 'ma', 'pa'],
+            plain: ['pan', 'la', 'na', 'ma'],
+            wood: ['ta', 'la', 'ko', 'na'],
+            state: ['tan', 'ko', 'pa', 'na', 'la'],
             province: ['pan', 'tal', 'na', 'ko'],
             river: ['la', 'na', 'ko', 'ma'],
             mountain: ['ko', 'ma', 'tal', 'pa'],
@@ -978,11 +1005,13 @@
         hybridSuffixes: ['pan', 'tal', 'ko', 'na'],
         cvMap: {
             ...maritimeProfile.cvMap,
-            qa: '卡', qe: '克', qi: '奇', qo: '库', qu: '曲'
+            la: '拉', le: '莱', li: '利', lo: '洛', lu: '卢',
+            qa: '喀', qe: '克', qi: '奇', qo: '阔', qu: '曲',
+            ku: '古'
         },
-        cvnMap: maritimeCvn,
+        cvnMap: cordilleraCvn,
         codaMap: { n: '恩', l: '拉', t: '特', k: '克' },
-        deny: ['马丘', '库斯', '利马', '墨西', '玛雅'],
+        deny: ['马丘', '库斯', '利马', '墨西', '玛雅', '提蒂', '帕拉'],
         salt: 911
     };
 
