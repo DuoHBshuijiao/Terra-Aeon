@@ -6,20 +6,23 @@
   <meta name="theme-color" content="#0c0d10">
   <title>星球推演 1.7.11</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' fill='%230c0d10'/%3E%3Ccircle cx='23' cy='18' r='11' fill='none' stroke='%23f2efe6' stroke-width='2'/%3E%3Cpath d='M4 38 30 4' stroke='%23ff4f00' stroke-width='5'/%3E%3C/svg%3E">
-  <script src="entry-init.js"></script>
+  <script src="entry-init.js?v=1711r27"></script>
   <link rel="preload" href="app/fonts/NotoSerifSC-Bold-home.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="app/site.css?v=1703r1">
   <link rel="stylesheet" href="app/home.css?v=1711r9">
   <link rel="stylesheet" href="app/android.css?v=1703r1">
   <script src="app/viewport.js?v=1703r2"></script>
-  <script defer src="app/planet.js?v=1711"></script>
-  <script defer src="app/site.js?v=1711r13"></script>
+  <script defer src="app/planet.js?v=1711r27"></script>
+  <script defer src="app/site.js?v=1711r27"></script>
+  <link rel="stylesheet" href="app/material.css?v=1711r31">
 </head>
 <body>
 <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <symbol id="i-history" viewBox="0 0 24 24"><path d="M3 4v6h6M3 10a9 9 0 1 1 2 8M12 7v5l4 2"/></symbol>
+  <symbol id="i-tools" viewBox="0 0 24 24"><path d="M3 6h5m4 0h9M3 12h10m4 0h4M3 18h3m4 0h11"/><circle cx="10" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="8" cy="18" r="2"/></symbol>
   <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 5.5 5.5"/></symbol>
   <symbol id="i-archive" viewBox="0 0 24 24"><path d="M3 4h18v5H3zM5 9v11h14V9M9.5 13h5"/></symbol>
-  <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 21V3h18v18zM3 15l18-12"/></symbol>
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 10l9-7 9 7v11h-6v-7H9v7H3z"/></symbol>
   <symbol id="i-close" viewBox="0 0 24 24"><path d="m5 5 14 14M19 5 5 19"/></symbol>
   <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 3v18M3 12h18"/></symbol>
   <symbol id="i-import" viewBox="0 0 24 24"><path d="M12 3v12m0 0-5-5m5 5 5-5M3 21h18"/></symbol>
@@ -232,7 +235,7 @@
 <path d="M24.3385 27.9218V16.7936C24.3385 13.8497 26.2941 11.8674 29.2243 11.8674C32.1544 11.8674 34.11 13.8497 34.11 16.7936V27.9218C34.11 30.8657 32.1544 32.848 29.2243 32.848C26.2941 32.848 24.3385 30.8657 24.3385 27.9218ZM31.0637 27.9218V16.7936C31.0637 15.5114 30.3473 14.7852 29.2243 14.7852C28.1012 14.7852 27.3848 15.5114 27.3848 16.7936V27.9218C27.3848 29.204 28.1012 29.9302 29.2243 29.9302C30.3473 29.9302 31.0637 29.204 31.0637 27.9218Z" fill="currentColor"/></symbol>
 </svg>
 
-<main id="shell" data-mode="overview" data-engine="cover" data-drawer="open" data-intro="run">
+<main id="shell" data-mode="overview" data-engine="cover" data-drawer="closed" data-intro="run">
   <section id="surface" aria-label="世界工作区">
 
 
@@ -242,7 +245,7 @@
         <button type="button" class="brand" data-go="overview" aria-label="星球推演 1.7.11">
           <svg class="g" aria-hidden="true"><use href="#g-globe"/></svg><b>星球推演 1.7.11</b><span class="x-ext" lang="en">Fault Atlas</span>
         </button>
-        <span class="ob-top-r"><span id="engineState">引擎未连接</span><span id="worldTally">—</span><button type="button" class="theme-btn" data-theme-toggle title="切换黑白界面" aria-label="切换黑白界面"><svg class="icon"><use href="#i-contrast"/></svg><span class="theme-name">白色</span></button></span>
+        <span class="ob-top-r"><span id="engineState">引擎未连接</span><span id="worldTally">—</span><button type="button" class="theme-btn" data-theme-toggle title="切换黑白界面" aria-label="切换深浅色界面"><svg class="icon"><use href="#i-contrast"/></svg><span class="theme-name">白色</span></button></span>
       </header>
 
       <div class="ob-stage" id="obStage">
@@ -321,8 +324,6 @@
       <iframe id="engine" title="世界地图、历史与编辑器" src="about:blank"></iframe>
       <button type="button" id="wizardExit"><svg class="icon"><use href="#i-arrow"/></svg>返回总览</button>
       <button type="button" id="drawerPull" aria-label="展开抽屉" title="展开抽屉"><span id="pullLabel">专题</span></button>
-      <button type="button" id="tagPull" aria-pressed="false" aria-label="标签" title="标签：在地图上钉纸张、照片和图钉，图钉之间拉线"><span>标签</span></button>
-      <button type="button" id="tagEye" aria-pressed="false" hidden title="隐藏地图上的全部标签（不会删除）"><svg class="icon"><use href="#i-eye"/></svg><span>隐藏标签</span></button>
     </div>
 
     <!-- 编辑：步骤收成右侧细条 -->
@@ -359,10 +360,15 @@
   </section>
 
   <div id="spine" aria-label="快捷">
-    <button type="button" data-go="overview" title="回到世界总览" aria-label="回到世界总览"><svg class="g"><use href="#g-dots"/></svg></button>
-    <button type="button" data-tab="search" title="搜索（Ctrl+K）" aria-label="搜索"><svg class="g"><use href="#g-cross"/></svg></button>
-    <button type="button" data-tab="archive" title="世界档案" aria-label="世界档案"><svg class="g"><use href="#g-boxarrow"/></svg></button>
-    <button type="button" class="sp-util" data-theme-toggle title="切换黑白界面" aria-label="切换黑白界面"><svg class="icon"><use href="#i-contrast"/></svg></button>
+    <button type="button" data-go="overview" title="回到世界总览" aria-label="回到世界总览"><svg class="icon"><use href="#i-home"/></svg></button>
+    <button type="button" data-tab="search" title="搜索（Ctrl+K）" aria-label="搜索"><svg class="icon"><use href="#i-search"/></svg><span>搜索地点</span></button>
+    <button type="button" data-tab="history" aria-label="历史时代"><svg class="icon"><use href="#i-history"/></svg>时代</button>
+    <button type="button" data-tab="topics" aria-label="地图专题"><svg class="icon"><use href="#i-layers"/></svg>专题</button>
+    <button type="button" data-tab="tools" aria-label="地图工具"><svg class="icon"><use href="#i-tools"/></svg>工具</button>
+    <button type="button" id="tagPull" aria-pressed="false" aria-label="标签" title="标签：在地图上钉纸张、照片和图钉，图钉之间拉线"><span>标签</span></button>
+    <button type="button" id="tagEye" aria-pressed="false" hidden title="隐藏地图上的全部标签（不会删除）"><svg class="icon"><use href="#i-eye"/></svg><span>隐藏标签</span></button>
+    <button type="button" data-tab="archive" title="世界档案" aria-label="世界档案"><svg class="icon"><use href="#i-archive"/></svg></button>
+    <button type="button" class="sp-util" data-theme-toggle title="切换黑白界面" aria-label="切换深浅色界面"><svg class="icon"><use href="#i-contrast"/></svg></button>
     <button type="button" class="sp-util" id="uiHide" title="隐藏界面，只看地图（Esc 恢复）" aria-label="隐藏界面"><svg class="icon"><use href="#i-eye-off"/></svg></button>
   </div>
 
@@ -371,17 +377,17 @@
   <nav id="rails" aria-label="工作区">
     <button class="rail" type="button" data-mode="map" aria-pressed="false" data-no="01" title="地图">
       <span class="rail-fill" aria-hidden="true"></span>
-      <span class="rail-face"><span class="rail-tile" aria-hidden="true"><svg class="g"><use href="#g-globe"/></svg></span><span class="rail-label">地图</span><span class="rail-en" lang="en">SURVEY</span></span>
+      <span class="rail-face"><span class="rail-tile" aria-hidden="true"><svg class="icon"><use href="#i-globe"/></svg></span><span class="rail-label">地图</span><span class="rail-en" lang="en">SURVEY</span></span>
       <span class="rail-foot mono" aria-hidden="true">01</span>
     </button>
     <button class="rail" type="button" data-mode="history" aria-pressed="false" data-no="02" title="历史">
       <span class="rail-fill" aria-hidden="true"></span>
-      <span class="rail-face"><span class="rail-tile" aria-hidden="true"><svg class="g"><use href="#g-tally"/></svg></span><span class="rail-label">历史</span><span class="rail-en" lang="en">CHRONO</span></span>
+      <span class="rail-face"><span class="rail-tile" aria-hidden="true"><svg class="icon"><use href="#i-history"/></svg></span><span class="rail-label">历史</span><span class="rail-en" lang="en">CHRONO</span></span>
       <span class="rail-foot mono" aria-hidden="true">02</span>
     </button>
     <button class="rail" type="button" data-mode="edit" aria-pressed="false" data-no="03" title="编辑">
       <span class="rail-fill" aria-hidden="true"></span>
-      <span class="rail-face"><span class="rail-tile" aria-hidden="true"><svg class="g"><use href="#g-expand"/></svg></span><span class="rail-label">编辑</span><span class="rail-en" lang="en">BUILD</span></span>
+      <span class="rail-face"><span class="rail-tile" aria-hidden="true"><svg class="icon"><use href="#i-draft"/></svg></span><span class="rail-label">编辑</span><span class="rail-en" lang="en">BUILD</span></span>
       <span class="rail-foot mono" aria-hidden="true">03</span>
     </button>
   </nav>

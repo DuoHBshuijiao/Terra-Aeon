@@ -30,8 +30,8 @@
         ['3', '行政与聚落', [['country', '国家'], ['province', '省份与城市'], ['roads', '陆路与水路']]],
         ['4', '世界推演', [['check', '检查世界'], ['history', '生成历史']]],
     ];
-    const mapTools = [['globe', '球体', 'g-globe'], ['route', '路线', 'g-arrowplane'], ['measure', '测距', 'g-tally'], ['marker', '标记', 'g-cross'], ['inscribe', '嵌字', 'g-inscribe'], ['style', '风格', 'g-circles'], ['hover', '悬浮信息', 'g-eyeg'], ['info', '星球档案', 'g-alert'], ['layers', '辅助图层', 'g-layers']];
-    const worldActs = [['export', '保存到文件', 'g-boxarrow'], ['saveAs', '另存为', 'g-enter'], ['exportPack', '完整数据包', 'g-boxarrow'], ['viewport', '导出当前视野 PNG', 'g-cross'], ['png', '导出地图', 'g-steps'], ['reseed', '换一颗星球', 'g-cycle10']];
+    const mapTools = [['globe', '球体', 'i-globe'], ['route', '路线', 'i-route'], ['measure', '测距', 'i-measure'], ['marker', '标记', 'i-marker'], ['inscribe', '嵌字', 'i-draft'], ['style', '风格', 'i-style'], ['hover', '悬浮信息', 'i-hover'], ['info', '星球档案', 'i-info'], ['layers', '辅助图层', 'i-layers']];
+    const worldActs = [['export', '保存到文件', 'i-export'], ['saveAs', '另存为', 'i-save'], ['exportPack', '完整数据包', 'i-archive'], ['viewport', '导出当前视野 PNG', 'i-png'], ['png', '导出地图', 'i-png'], ['reseed', '换一颗星球', 'i-dice']];
     const historyTools = [['tlPowerBtn', '国力', 'g-steps'], ['tlWar', '战事', 'g-burst'], ['tlRiverBtn', '世系', 'g-waves'], ['tlPeople', '人物', 'g-head'], ['tlRows', '脉络', 'g-tally'], ['tlPrefix', '去前缀', 'g-diamond']];
     const codeOf = (groups, key) => { for (const [g, , list] of groups) {
         const i = list.findIndex(([k]) => k === key);
@@ -57,7 +57,7 @@
     let failure = null;
     let draft = null;
     let sheet = false;
-    let drawerOpen = !narrow();
+    let drawerOpen = false;
     let theme = document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
     let uiHidden = false;
     let evidenceOpen = false; // 标签面板（侦探墙）在地图里是否展开
@@ -190,8 +190,8 @@
         shell.dataset.mode = mode;
         shell.dataset.engine = state;
         shell.dataset.drawer = drawerOpen ? 'open' : 'closed';
-        // 安卓横屏的抽屉覆盖在地图上，开合时保持画布尺寸与视角。
-        syncMapWidth(!drawerOpen || (android && phoneMQ.matches), state);
+        // 桌面和安卓横屏都让抽屉覆盖地图，避免开合时改变画布尺寸。
+        syncMapWidth(!android || !drawerOpen || phoneMQ.matches, state);
         if (mode === 'overview' || state !== 'live')
             uiHidden = false;
         shell.dataset.ui = uiHidden ? 'hidden' : 'shown';
@@ -231,7 +231,7 @@
             return;
         }
         if (geo.compact || geo.tight) {
-            const top = Math.round(geo.cy + geo.R + 66);
+            const top = Math.round(geo.cy + geo.R + 20);
             stage.style.setProperty('--facts-top', top + 'px');
             if (geo.compact) {
                 const want = top + 86 + ($('obStage').querySelector('.ob-base').offsetHeight || 140) + 28;
@@ -536,7 +536,7 @@
                 body.querySelector(focused)?.focus({ preventScroll: true });
         }
         lastDrawerKey = key;
-        if (tab === 'search')
+        if (tab === 'search' && drawerOpen)
             requestAnimationFrame(() => body.querySelector('input')?.focus({ preventScroll: true }));
     }
     function focusKey(node) {
@@ -656,8 +656,8 @@
     }
     function drawTools() {
         const on = controls?.tools || {};
-        const tiles = mapTools.map(([k, label, ic]) => { const b = el('button', { type: 'button', class: 'd-tile', 'aria-pressed': String(!!on[k]), data: { tool: k } }, label); b.prepend(glyph(ic)); return b; });
-        const acts = worldActs.map(([k, label, ic]) => { const b = el('button', { type: 'button', class: 'd-tile act', data: { act: k } }, world?.builtin && k === 'reseed' ? '保留底图，重掷地球' : label); b.prepend(glyph(ic)); return b; });
+        const tiles = mapTools.map(([k, label, ic]) => { const b = el('button', { type: 'button', class: 'd-tile', 'aria-pressed': String(!!on[k]), data: { tool: k } }, label); b.prepend(icon(ic)); return b; });
+        const acts = worldActs.map(([k, label, ic]) => { const b = el('button', { type: 'button', class: 'd-tile act', data: { act: k } }, world?.builtin && k === 'reseed' ? '保留底图，重掷地球' : label); b.prepend(icon(ic)); return b; });
         if (world?.builtin) { const settings = el('button', { type: 'button', class: 'd-tile act', data: { op: 'settings', key: world.key } }, '编辑地球生成设置'); settings.prepend(icon('i-gear')); acts.unshift(settings); }
         return [
             sec('T1', '地图工具', el('div', { class: 'd-tiles' }, ...tiles), el('p', { class: 'd-note', text: '路线、测距、标记、嵌字在地图上点选；再次点击同一工具即可关闭。' })),
@@ -718,13 +718,13 @@
             localStorage.setItem('atlas-theme', theme);
         }
         catch (_) { }
-        document.querySelector('meta[name="theme-color"]').content = theme === 'light' ? '#f4f4f1' : '#0b0c0b';
+        document.querySelector('meta[name="theme-color"]').content = theme === 'light' ? '#f3f6fb' : '#20252c';
         for (const b of document.querySelectorAll('[data-theme-toggle]')) {
             b.setAttribute('aria-pressed', String(theme === 'light'));
-            b.title = theme === 'light' ? '切换到黑色界面' : '切换到白色界面';
+            b.title = theme === 'light' ? '切换到深色界面' : '切换到浅色界面';
             const n = b.querySelector('.theme-name');
             if (n)
-                n.textContent = theme === 'light' ? '黑色' : '白色';
+                n.textContent = theme === 'light' ? '深色' : '浅色';
         }
         if (ready)
             post({ action: 'theme', theme });
@@ -1140,7 +1140,7 @@
         if (key === 'escape') {
             if (sheet)
                 return;
-            if (mode !== 'overview' && drawerOpen && narrow())
+            if (mode !== 'overview' && drawerOpen)
                 setDrawer(false);
         }
     }
@@ -1195,6 +1195,7 @@
                 querySearch();
             }
             if (!controls.magic && topic === 'magic') topic = 'terrain';
+            shell.toggleAttribute('data-globe', !!controls.tools?.globe);
             shell.toggleAttribute('data-aux-open', !!controls.tools?.layers); // 辅助图层面板开着时，「标签」拉手让到面板右边，不压住面板
             if (controls.compo && !compoDragging) {
                 const c = controls.compo, changed = !compoState || compoState.hum !== c.hum || Math.abs(compoState.humA - c.humA) > 0.005;
@@ -1477,13 +1478,12 @@
             issue({ action: 'tool', tool: d.tool });
             if (d.tool === 'inscribe')
                 setTimeout(() => { try { engine.contentWindow?.focus?.(); } catch (_) { } }, 60);
-            if (narrow())
-                setDrawer(false);
+            setDrawer(false);
         }
         else if (d.act) {
             if (!world || job)
                 return;
-            if (d.act === 'png' && narrow())
+            if (d.act === 'png')
                 setDrawer(false);
             issue({ action: 'act', act: d.act });
         }
@@ -1497,8 +1497,7 @@
             issue({ action: 'press', target: 'htool', key: d.htool });
         else if (d.result) {
             issue({ action: 'locate', query: searchQuery, index: Number(d.result) });
-            if (narrow())
-                setDrawer(false);
+            setDrawer(false);
             engine.focus({ preventScroll: true });
         }
     });

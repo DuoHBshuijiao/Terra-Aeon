@@ -1,7 +1,7 @@
 /* ==========================================================================
    星球推演 · 首页星球
-   把世界的等距圆柱地形图（2:1）投影成一颗正射球体，用有序网点渲染：
-   陆地是米白网点，海岸是地图色，海面只留经纬网。可拖动转动、自转、溶入。
+   把世界的等距圆柱地形图（2:1）投影成一颗正射球体，按地形着色。
+   陆地按高差分色，海面保留淡色经纬网。可拖动转动、自转、溶入。
    同一个渲染器也画星图里的小星球。
    ========================================================================== */
 (() => {
@@ -142,10 +142,12 @@
             const out = this.image.data, mask = this.mask, tix = this.tix, from = this.src;
             out.fill(0);
             mask.fill(0);
-            const { ink, ink3, plate, plate3, rule2, survey, light } = pal;
-            const sea = light ? [plate[0] - 6, plate[1] - 6, plate[2] - 6] : [plate[0] + 4, plate[1] + 4, plate[2] + 4];
+            const { ink3, rule2, survey, light } = pal;
+            const sea = light ? [175, 211, 244] : [43, 72, 99];
+            const land = light ? [129, 182, 148] : [93, 155, 136];
+            const high = light ? [233, 233, 197] : [176, 200, 167];
             const mixc = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
-            const grid = ink3.map((v, i) => (v + sea[i]) / 2);
+            const grid = mixc(sea, ink3, .16);
             const off = rot * TEX_W / 360;
             const lonStep = TEX_W / 12;
             const prev = fx?.prev || null, mix = fx?.mix ?? 1, morph = mix < 1;
@@ -173,16 +175,16 @@
                     const coast = (x > 0 && mask[p - 1] === 2) || (x < N - 1 && mask[p + 1] === 2) || (y > 0 && mask[p - N] === 2) || (y < N - 1 && mask[p + N] === 2);
                     const v = m.tone[t] * (.2 + .8 * L);
                     if (coast)
-                        c = mixc(plate3, survey, Math.min(1, .25 + .85 * L));
+                        c = land;
                     else
-                        c = v > th ? ink : plate3;
+                        c = mixc(land, high, Math.min(1, v * 1.6));
                 }
                 else {
                     const u = this.lon[k] + off;
                     const um = ((u % lonStep) + lonStep) % lonStep;
                     const lonLine = (um < .55 || um > lonStep - .55) && this.rim[k] > .18;
                     if (this.latLine[k] || lonLine)
-                        c = L > .35 ? rule2 : grid;
+                        c = grid;
                     else if (m && m.tone[t] * L * .9 > th + .42)
                         c = rule2;
                 }
@@ -213,7 +215,7 @@
             return this.image;
         }
     }
-    /* ---------- 首页大星球：自转、拖动、溶入、经度尺 ---------- */
+    /* ---------- 首页大星球：自转、拖动、溶入 ---------- */
     class Globe {
         constructor(canvas, options = {}) {
             this.canvas = canvas;
@@ -295,28 +297,29 @@
                 cy = H * .48;
             }
             else if (phone) {
-                /* 手机横屏：名字、读数和按钮在左栏，星球居右栏正中，下方留出经度尺 */
+                /* 手机横屏：名字、读数和按钮在左栏，星球居右栏正中 */
                 const left = Math.min(W * .46, 300);
                 R = Math.min((W - left) / 2 - 30, (H - 86) / 2, 170);
                 cx = left + (W - left) / 2;
                 cy = Math.max(R + 30, Math.min(H / 2 - 12, H - R - 56));
             }
             else if (compact) {
-                R = Math.min(W * .38, 220);
+                R = Math.min(W * .38, 220, Math.max(82, (innerHeight - baseH - 264) / 2));
                 cx = W / 2;
-                cy = nb.bottom - sb.top + 44 + R;
+                cy = nb.bottom - sb.top + 18 + R;
             }
             else {
-                const clear = nb.right - sb.left + 40;
-                const bottom = baseH + 40 + 64;
-                R = Math.min(H * .36, (W - clear - 200) / 2, (H - bottom - 56) / 2);
+                const clear = 36;
+                const bottom = baseH + 40;
+                const header = nb.bottom - sb.top + 32;
+                R = Math.min(H * .36, (W - clear - 200) / 2, (H - bottom - header) / 2);
                 if (R >= Math.min(140, H * .22)) {
                     cx = Math.min(Math.max(W * .5, clear + R), W - R - 200);
-                    cy = Math.min(H * .46, H - bottom - R);
+                    cy = (header + H - bottom) / 2;
                 }
                 else {
                     tight = true;
-                    const top = 150;
+                    const top = header;
                     R = Math.min((W - clear - 30) / 2, (H - top - bottom) / 2);
                     cx = clear + (W - clear) / 2;
                     cy = top + R;
@@ -442,67 +445,14 @@
             const { ctx, geo } = this;
             if (!geo)
                 return;
-            const { W, H, R, cx, cy, compact } = this.view(), dpr = this.dpr, pal = this.pal;
+            const { W, H, R, cx, cy } = this.view(), dpr = this.dpr, pal = this.pal;
             ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
             ctx.clearRect(0, 0, W, H);
             const scanning = !this.reduced && (this.pending || this.scanFade > .02);
             const img = this.sphere.draw(this.bctx, this.tex, this.rot, pal, this.ease(this.reveal), { prev: this.prev, mix: this.mix < 1 ? this.smooth(this.mix) : 1, scan: scanning ? this.scan : null, scanAmp: this.pending ? 1 : this.scanFade });
             this.bctx.putImageData(img, 0, 0);
-            ctx.imageSmoothingEnabled = false;
+            ctx.imageSmoothingEnabled = true;
             ctx.drawImage(this.buf, cx - R, cy - R, R * 2, R * 2);
-            const rgb = (c, a = 1) => `rgba(${c[0]},${c[1]},${c[2]},${a})`;
-            const rev = this.ease(Math.min(1, this.reveal * 1.4));
-            // 轨道环：一圈刻度，随自转缓慢反向走
-            ctx.lineWidth = 1;
-            ctx.strokeStyle = rgb(pal.rule2, .9 * rev);
-            ctx.beginPath();
-            ctx.arc(cx, cy, R + 14, 0, Math.PI * 2);
-            ctx.stroke();
-            const turn = -this.rot * Math.PI / 180 * .25;
-            for (let i = 0; i < 120; i++) {
-                const a = turn + i / 120 * Math.PI * 2, long = i % 10 === 0;
-                const r0 = R + 14, r1 = R + 14 + (long ? 9 : 4);
-                ctx.strokeStyle = rgb(long ? pal.ink3 : pal.rule2, rev);
-                ctx.beginPath();
-                ctx.moveTo(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0);
-                ctx.lineTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1);
-                ctx.stroke();
-            }
-            // 经度尺：中央经线读数
-            const tapeY = cy + R + (compact || this.geo.phone ? 34 : 46), tapeW = Math.min(R * 1.5, W - 40), x0 = cx - tapeW / 2;
-            const lon = ((-this.rot % 360) + 540) % 360 - 180;
-            const pxPerDeg = tapeW / 120;
-            ctx.save();
-            ctx.beginPath();
-            ctx.rect(x0, tapeY - 16, tapeW, 40);
-            ctx.clip();
-            ctx.font = '500 10px "Plex Mono", Consolas, monospace';
-            ctx.textAlign = 'center';
-            for (let d = Math.floor(lon - 62); d <= lon + 62; d++) {
-                const x = cx + (d - lon) * pxPerDeg, edge = 1 - Math.min(1, Math.abs(x - cx) / (tapeW / 2));
-                const major = d % 30 === 0, mid = d % 10 === 0;
-                if (!major && !mid && d % 2)
-                    continue;
-                ctx.strokeStyle = rgb(major ? pal.ink3 : pal.rule2, edge * rev);
-                ctx.beginPath();
-                ctx.moveTo(x, tapeY);
-                ctx.lineTo(x, tapeY - (major ? 10 : mid ? 6 : 3));
-                ctx.stroke();
-                if (major) {
-                    const v = ((d % 360) + 540) % 360 - 180;
-                    ctx.fillStyle = rgb(pal.ink3, edge * rev);
-                    ctx.fillText(Math.abs(v) + (v === 0 || v === 180 || v === -180 ? '°' : v > 0 ? '°E' : '°W'), x, tapeY + 14);
-                }
-            }
-            ctx.restore();
-            ctx.fillStyle = rgb(pal.survey, rev);
-            ctx.beginPath();
-            ctx.moveTo(cx, tapeY - 12);
-            ctx.lineTo(cx - 4, tapeY - 19);
-            ctx.lineTo(cx + 4, tapeY - 19);
-            ctx.closePath();
-            ctx.fill();
-            this.lonText = (Math.abs(lon).toFixed(1)) + '°' + (lon >= 0 ? 'E' : 'W');
         }
         ease(t) { return t < 1 ? 1 - Math.pow(1 - t, 3) : 1; }
         smooth(t) { return t * t * (3 - 2 * t); }
