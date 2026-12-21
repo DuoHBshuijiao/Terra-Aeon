@@ -345,7 +345,7 @@ interface Window {
         return {};
     } };
     const setOvr = (v: Record<string, unknown>) => localStorage.setItem(OVR_KEY, JSON.stringify(v));
-    const getSel = (): string[] | null => readSelection() ?? (builtin ? allLibs().map((l: { id: string }) => l.id).filter(id => id !== 'han-classical') : null);
+    const getSel = (): string[] | null => readSelection() ?? (builtin ? allLibs().map((l: { id: string }) => l.id).filter(id => !(window as { Toponymy?: ToponymyRegistry }).Toponymy?.isOptIn(id)) : null);
     const readSelection = (): string[] | null => { try {
         const v: unknown = JSON.parse(localStorage.getItem(SEL_KEY) || 'null');
         return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : null;

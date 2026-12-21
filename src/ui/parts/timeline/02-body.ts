@@ -745,7 +745,14 @@
             (reason ? '<div><dt>得名</dt><dd>' + escTl(reason) + '</dd></div>' : '') +
             '<div><dt>' + heading + '</dt><dd>' + escTl(city.name) + '</dd></div>' + retained + '</dl>';
     }
-    const evolutionWhyTl: Record<string, string> = {dynasty:'改朝更名', transfer:'易主更名', rebuild:'原址复建', move:'迁建新城'};
+    const evolutionWhyTl: Record<string, string> = {
+        dynasty: '改朝更名',
+        transfer: '易主更名',
+        rebuild: '原址复建',
+        move: '迁建新城',
+        hybrid: '混融更名',
+        translit: '音译更名'
+    };
     function renderCityCard() {
         const el = tlDollar('tlCity'), c = H.cities[cardCity];
         if (!c) {

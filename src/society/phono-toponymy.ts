@@ -1,0 +1,970 @@
+// 表音地名通用引擎与首批样板档案：
+// phono-maritime（海岭表音语）、phono-steppe（草原黏着语）、phono-desert（沙海辅音根）、phono-island（南洋开音节）。
+(function (
+    G: typeof globalThis & {
+        CULTURE_LIBRARIES?: CultureLibraryInput[];
+        Toponymy?: ToponymyRegistry;
+        PhonoToponymy?: object;
+        PhonoEngine?: object;
+    }
+) {
+    'use strict';
+
+    type PhonoCat = 'water' | 'hill' | 'coast' | 'wood' | 'stone' | 'plain' | 'clan';
+    interface PhonoRoot {
+        readonly raw: string;
+        readonly cat: PhonoCat;
+    }
+    interface PhonoForm {
+        readonly raw: string;
+        readonly root: string;
+        readonly era: 'archaic' | 'modern';
+        readonly suffix: string;
+        readonly text: string;
+    }
+    interface PhonoGeoSite {
+        cell: number;
+        name: string;
+        type?: string;
+        fx?: number;
+        fy?: number;
+        editX?: number;
+        creation?: number;
+    }
+    interface PhonoGeoContext {
+        seed?: number;
+        sites: PhonoGeoSite[];
+        cities?: { name: string }[];
+        coast?: ArrayLike<number>;
+        shore?: ArrayLike<number>;
+        slope?: ArrayLike<number>;
+        elevation?: ArrayLike<number>;
+        biome?: ArrayLike<number>;
+        used: Set<string>;
+        library: (cell: number) => string;
+        owns?: (name: string, kind: string) => boolean;
+    }
+    interface PhonoProfile {
+        readonly id: string;
+        readonly label: string;
+        readonly category: 'maritime' | 'pastoral' | 'agrarian' | 'highland' | 'tribal' | 'new-world';
+        readonly consonants: string;
+        readonly codas: readonly string[];
+        readonly roots: readonly PhonoRoot[];
+        readonly suffixes: Record<string, readonly string[]>;
+        readonly hybridSuffixes: readonly string[];
+        readonly cvMap: Record<string, string>;
+        readonly cvnMap?: Record<string, string>;
+        readonly vowelMap?: Record<string, string>;
+        readonly codaMap: Record<string, string>;
+        readonly deny: readonly string[];
+        readonly prefixes?: readonly string[];
+        readonly vowelHarmony?: boolean;
+        readonly salt?: number;
+    }
+
+    const baseVowelMap: Record<string, string> = { a: '阿', e: '埃', i: '伊', o: '奥', u: '乌' };
+    const voiced: Record<string, string> = { p: 'b', t: 'd', k: 'g' };
+    const isVowel = (ch: string): boolean => ch === 'a' || ch === 'e' || ch === 'i' || ch === 'o' || ch === 'u';
+    const isBackVowel = (ch: string): boolean => ch === 'a' || ch === 'o' || ch === 'u';
+
+    function mix(n: number): number {
+        n = Math.imul(n ^ (n >>> 16), 0x7feb352d);
+        n = Math.imul(n ^ (n >>> 15), 0x846ca68b);
+        return (n ^ (n >>> 16)) >>> 0;
+    }
+
+    function createPhonographicProvider(profile: PhonoProfile) {
+        const { id, label, category, roots, suffixes, hybridSuffixes, cvMap, cvnMap, codaMap } = profile;
+        const vowelMap = profile.vowelMap ?? baseVowelMap;
+        const legalCoda = new Set(profile.codas);
+        const deny = new Set(profile.deny);
+        const allowedRegex = new RegExp(`^[${profile.consonants}aeiou]+$`);
+        const baseSalt = profile.salt ?? 17;
+
+        function isValidRaw(raw: string): boolean {
+            if (!raw || !allowedRegex.test(raw)) return false;
+            if (/([a-z])\1/.test(raw)) return false;
+            const last = raw[raw.length - 1];
+            return isVowel(last) || legalCoda.has(last);
+        }
+
+        // 有序历时音变：1) 词中元音间清塞音浊化；2) 鼻/边辅音簇简化；3) 多音节词尾 e/o 弱化脱落。
+        function evolvePhonology(raw: string, era: 'archaic' | 'modern'): string {
+            let s = raw.toLowerCase();
+            if (era === 'archaic') return s;
+            let voicedStr = '';
+            for (let i = 0; i < s.length; i++) {
+                const ch = s[i];
+                if (i > 0 && i < s.length - 1 && isVowel(s[i - 1]) && isVowel(s[i + 1]) && voiced[ch]) {
+                    voicedStr += voiced[ch];
+                } else {
+                    voicedStr += ch;
+                }
+            }
+            s = voicedStr.replace(/nr/g, 'r').replace(/mk/g, 'nk').replace(/np/g, 'mp').replace(/([a-z])\1+/g, '$1');
+            if (s.length >= 5 && (s.endsWith('e') || s.endsWith('o')) && legalCoda.has(s[s.length - 2])) {
+                s = s.slice(0, -1);
+            }
+            return s;
+        }
+
+        function transliterate(raw: string, maxLen = 4): string {
+            const s = raw.toLowerCase();
+            const chars: string[] = [];
+            let i = 0;
+            while (i < s.length && chars.length < maxLen) {
+                const ch = s[i];
+                const next = s[i + 1];
+                const after = s[i + 2];
+                if (
+                    cvnMap &&
+                    next &&
+                    after === 'n' &&
+                    !isVowel(ch) &&
+                    isVowel(next) &&
+                    (!s[i + 3] || !isVowel(s[i + 3]))
+                ) {
+                    const nasal = cvnMap[ch + next + after];
+                    if (nasal) {
+                        chars.push(nasal);
+                        i += 3;
+                        continue;
+                    }
+                }
+                if (next && !isVowel(ch) && isVowel(next)) {
+                    const mapped = cvMap[ch + next];
+                    if (mapped) chars.push(mapped);
+                    i += 2;
+                    continue;
+                }
+                if (isVowel(ch)) {
+                    chars.push(vowelMap[ch]);
+                    i += 1;
+                    continue;
+                }
+                const coda = codaMap[ch];
+                if (coda) chars.push(coda);
+                i += 1;
+            }
+            const compact: string[] = [];
+            for (const c of chars) {
+                if (compact[compact.length - 1] !== c) compact.push(c);
+            }
+            return compact.slice(0, maxLen).join('');
+        }
+
+        function harmonizeSuffix(root: string, suffix: string): string {
+            if (!profile.vowelHarmony) return suffix;
+            const rootVowels = [...root].filter(isVowel);
+            if (!rootVowels.length) return suffix;
+            const back = isBackVowel(rootVowels[rootVowels.length - 1]);
+            return [...suffix]
+                .map((ch) => {
+                    if (back) return ch === 'e' ? 'a' : ch === 'i' ? 'u' : ch;
+                    return ch === 'a' ? 'e' : ch === 'o' ? 'e' : ch === 'u' ? 'i' : ch;
+                })
+                .join('');
+        }
+
+        function joinRaw(root: string, suffix: string): string {
+            let a = root;
+            const hSuf = harmonizeSuffix(root, suffix);
+            if (
+                a.length > 2 &&
+                hSuf.length > 0 &&
+                (a[a.length - 1] === hSuf[0] || (isVowel(a[a.length - 1]) && isVowel(hSuf[0])))
+            ) {
+                a = a.slice(0, -1);
+            }
+            return a + hSuf;
+        }
+
+        function compose(root: string, suffix: string, era: 'archaic' | 'modern' = 'modern', maxLen = 4): PhonoForm {
+            const combined = joinRaw(root, suffix);
+            const evolved = evolvePhonology(combined, era);
+            const text = transliterate(evolved, maxLen);
+            return { raw: evolved, root, era, suffix, text };
+        }
+
+        function soundCost(name: string): number {
+            if (!name || name.length < 2 || name.length > 4) return Infinity;
+            if (/(.)\1/.test(name)) return Infinity;
+            return 0;
+        }
+
+        function allowed(name: string): boolean {
+            return !deny.has(name) && Number.isFinite(soundCost(name));
+        }
+
+        function buildList(
+            cats: readonly PhonoCat[],
+            suffixList: readonly string[],
+            limit: number,
+            era: 'archaic' | 'modern',
+            maxLen = 4,
+            salt = baseSalt
+        ): string[] {
+            const pool = roots.filter((r) => cats.includes(r.cat));
+            const seen = new Set<string>();
+            const out: string[] = [];
+            const total = pool.length * suffixList.length;
+            for (let k = 0; k < total && out.length < limit; k++) {
+                const h = mix(k * 2654435761 + salt);
+                const r = pool[h % pool.length];
+                const suf = suffixList[(h >>> 8) % suffixList.length];
+                const form = compose(r.raw, suf, era, maxLen);
+                if (!allowed(form.text) || seen.has(form.text)) continue;
+                seen.add(form.text);
+                out.push(form.text);
+            }
+            if (out.length < limit) {
+                for (const r of pool) {
+                    for (const suf of suffixList) {
+                        if (out.length >= limit) break;
+                        const form = compose(r.raw, suf, era, maxLen);
+                        if (!allowed(form.text) || seen.has(form.text)) continue;
+                        seen.add(form.text);
+                        out.push(form.text);
+                    }
+                }
+            }
+            return out;
+        }
+
+        function variant(): {
+            n: Record<string, string[]>;
+            c: { roots: string[]; prefixes: string[]; suffixes: string[] };
+        } {
+            const allCats: PhonoCat[] = ['water', 'hill', 'coast', 'wood', 'stone', 'plain', 'clan'];
+            return {
+                n: {
+                    states: buildList(['clan', 'hill', 'coast', 'plain'], suffixes['state'], 80, 'archaic', 4, baseSalt + 194),
+                    cities: buildList(allCats, suffixes['city'], 260, 'modern', 4, baseSalt + 84),
+                    provinces: buildList(allCats, suffixes['province'], 120, 'modern', 4, baseSalt + 290),
+                    mountains: buildList(['hill', 'stone'], suffixes['mountain'], 60, 'archaic', 4, baseSalt + 486),
+                    rivers: buildList(['water', 'coast'], suffixes['river'], 60, 'archaic', 4, baseSalt + 384),
+                    lakes: buildList(['water', 'plain'], suffixes['lake'], 40, 'archaic', 4, baseSalt + 590),
+                    seas: buildList(['coast', 'water'], suffixes['sea'], 20, 'archaic', 4, baseSalt + 692),
+                    regions: buildList(allCats, suffixes['province'], 60, 'archaic', 4, baseSalt + 792)
+                },
+                c: {
+                    roots: roots.map((r) => transliterate(evolvePhonology(r.raw, 'modern'), 2)).filter((w) => w.length >= 1),
+                    prefixes: [...(profile.prefixes ?? ['新', '古', '北', '南'])],
+                    suffixes: suffixes['city'].map((s) => transliterate(s, 2))
+                }
+            };
+        }
+
+        function derive(ctx: unknown): { index: number; name: string; raw: string; root: string; cat: string }[] {
+            const c = ctx as PhonoGeoContext;
+            if (!c || !Array.isArray(c.sites)) return [];
+            const rows: { index: number; name: string; raw: string; root: string; cat: string }[] = [];
+            for (let i = 0; i < c.sites.length; i++) {
+                const site = c.sites[i];
+                if (site.editX != null || site.creation != null) continue;
+                if (c.library(site.cell) !== id) continue;
+                if (c.owns && !c.owns(site.name, 'cities')) continue;
+                const cell = site.cell;
+                let cat: PhonoCat = 'plain';
+                let sufPool: readonly string[] = suffixes['plain'];
+                if (c.coast && c.coast[cell]) {
+                    cat = 'coast';
+                    sufPool = suffixes['coast'];
+                } else if (c.shore && c.shore[cell]) {
+                    cat = 'water';
+                    sufPool = suffixes['water'];
+                } else if (c.slope && c.elevation && c.slope[cell] > 0.065 && c.elevation[cell] > 200) {
+                    cat = 'hill';
+                    sufPool = suffixes['hill'];
+                } else if (c.biome && [2, 4, 5, 10, 11, 13].includes(c.biome[cell])) {
+                    cat = 'wood';
+                    sufPool = suffixes['wood'];
+                }
+                const pool = roots.filter((r) => r.cat === cat);
+                const h = mix((c.seed ?? 137) ^ Math.imul(cell + 1, 2654435761) ^ Math.imul(i + 1, 7919));
+                let picked: PhonoForm | undefined;
+                for (let t = 0; t < pool.length * sufPool.length; t++) {
+                    const r = pool[(h + t) % pool.length];
+                    const suf = sufPool[(Math.floor(h / 7) + t) % sufPool.length];
+                    const form = compose(r.raw, suf, 'modern', 4);
+                    if (allowed(form.text) && !c.used.has(form.text)) {
+                        picked = form;
+                        break;
+                    }
+                }
+                if (!picked) continue;
+                c.used.delete(site.name);
+                site.name = picked.text;
+                if (c.cities?.[i]) c.cities[i].name = picked.text;
+                c.used.add(picked.text);
+                rows.push({ index: i, name: picked.text, raw: picked.raw, root: picked.root, cat });
+            }
+            return rows;
+        }
+
+        function sample(count = 24): PhonoForm[] {
+            const list: PhonoForm[] = [];
+            const seen = new Set<string>();
+            const allSufs = suffixes['city'];
+            for (let i = 0; i < roots.length * allSufs.length && list.length < count; i++) {
+                const h = mix(i * 40503 + baseSalt + 80);
+                const r = roots[h % roots.length];
+                const suf = allSufs[(h >>> 7) % allSufs.length];
+                const form = compose(r.raw, suf, 'modern', 4);
+                if (!allowed(form.text) || seen.has(form.text)) continue;
+                seen.add(form.text);
+                list.push(form);
+            }
+            return list;
+        }
+
+        function projectToPhono(raw: string): string {
+            const sub: Record<string, string> = {
+                c: 'k',
+                f: 'p',
+                h: 'k',
+                j: 'd',
+                q: 'k',
+                w: 'v',
+                x: 's',
+                y: 'i',
+                z: 's'
+            };
+            const s = raw
+                .toLowerCase()
+                .replace(/zh|ch|sh/g, (m) => (m === 'zh' ? 'd' : m === 'ch' ? 't' : 's'))
+                .replace(/ng/g, 'n');
+            let out = '';
+            for (const ch of s) {
+                const mapped = sub[ch] ?? ch;
+                if (allowedRegex.test(mapped) && out[out.length - 1] !== mapped) out += mapped;
+            }
+            return out;
+        }
+
+        function adapt(source: ToponymyContactSource, roll: number): ToponymyContactResult | undefined {
+            const bucket = Math.abs(roll) % 10;
+            if (bucket < 2) {
+                return {
+                    name: source.name,
+                    strategy: 'retain',
+                    ...(source.raw !== undefined ? { raw: source.raw } : {}),
+                    source: source.name
+                };
+            }
+            if (bucket < 6) {
+                const stripped = source.name.replace(/[邑城镇亭里聚墟郭舍门社]$/, '') || source.name;
+                const suf = hybridSuffixes[Math.abs(roll >>> 3) % hybridSuffixes.length];
+                const sufText = transliterate(suf, 2);
+                const core = stripped.slice(0, Math.max(1, 4 - sufText.length));
+                const name = core + sufText;
+                if (name.length >= 2 && name.length <= 4 && allowed(name)) {
+                    return {
+                        name,
+                        strategy: 'hybrid',
+                        raw: source.raw ? projectToPhono(source.raw) + suf : suf,
+                        source: source.name
+                    };
+                }
+            }
+            if (source.raw) {
+                const projected = projectToPhono(source.raw);
+                if (projected.length >= 2) {
+                    const evolved = evolvePhonology(projected, 'modern');
+                    const text = transliterate(evolved, 4);
+                    if (allowed(text)) {
+                        return { name: text, strategy: 'transliterate', raw: evolved, source: source.name };
+                    }
+                }
+            }
+            return undefined;
+        }
+
+        const data = variant();
+        const libs = G.CULTURE_LIBRARIES;
+        if (libs && !libs.some((l) => l.id === id)) {
+            const model = libs.find((l) => l['category'] === category) ?? libs[0];
+            if (model) {
+                libs.push({ ...model, id, label, category, n: data.n, c: data.c });
+            }
+        }
+
+        const api = {
+            id,
+            mode: 'phonographic' as const,
+            optIn: true,
+            roots,
+            suffixes,
+            isValidRaw,
+            evolvePhonology,
+            transliterate,
+            compose,
+            allowed,
+            soundCost,
+            derive,
+            variant,
+            sample,
+            adapt
+        };
+
+        G.Toponymy?.register({
+            id,
+            mode: 'phonographic',
+            optIn: true,
+            allowed,
+            soundCost,
+            adapt,
+            derive,
+            variant
+        });
+        return api;
+    }
+
+    const maritimeCvn: Record<string, string> = {
+        pan: '潘', tan: '坦', kan: '坎', ban: '班', dan: '丹', gan: '甘',
+        man: '曼', nan: '南', ran: '然', lan: '兰', san: '桑', van: '凡',
+        pen: '彭', ten: '滕', ken: '肯', ben: '本', den: '登', gen: '根',
+        men: '门', nen: '涅', ren: '伦', len: '伦', sen: '森', ven: '文',
+        pin: '平', tin: '廷', kin: '金', bin: '宾', din: '丁', gin: '吉',
+        min: '明', nin: '宁', rin: '林', lin: '林', sin: '辛', vin: '温',
+        pon: '蓬', ton: '通', kon: '孔', bon: '邦', don: '东', gon: '贡',
+        mon: '蒙', non: '农', ron: '隆', lon: '龙', son: '松', von: '翁',
+        pun: '蓬', tun: '敦', kun: '昆', bun: '本', dun: '敦', gun: '贡',
+        mun: '蒙', nun: '农', run: '润', lun: '伦', sun: '孙', vun: '文'
+    };
+
+    const maritimeProfile: PhonoProfile = {
+        id: 'phono-maritime',
+        label: '海岭表音语',
+        category: 'maritime',
+        consonants: 'ptkbdgmnrlsv',
+        codas: ['n', 'r', 'l', 's', 't', 'k'],
+        roots: [
+            { raw: 'tel', cat: 'water' }, { raw: 'mar', cat: 'water' }, { raw: 'sel', cat: 'water' }, { raw: 'nori', cat: 'water' },
+            { raw: 'palo', cat: 'water' }, { raw: 'kemi', cat: 'water' }, { raw: 'dore', cat: 'water' }, { raw: 'tava', cat: 'water' },
+            { raw: 'rena', cat: 'water' }, { raw: 'luma', cat: 'water' }, { raw: 'saru', cat: 'water' }, { raw: 'vena', cat: 'water' },
+            { raw: 'sali', cat: 'coast' }, { raw: 'pata', cat: 'coast' }, { raw: 'kora', cat: 'coast' }, { raw: 'navi', cat: 'coast' },
+            { raw: 'bela', cat: 'coast' }, { raw: 'turi', cat: 'coast' }, { raw: 'molo', cat: 'coast' }, { raw: 'soka', cat: 'coast' },
+            { raw: 'vani', cat: 'coast' }, { raw: 'kapa', cat: 'coast' },
+            { raw: 'kar', cat: 'hill' }, { raw: 'mun', cat: 'hill' }, { raw: 'taka', cat: 'hill' }, { raw: 'goro', cat: 'hill' },
+            { raw: 'piku', cat: 'hill' }, { raw: 'kolo', cat: 'hill' }, { raw: 'sapa', cat: 'hill' }, { raw: 'buka', cat: 'hill' },
+            { raw: 'daru', cat: 'hill' }, { raw: 'kera', cat: 'hill' },
+            { raw: 'peto', cat: 'stone' }, { raw: 'kalu', cat: 'stone' }, { raw: 'marm', cat: 'stone' }, { raw: 'tolo', cat: 'stone' },
+            { raw: 'bata', cat: 'stone' }, { raw: 'rako', cat: 'stone' }, { raw: 'sila', cat: 'stone' }, { raw: 'daka', cat: 'stone' },
+            { raw: 'ber', cat: 'wood' }, { raw: 'salo', cat: 'wood' }, { raw: 'pina', cat: 'wood' }, { raw: 'keta', cat: 'wood' },
+            { raw: 'loko', cat: 'wood' }, { raw: 'mela', cat: 'wood' }, { raw: 'nuka', cat: 'wood' }, { raw: 'tama', cat: 'wood' },
+            { raw: 'pela', cat: 'plain' }, { raw: 'kamo', cat: 'plain' }, { raw: 'dona', cat: 'plain' }, { raw: 'sima', cat: 'plain' },
+            { raw: 'tara', cat: 'plain' }, { raw: 'vaka', cat: 'plain' }, { raw: 'nero', cat: 'plain' }, { raw: 'balu', cat: 'plain' },
+            { raw: 'kura', cat: 'clan' }, { raw: 'telo', cat: 'clan' }, { raw: 'nema', cat: 'clan' }, { raw: 'suko', cat: 'clan' },
+            { raw: 'bira', cat: 'clan' }, { raw: 'pomo', cat: 'clan' }, { raw: 'lata', cat: 'clan' }, { raw: 'gama', cat: 'clan' },
+            { raw: 'mira', cat: 'clan' }, { raw: 'keda', cat: 'clan' }, { raw: 'tupa', cat: 'clan' }, { raw: 'sora', cat: 'clan' },
+            { raw: 'veta', cat: 'clan' }, { raw: 'duma', cat: 'clan' }, { raw: 'puro', cat: 'clan' }, { raw: 'nala', cat: 'clan' }
+        ],
+        suffixes: {
+            city: ['dun', 'tor', 'va', 'en', 'kal'],
+            water: ['mel', 'tor', 'na'],
+            coast: ['var', 'na', 'tor'],
+            hill: ['kar', 'dun', 'ra'],
+            plain: ['en', 'va', 'ba'],
+            wood: ['ber', 'en', 'la'],
+            state: ['ia', 'an', 'or', 'is'],
+            province: ['en', 'al', 'os', 'um'],
+            river: ['ar', 'el', 'is', 'on'],
+            mountain: ['kar', 'gor', 'dun', 'ta'],
+            lake: ['na', 'va', 'la', 'ma'],
+            sea: ['mar', 'sal', 'nor']
+        },
+        hybridSuffixes: ['dun', 'tor', 'kal', 'va'],
+        cvMap: {
+            pa: '帕', pe: '佩', pi: '皮', po: '波', pu: '普',
+            ta: '塔', te: '特', ti: '提', to: '托', tu: '图',
+            ka: '卡', ke: '克', ki: '基', ko: '科', ku: '库',
+            ba: '巴', be: '贝', bi: '比', bo: '博', bu: '布',
+            da: '达', de: '德', di: '迪', do: '多', du: '杜',
+            ga: '加', ge: '格', gi: '吉', go: '戈', gu: '古',
+            ma: '马', me: '梅', mi: '米', mo: '莫', mu: '穆',
+            na: '纳', ne: '内', ni: '尼', no: '诺', nu: '努',
+            ra: '拉', re: '雷', ri: '瑞', ro: '罗', ru: '鲁',
+            la: '兰', le: '列', li: '利', lo: '洛', lu: '卢',
+            sa: '萨', se: '塞', si: '西', so: '索', su: '苏',
+            va: '瓦', ve: '韦', vi: '维', vo: '沃', vu: '乌'
+        },
+        cvnMap: maritimeCvn,
+        codaMap: { n: '恩', r: '尔', l: '勒', s: '斯', t: '特', k: '克' },
+        deny: ['巴黎', '罗马', '雅典', '伦敦', '柏林', '马德里', '东京', '北京', '上海', '帕马', '巴库', '苏丹', '卡塔', '萨拉'],
+        salt: 17
+    };
+
+    const steppeProfile: PhonoProfile = {
+        id: 'phono-steppe',
+        label: '草原黏着语',
+        category: 'pastoral',
+        consonants: 'btkgdmnrlshq',
+        codas: ['n', 'r', 'l', 't', 'k'],
+        vowelHarmony: true,
+        roots: [
+            { raw: 'altan', cat: 'hill' }, { raw: 'batur', cat: 'clan' }, { raw: 'teng', cat: 'plain' }, { raw: 'kula', cat: 'plain' },
+            { raw: 'orgo', cat: 'clan' }, { raw: 'sar', cat: 'plain' }, { raw: 'temu', cat: 'stone' }, { raw: 'bora', cat: 'hill' },
+            { raw: 'kora', cat: 'stone' }, { raw: 'nura', cat: 'water' }, { raw: 'tola', cat: 'water' }, { raw: 'sula', cat: 'water' },
+            { raw: 'bayan', cat: 'plain' }, { raw: 'mura', cat: 'water' }, { raw: 'dalan', cat: 'plain' }, { raw: 'kermen', cat: 'stone' },
+            { raw: 'sari', cat: 'plain' }, { raw: 'turu', cat: 'hill' }, { raw: 'kagan', cat: 'clan' }, { raw: 'nari', cat: 'water' },
+            { raw: 'hura', cat: 'hill' }, { raw: 'tala', cat: 'plain' }, { raw: 'berke', cat: 'wood' }, { raw: 'mora', cat: 'wood' },
+            { raw: 'soko', cat: 'coast' }, { raw: 'tuka', cat: 'clan' }, { raw: 'kuru', cat: 'stone' }, { raw: 'bula', cat: 'water' },
+            { raw: 'dola', cat: 'hill' }, { raw: 'naka', cat: 'plain' }, { raw: 'tara', cat: 'plain' }, { raw: 'seng', cat: 'wood' },
+            { raw: 'kema', cat: 'water' }, { raw: 'bora', cat: 'stone' }, { raw: 'toma', cat: 'clan' }, { raw: 'lura', cat: 'wood' },
+            { raw: 'gala', cat: 'hill' }, { raw: 'hata', cat: 'stone' }, { raw: 'mela', cat: 'wood' }, { raw: 'suta', cat: 'water' },
+            { raw: 'bela', cat: 'coast' }, { raw: 'dura', cat: 'coast' }, { raw: 'kosa', cat: 'coast' }, { raw: 'nema', cat: 'clan' },
+            { raw: 'rula', cat: 'water' }, { raw: 'toga', cat: 'hill' }, { raw: 'guma', cat: 'plain' }, { raw: 'hura', cat: 'clan' },
+            { raw: 'kuta', cat: 'clan' }, { raw: 'bara', cat: 'stone' }, { raw: 'dena', cat: 'plain' }, { raw: 'sira', cat: 'hill' },
+            { raw: 'tula', cat: 'water' }, { raw: 'kela', cat: 'wood' }, { raw: 'mota', cat: 'hill' }, { raw: 'nula', cat: 'coast' }
+        ],
+        suffixes: {
+            city: ['ul', 'ta', 'or', 'ba', 'ur', 'an'],
+            water: ['su', 'or', 'la'],
+            coast: ['ba', 'or', 'ta'],
+            hill: ['ta', 'ul', 'or'],
+            plain: ['an', 'ba', 'ul'],
+            wood: ['ra', 'ta', 'en'],
+            state: ['ul', 'an', 'or', 'ta'],
+            province: ['al', 'an', 'or', 'ba'],
+            river: ['su', 'ar', 'ul', 'or'],
+            mountain: ['tag', 'or', 'ul', 'ta'],
+            lake: ['or', 'su', 'la', 'an'],
+            sea: ['or', 'su', 'an']
+        },
+        hybridSuffixes: ['ul', 'ta', 'or', 'ba'],
+        cvMap: {
+            ba: '巴', be: '伯', bi: '毕', bo: '博', bu: '布',
+            ta: '塔', te: '特', ti: '提', to: '托', tu: '图',
+            ka: '哈', ke: '克', ki: '奇', ko: '阔', ku: '库',
+            ga: '噶', ge: '格', gi: '吉', go: '戈', gu: '古',
+            da: '达', de: '德', di: '迪', do: '多', du: '都',
+            ma: '马', me: '梅', mi: '米', mo: '莫', mu: '穆',
+            na: '那', ne: '内', ni: '尼', no: '诺', nu: '努',
+            ra: '拉', re: '列', ri: '里', ro: '罗', ru: '鲁',
+            la: '兰', le: '勒', li: '利', lo: '洛', lu: '卢',
+            sa: '萨', se: '色', si: '锡', so: '索', su: '苏',
+            ha: '哈', he: '赫', hi: '希', ho: '霍', hu: '呼',
+            qa: '喀', qe: '克', qi: '齐', qo: '库', qu: '曲'
+        },
+        cvnMap: maritimeCvn,
+        codaMap: { n: '恩', r: '尔', l: '勒', t: '特', k: '克' },
+        deny: ['乌兰', '巴图', '呼伦', '贝加', '蒙古', '哈萨', '喀什', '吐鲁', '阿尔', '布哈'],
+        salt: 131
+    };
+
+    const desertProfile: PhonoProfile = {
+        id: 'phono-desert',
+        label: '沙海辅音根',
+        category: 'pastoral',
+        consonants: 'btkdmnsrlzhq',
+        codas: ['r', 'l', 'n', 'd', 's', 'm'],
+        roots: [
+            { raw: 'karm', cat: 'stone' }, { raw: 'salt', cat: 'coast' }, { raw: 'mard', cat: 'hill' }, { raw: 'barak', cat: 'plain' },
+            { raw: 'nafr', cat: 'water' }, { raw: 'zahr', cat: 'plain' }, { raw: 'qadm', cat: 'clan' }, { raw: 'salm', cat: 'plain' },
+            { raw: 'tabr', cat: 'hill' }, { raw: 'kadm', cat: 'stone' }, { raw: 'rahm', cat: 'water' }, { raw: 'nahr', cat: 'water' },
+            { raw: 'sabr', cat: 'stone' }, { raw: 'zalt', cat: 'coast' }, { raw: 'hadr', cat: 'hill' }, { raw: 'kasm', cat: 'clan' },
+            { raw: 'raml', cat: 'plain' }, { raw: 'bahr', cat: 'coast' }, { raw: 'tarm', cat: 'water' }, { raw: 'mald', cat: 'wood' },
+            { raw: 'nasm', cat: 'plain' }, { raw: 'saqr', cat: 'hill' }, { raw: 'kalb', cat: 'clan' }, { raw: 'darm', cat: 'stone' },
+            { raw: 'zamr', cat: 'wood' }, { raw: 'hals', cat: 'coast' }, { raw: 'qasr', cat: 'stone' }, { raw: 'labn', cat: 'water' },
+            { raw: 'marj', cat: 'plain' }, { raw: 'sarf', cat: 'water' }, { raw: 'tald', cat: 'hill' }, { raw: 'nabd', cat: 'water' },
+            { raw: 'kabr', cat: 'clan' }, { raw: 'raqm', cat: 'clan' }, { raw: 'zarm', cat: 'wood' }, { raw: 'hamb', cat: 'wood' },
+            { raw: 'sahl', cat: 'plain' }, { raw: 'tarq', cat: 'hill' }, { raw: 'badr', cat: 'clan' }, { raw: 'khal', cat: 'coast' },
+            { raw: 'marz', cat: 'coast' }, { raw: 'naqs', cat: 'stone' }, { raw: 'salh', cat: 'water' }, { raw: 'damr', cat: 'hill' },
+            { raw: 'qaml', cat: 'plain' }, { raw: 'radm', cat: 'stone' }, { raw: 'zabd', cat: 'coast' }, { raw: 'harn', cat: 'wood' },
+            { raw: 'kard', cat: 'stone' }, { raw: 'malh', cat: 'coast' }, { raw: 'nasr', cat: 'hill' }, { raw: 'sadr', cat: 'clan' }
+        ],
+        suffixes: {
+            city: ['ad', 'ar', 'is', 'an', 'ir', 'al'],
+            water: ['ar', 'in', 'ad'],
+            coast: ['is', 'ar', 'an'],
+            hill: ['ar', 'al', 'ad'],
+            plain: ['ad', 'al', 'an'],
+            wood: ['ir', 'al', 'ad'],
+            state: ['an', 'ar', 'is', 'ad'],
+            province: ['al', 'ar', 'an', 'ad'],
+            river: ['ar', 'ir', 'in', 'ad'],
+            mountain: ['ar', 'al', 'ad', 'ir'],
+            lake: ['in', 'ar', 'al', 'is'],
+            sea: ['ar', 'is', 'in']
+        },
+        hybridSuffixes: ['ad', 'ar', 'is', 'al'],
+        cvMap: {
+            ba: '巴', be: '贝', bi: '比', bo: '博', bu: '布',
+            ta: '塔', te: '特', ti: '提', to: '托', tu: '图',
+            ka: '卡', ke: '凯', ki: '基', ko: '科', ku: '库',
+            da: '达', de: '德', di: '迪', do: '多', du: '杜',
+            ma: '玛', me: '迈', mi: '米', mo: '莫', mu: '穆',
+            na: '纳', ne: '内', ni: '尼', no: '诺', nu: '努',
+            sa: '萨', se: '塞', si: '西', so: '索', su: '苏',
+            ra: '拉', re: '雷', ri: '里', ro: '罗', ru: '鲁',
+            la: '兰', le: '莱', li: '利', lo: '洛', lu: '卢',
+            za: '扎', ze: '泽', zi: '齐', zo: '佐', zu: '祖',
+            ha: '哈', he: '赫', hi: '希', ho: '霍', hu: '胡',
+            qa: '卡', qe: '克', qi: '奇', qo: '库', qu: '曲'
+        },
+        cvnMap: maritimeCvn,
+        codaMap: { r: '尔', l: '拉', n: '恩', d: '德', s: '斯', m: '曼' },
+        deny: ['开罗', '巴格', '大马', '麦加', '麦地', '卡塔', '巴林', '阿曼', '苏丹', '亚历'],
+        salt: 257
+    };
+
+    const islandProfile: PhonoProfile = {
+        id: 'phono-island',
+        label: '南洋开音节',
+        category: 'maritime',
+        consonants: 'mnlktprsv',
+        codas: [],
+        roots: [
+            { raw: 'manu', cat: 'clan' }, { raw: 'tali', cat: 'coast' }, { raw: 'kora', cat: 'coast' }, { raw: 'pami', cat: 'wood' },
+            { raw: 'varu', cat: 'water' }, { raw: 'seka', cat: 'plain' }, { raw: 'lova', cat: 'coast' }, { raw: 'nupi', cat: 'stone' },
+            { raw: 'mara', cat: 'water' }, { raw: 'lona', cat: 'water' }, { raw: 'tava', cat: 'coast' }, { raw: 'kepa', cat: 'hill' },
+            { raw: 'salo', cat: 'water' }, { raw: 'puna', cat: 'water' }, { raw: 'raka', cat: 'stone' }, { raw: 'mela', cat: 'wood' },
+            { raw: 'nalo', cat: 'coast' }, { raw: 'kila', cat: 'hill' }, { raw: 'tupa', cat: 'hill' }, { raw: 'siva', cat: 'clan' },
+            { raw: 'pora', cat: 'coast' }, { raw: 'luka', cat: 'plain' }, { raw: 'mota', cat: 'hill' }, { raw: 'nara', cat: 'plain' },
+            { raw: 'kolo', cat: 'stone' }, { raw: 'veta', cat: 'wood' }, { raw: 'sura', cat: 'coast' }, { raw: 'tola', cat: 'wood' },
+            { raw: 'pala', cat: 'plain' }, { raw: 'rima', cat: 'clan' }, { raw: 'mako', cat: 'clan' }, { raw: 'lati', cat: 'wood' },
+            { raw: 'kava', cat: 'plain' }, { raw: 'nela', cat: 'water' }, { raw: 'sora', cat: 'hill' }, { raw: 'tumi', cat: 'stone' },
+            { raw: 'peko', cat: 'clan' }, { raw: 'vaka', cat: 'coast' }, { raw: 'lila', cat: 'water' }, { raw: 'nona', cat: 'plain' },
+            { raw: 'mori', cat: 'wood' }, { raw: 'kuna', cat: 'stone' }, { raw: 'sapa', cat: 'plain' }, { raw: 'tara', cat: 'hill' },
+            { raw: 'pilo', cat: 'coast' }, { raw: 'rava', cat: 'water' }, { raw: 'loka', cat: 'stone' }, { raw: 'neva', cat: 'clan' }
+        ],
+        suffixes: {
+            city: ['ma', 'lo', 'na', 'ra', 'va', 'ta', 'ko', 'ni'],
+            water: ['na', 'ma', 'lo'],
+            coast: ['va', 'ra', 'ko'],
+            hill: ['ta', 'ma', 'ko'],
+            plain: ['na', 'la', 'va'],
+            wood: ['lo', 'ma', 'ni'],
+            state: ['na', 'va', 'ra', 'lo'],
+            province: ['ma', 'la', 'ko', 'ni'],
+            river: ['na', 'va', 'la', 'ma'],
+            mountain: ['ta', 'ka', 'ro', 'ma'],
+            lake: ['lo', 'na', 'va', 'ma'],
+            sea: ['va', 'mo', 'ra']
+        },
+        hybridSuffixes: ['va', 'na', 'lo', 'ta'],
+        cvMap: {
+            ma: '马', me: '梅', mi: '米', mo: '莫', mu: '穆',
+            na: '纳', ne: '内', ni: '尼', no: '诺', nu: '努',
+            la: '拉', le: '莱', li: '利', lo: '洛', lu: '卢',
+            ka: '卡', ke: '凯', ki: '基', ko: '科', ku: '库',
+            ta: '塔', te: '特', ti: '蒂', to: '托', tu: '图',
+            pa: '帕', pe: '佩', pi: '皮', po: '波', pu: '普',
+            ra: '兰', re: '雷', ri: '瑞', ro: '罗', ru: '鲁',
+            sa: '萨', se: '塞', si: '西', so: '索', su: '苏',
+            va: '瓦', ve: '韦', vi: '维', vo: '沃', vu: '乌'
+        },
+        codaMap: {},
+        deny: ['马尼', '雅加', '曼谷', '巴厘', '夏威', '萨摩', '汤加', '斐济', '爪哇', '马来'],
+        salt: 389
+    };
+
+    const romanProfile: PhonoProfile = {
+        id: 'phono-roman',
+        label: '帝国宽元音',
+        category: 'agrarian',
+        consonants: 'ptkbdgmnrlsvf',
+        codas: ['n', 'r', 'l', 's'],
+        roots: [
+            { raw: 'aura', cat: 'plain' }, { raw: 'vela', cat: 'plain' }, { raw: 'sola', cat: 'hill' }, { raw: 'mare', cat: 'coast' },
+            { raw: 'luma', cat: 'water' }, { raw: 'tava', cat: 'coast' }, { raw: 'nora', cat: 'hill' }, { raw: 'palo', cat: 'plain' },
+            { raw: 'sera', cat: 'wood' }, { raw: 'kalo', cat: 'stone' }, { raw: 'dura', cat: 'stone' }, { raw: 'faro', cat: 'coast' },
+            { raw: 'ripa', cat: 'water' }, { raw: 'sila', cat: 'wood' }, { raw: 'tola', cat: 'hill' }, { raw: 'bela', cat: 'plain' },
+            { raw: 'kora', cat: 'clan' }, { raw: 'mira', cat: 'clan' }, { raw: 'nava', cat: 'water' }, { raw: 'vola', cat: 'clan' },
+            { raw: 'lata', cat: 'plain' }, { raw: 'pina', cat: 'wood' }, { raw: 'gala', cat: 'clan' }, { raw: 'dona', cat: 'clan' }
+        ],
+        suffixes: {
+            city: ['ia', 'on', 'ar', 'na', 'ra'],
+            water: ['na', 'ar', 'ia'],
+            coast: ['ia', 'ma', 'ra'],
+            hill: ['na', 'ta', 'ra'],
+            plain: ['ia', 'la', 'na'],
+            wood: ['va', 'na', 'ra'],
+            state: ['ia', 'na', 'ra', 'is'],
+            province: ['ia', 'on', 'ar', 'al'],
+            river: ['ar', 'is', 'na', 'la'],
+            mountain: ['ta', 'ra', 'na', 'or'],
+            lake: ['na', 'ma', 'la', 'ra'],
+            sea: ['ma', 'ra', 'na']
+        },
+        hybridSuffixes: ['ia', 'na', 'on', 'ra'],
+        cvMap: maritimeProfile.cvMap,
+        cvnMap: maritimeCvn,
+        codaMap: { n: '恩', r: '尔', l: '拉', s: '斯' },
+        deny: ['罗马', '米兰', '巴黎', '那不', '维也', '巴伦'],
+        salt: 419
+    };
+
+    const germanicProfile: PhonoProfile = {
+        id: 'phono-germanic',
+        label: '北港硬塞音',
+        category: 'agrarian',
+        consonants: 'ptkbdgmnrlsvfh',
+        codas: ['n', 'r', 'l', 't', 'k', 'd'],
+        roots: [
+            { raw: 'nord', cat: 'coast' }, { raw: 'berg', cat: 'hill' }, { raw: 'vald', cat: 'wood' }, { raw: 'hol', cat: 'wood' },
+            { raw: 'stein', cat: 'stone' }, { raw: 'brin', cat: 'water' }, { raw: 'fald', cat: 'plain' }, { raw: 'kald', cat: 'water' },
+            { raw: 'mark', cat: 'plain' }, { raw: 'dorn', cat: 'wood' }, { raw: 'harn', cat: 'hill' }, { raw: 'sund', cat: 'coast' },
+            { raw: 'tarn', cat: 'water' }, { raw: 'bren', cat: 'hill' }, { raw: 'grun', cat: 'plain' }, { raw: 'falk', cat: 'clan' },
+            { raw: 'skar', cat: 'stone' }, { raw: 'vorn', cat: 'clan' }, { raw: 'lind', cat: 'wood' }, { raw: 'bork', cat: 'stone' },
+            { raw: 'kran', cat: 'hill' }, { raw: 'morn', cat: 'coast' }, { raw: 'seld', cat: 'plain' }, { raw: 'hald', cat: 'clan' }
+        ],
+        suffixes: {
+            city: ['burg', 'vik', 'ton', 'heim', 'dor'],
+            water: ['vik', 'bro', 'mel'],
+            coast: ['vik', 'ham', 'nor'],
+            hill: ['berg', 'tor', 'kar'],
+            plain: ['ton', 'fel', 'dor'],
+            wood: ['hol', 'val', 'lin'],
+            state: ['land', 'rik', 'mar', 'ia'],
+            province: ['mar', 'ton', 'burg', 'dor'],
+            river: ['el', 'ar', 'brin', 'en'],
+            mountain: ['berg', 'kar', 'tin', 'dor'],
+            lake: ['se', 'mar', 'vik', 'na'],
+            sea: ['nor', 'mar', 'vik']
+        },
+        hybridSuffixes: ['burg', 'vik', 'ton', 'dor'],
+        cvMap: {
+            ...maritimeProfile.cvMap,
+            ha: '哈', he: '海', hi: '希', ho: '霍', hu: '胡',
+            fa: '法', fe: '费', fi: '菲', fo: '福', fu: '弗'
+        },
+        cvnMap: maritimeCvn,
+        codaMap: { n: '恩', r: '尔', l: '勒', t: '特', k: '克', d: '德' },
+        deny: ['柏林', '汉堡', '伦敦', '慕尼', '法拉', '斯德'],
+        salt: 523
+    };
+
+    const slavicProfile: PhonoProfile = {
+        id: 'phono-slavic',
+        label: '林原长辅音',
+        category: 'agrarian',
+        consonants: 'ptkbdgmnrlsvz',
+        codas: ['v', 'k', 'n', 'r', 'l', 's'],
+        roots: [
+            { raw: 'belo', cat: 'plain' }, { raw: 'kras', cat: 'hill' }, { raw: 'novo', cat: 'clan' }, { raw: 'doro', cat: 'plain' },
+            { raw: 'lesa', cat: 'wood' }, { raw: 'goro', cat: 'hill' }, { raw: 'voda', cat: 'water' }, { raw: 'selo', cat: 'plain' },
+            { raw: 'kam', cat: 'stone' }, { raw: 'zora', cat: 'hill' }, { raw: 'mora', cat: 'coast' }, { raw: 'reka', cat: 'water' },
+            { raw: 'bura', cat: 'coast' }, { raw: 'duna', cat: 'water' }, { raw: 'pol', cat: 'plain' }, { raw: 'soko', cat: 'clan' },
+            { raw: 'tver', cat: 'stone' }, { raw: 'volo', cat: 'wood' }, { raw: 'kula', cat: 'stone' }, { raw: 'nema', cat: 'water' },
+            { raw: 'luga', cat: 'plain' }, { raw: 'palo', cat: 'wood' }, { raw: 'ruda', cat: 'stone' }, { raw: 'zima', cat: 'hill' }
+        ],
+        suffixes: {
+            city: ['ov', 'ka', 'sk', 'grad', 'no'],
+            water: ['ka', 'ov', 'na'],
+            coast: ['sk', 'ov', 'va'],
+            hill: ['gor', 'ov', 'ka'],
+            plain: ['ov', 'no', 'sk'],
+            wood: ['les', 'ka', 'ov'],
+            state: ['ia', 'ov', 'sk', 'an'],
+            province: ['ov', 'sk', 'ka', 'no'],
+            river: ['ka', 'na', 'ra', 'ov'],
+            mountain: ['gor', 'ka', 'ta', 'ov'],
+            lake: ['ov', 'no', 'ka', 'na'],
+            sea: ['mor', 'ov', 'sk']
+        },
+        hybridSuffixes: ['ov', 'ka', 'sk', 'grad'],
+        cvMap: {
+            ...maritimeProfile.cvMap,
+            za: '扎', ze: '泽', zi: '齐', zo: '佐', zu: '祖'
+        },
+        cvnMap: maritimeCvn,
+        codaMap: { v: '夫', k: '克', n: '恩', r: '尔', l: '勒', s: '斯' },
+        deny: ['莫斯', '基辅', '华沙', '布拉', '贝尔'],
+        salt: 617
+    };
+
+    const celticProfile: PhonoProfile = {
+        id: 'phono-celtic',
+        label: '雾岭古音系',
+        category: 'highland',
+        consonants: 'ptkbdgmnrlsvh',
+        codas: ['n', 'r', 'l', 's'],
+        roots: [
+            { raw: 'dun', cat: 'hill' }, { raw: 'bren', cat: 'hill' }, { raw: 'aber', cat: 'coast' }, { raw: 'kila', cat: 'wood' },
+            { raw: 'glen', cat: 'water' }, { raw: 'mora', cat: 'coast' }, { raw: 'tarn', cat: 'water' }, { raw: 'karn', cat: 'stone' },
+            { raw: 'lin', cat: 'water' }, { raw: 'pen', cat: 'hill' }, { raw: 'bal', cat: 'plain' }, { raw: 'ros', cat: 'coast' },
+            { raw: 'in', cat: 'water' }, { raw: 'kreg', cat: 'stone' }, { raw: 'der', cat: 'wood' }, { raw: 'loma', cat: 'plain' },
+            { raw: 'nema', cat: 'wood' }, { raw: 'kora', cat: 'clan' }, { raw: 'bela', cat: 'clan' }, { raw: 'tar', cat: 'stone' },
+            { raw: 'gala', cat: 'clan' }, { raw: 'pira', cat: 'plain' }, { raw: 'sela', cat: 'water' }, { raw: 'vera', cat: 'wood' }
+        ],
+        suffixes: {
+            city: ['dun', 'kil', 'ber', 'en', 'or'],
+            water: ['lin', 'ber', 'en'],
+            coast: ['mor', 'ros', 'ar'],
+            hill: ['dun', 'pen', 'kar'],
+            plain: ['bal', 'en', 'an'],
+            wood: ['kil', 'der', 'en'],
+            state: ['ia', 'an', 'or', 'is'],
+            province: ['en', 'ar', 'al', 'os'],
+            river: ['ar', 'in', 'el', 'or'],
+            mountain: ['pen', 'kar', 'dun', 'or'],
+            lake: ['lin', 'na', 'ma', 'or'],
+            sea: ['mor', 'ar', 'in']
+        },
+        hybridSuffixes: ['dun', 'kil', 'ber', 'pen'],
+        cvMap: {
+            ...maritimeProfile.cvMap,
+            ha: '哈', he: '赫', hi: '希', ho: '霍', hu: '胡'
+        },
+        cvnMap: maritimeCvn,
+        codaMap: { n: '恩', r: '尔', l: '勒', s: '斯' },
+        deny: ['都柏', '爱丁', '加的', '高卢'],
+        salt: 733
+    };
+
+    const savannaProfile: PhonoProfile = {
+        id: 'phono-savanna',
+        label: '旷野元音系',
+        category: 'tribal',
+        consonants: 'bdkgmnlrszvp',
+        codas: [],
+        roots: [
+            { raw: 'kama', cat: 'plain' }, { raw: 'zalu', cat: 'hill' }, { raw: 'mala', cat: 'water' }, { raw: 'buna', cat: 'wood' },
+            { raw: 'dara', cat: 'plain' }, { raw: 'sana', cat: 'coast' }, { raw: 'kopa', cat: 'stone' }, { raw: 'luba', cat: 'clan' },
+            { raw: 'nema', cat: 'wood' }, { raw: 'palo', cat: 'plain' }, { raw: 'raka', cat: 'stone' }, { raw: 'sima', cat: 'water' },
+            { raw: 'tava', cat: 'coast' }, { raw: 'zema', cat: 'clan' }, { raw: 'kula', cat: 'hill' }, { raw: 'mora', cat: 'wood' },
+            { raw: 'bela', cat: 'water' }, { raw: 'duna', cat: 'stone' }, { raw: 'gama', cat: 'clan' }, { raw: 'lona', cat: 'coast' },
+            { raw: 'nala', cat: 'plain' }, { raw: 'sura', cat: 'hill' }, { raw: 'keba', cat: 'clan' }, { raw: 'mela', cat: 'water' }
+        ],
+        suffixes: {
+            city: ['ma', 'ba', 'za', 'na', 'la', 'ra'],
+            water: ['na', 'ma', 'la'],
+            coast: ['sa', 'va', 'na'],
+            hill: ['zu', 'ma', 'ka'],
+            plain: ['da', 'ba', 'na'],
+            wood: ['bu', 'ma', 'la'],
+            state: ['za', 'na', 'ba', 'la'],
+            province: ['ma', 'na', 'za', 'ka'],
+            river: ['na', 'ma', 'ba', 'la'],
+            mountain: ['za', 'ka', 'ru', 'ma'],
+            lake: ['na', 'ma', 'la', 'va'],
+            sea: ['va', 'sa', 'na']
+        },
+        hybridSuffixes: ['ma', 'ba', 'za', 'na'],
+        cvMap: {
+            ...maritimeProfile.cvMap,
+            za: '扎', ze: '泽', zi: '齐', zo: '佐', zu: '祖'
+        },
+        codaMap: {},
+        deny: ['马里', '加纳', '肯尼', '赞比', '尼日'],
+        salt: 829
+    };
+
+    const cordilleraProfile: PhonoProfile = {
+        id: 'phono-cordillera',
+        label: '绝壁复音节',
+        category: 'new-world',
+        consonants: 'ptkqlmns',
+        codas: ['n', 'l', 't', 'k'],
+        roots: [
+            { raw: 'tola', cat: 'hill' }, { raw: 'kuma', cat: 'hill' }, { raw: 'paka', cat: 'stone' }, { raw: 'qali', cat: 'water' },
+            { raw: 'maka', cat: 'plain' }, { raw: 'nata', cat: 'water' }, { raw: 'sula', cat: 'wood' }, { raw: 'tapa', cat: 'coast' },
+            { raw: 'kela', cat: 'clan' }, { raw: 'loma', cat: 'hill' }, { raw: 'puna', cat: 'plain' }, { raw: 'qora', cat: 'stone' },
+            { raw: 'tama', cat: 'clan' }, { raw: 'mali', cat: 'wood' }, { raw: 'sapa', cat: 'plain' }, { raw: 'kupa', cat: 'coast' },
+            { raw: 'naka', cat: 'stone' }, { raw: 'lapa', cat: 'water' }, { raw: 'tala', cat: 'wood' }, { raw: 'poma', cat: 'hill' },
+            { raw: 'qata', cat: 'clan' }, { raw: 'saka', cat: 'stone' }, { raw: 'mola', cat: 'coast' }, { raw: 'kila', cat: 'water' }
+        ],
+        suffixes: {
+            city: ['pan', 'tal', 'ko', 'na', 'la'],
+            water: ['na', 'la', 'ko'],
+            coast: ['pa', 'ta', 'na'],
+            hill: ['ko', 'tal', 'ma'],
+            plain: ['pan', 'la', 'na'],
+            wood: ['ta', 'la', 'ko'],
+            state: ['tan', 'ko', 'pa', 'na'],
+            province: ['pan', 'tal', 'na', 'ko'],
+            river: ['la', 'na', 'ko', 'ma'],
+            mountain: ['ko', 'ma', 'tal', 'pa'],
+            lake: ['na', 'la', 'ko', 'ma'],
+            sea: ['pa', 'na', 'ma']
+        },
+        hybridSuffixes: ['pan', 'tal', 'ko', 'na'],
+        cvMap: {
+            ...maritimeProfile.cvMap,
+            qa: '卡', qe: '克', qi: '奇', qo: '库', qu: '曲'
+        },
+        cvnMap: maritimeCvn,
+        codaMap: { n: '恩', l: '拉', t: '特', k: '克' },
+        deny: ['马丘', '库斯', '利马', '墨西', '玛雅'],
+        salt: 911
+    };
+
+    const eastHybridProfile: PhonoProfile = {
+        id: 'east-hybrid',
+        label: '东洲混用风',
+        category: 'agrarian',
+        consonants: 'kstmnhry',
+        codas: ['n'],
+        roots: [
+            { raw: 'kasa', cat: 'hill' }, { raw: 'mori', cat: 'wood' }, { raw: 'hama', cat: 'coast' }, { raw: 'tani', cat: 'water' },
+            { raw: 'saka', cat: 'hill' }, { raw: 'noma', cat: 'plain' }, { raw: 'kawa', cat: 'water' }, { raw: 'yori', cat: 'clan' },
+            { raw: 'taka', cat: 'hill' }, { raw: 'sato', cat: 'plain' }, { raw: 'mika', cat: 'water' }, { raw: 'naka', cat: 'clan' },
+            { raw: 'haru', cat: 'plain' }, { raw: 'kuro', cat: 'stone' }, { raw: 'siro', cat: 'stone' }, { raw: 'mine', cat: 'hill' },
+            { raw: 'kiri', cat: 'wood' }, { raw: 'tosa', cat: 'coast' }, { raw: 'suna', cat: 'coast' }, { raw: 'nara', cat: 'wood' },
+            { raw: 'koma', cat: 'clan' }, { raw: 'yuma', cat: 'water' }, { raw: 'tama', cat: 'stone' }, { raw: 'somi', cat: 'plain' }
+        ],
+        suffixes: {
+            city: ['no', 'ma', 'to', 'ka', 'ri'],
+            water: ['ka', 'no', 'ma'],
+            coast: ['ma', 'sa', 'to'],
+            hill: ['ka', 'mi', 'ta'],
+            plain: ['no', 'to', 'sa'],
+            wood: ['ri', 'no', 'ka'],
+            state: ['ma', 'to', 'no', 'ka'],
+            province: ['no', 'ma', 'ka', 'to'],
+            river: ['ka', 'mi', 'ri', 'no'],
+            mountain: ['ka', 'ta', 'mi', 'ro'],
+            lake: ['ma', 'no', 'mi', 'ka'],
+            sea: ['ma', 'sa', 'to']
+        },
+        hybridSuffixes: ['城', '津', '浦', '原'],
+        cvMap: {
+            ka: '香', ke: '溪', ki: '桐', ko: '古', ku: '九',
+            sa: '佐', se: '濑', si: '志', so: '宗', su: '须',
+            ta: '高', te: '寺', ti: '千', to: '东', tu: '津',
+            ma: '真', me: '梅', mi: '三', mo: '茂', mu: '武',
+            na: '南', ne: '音', ni: '新', no: '野', nu: '沼',
+            ha: '滨', he: '平', hi: '日', ho: '穗', hu: '富',
+            ra: '良', re: '礼', ri: '里', ro: '路', ru: '留',
+            ya: '山', ye: '江', yi: '伊', yo: '吉', yu: '由',
+            wa: '和'
+        },
+        codaMap: { n: '原' },
+        deny: ['东京', '大阪', '京都', '奈良', '福冈'],
+        salt: 1009
+    };
+
+    const maritime = createPhonographicProvider(maritimeProfile);
+    const steppe = createPhonographicProvider(steppeProfile);
+    const desert = createPhonographicProvider(desertProfile);
+    const island = createPhonographicProvider(islandProfile);
+    const roman = createPhonographicProvider(romanProfile);
+    const germanic = createPhonographicProvider(germanicProfile);
+    const slavic = createPhonographicProvider(slavicProfile);
+    const celtic = createPhonographicProvider(celticProfile);
+    const savanna = createPhonographicProvider(savannaProfile);
+    const cordillera = createPhonographicProvider(cordilleraProfile);
+    const eastHybrid = createPhonographicProvider(eastHybridProfile);
+
+    // 保留 G.PhonoToponymy 指向首个样板海岭表音语，兼容既有测试与调用方
+    G.PhonoToponymy = maritime;
+    G.PhonoEngine = {
+        create: createPhonographicProvider,
+        providers: {
+            'phono-maritime': maritime,
+            'phono-steppe': steppe,
+            'phono-desert': desert,
+            'phono-island': island,
+            'phono-roman': roman,
+            'phono-germanic': germanic,
+            'phono-slavic': slavic,
+            'phono-celtic': celtic,
+            'phono-savanna': savanna,
+            'phono-cordillera': cordillera,
+            'east-hybrid': eastHybrid
+        }
+    };
+})(globalThis);

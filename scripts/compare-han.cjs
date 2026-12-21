@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const ctx = vm.createContext({});
 ctx.self = ctx;
-for (const file of ['libraries', 'han-toponymy']) {
+for (const file of ['libraries', 'toponymy', 'han-toponymy']) {
     vm.runInContext(fs.readFileSync(path.resolve(__dirname, '../site/engine/core', file + '.js'), 'utf8'), ctx);
 }
 const [before, after, output] = process.argv.slice(2);

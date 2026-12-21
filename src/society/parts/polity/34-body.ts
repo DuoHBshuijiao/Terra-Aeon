@@ -2,17 +2,18 @@
         {
             const rndM = mulberry32Pol((h.seed | 0) + 7373), cityUsed = new Set<string>(), provUsed = new Set<string>();
             // 已按山河定位的城名归原城所有，不能被更早建城的其他聚落抽走。
+            const hanProvider = G.Toponymy?.get('han-classical');
             const hanCities = new Map<number, string>();
-            if (h.civLib?.some((lib: NameLib | undefined) => lib?.id === 'han-classical')) {
+            if (hanProvider && h.civLib?.some((lib: NameLib | undefined) => lib?.id === hanProvider.id)) {
                 for (const city of CPol.cities) {
                     const site = h.settlements[city.idx];
-                    if (site && h.civLib[h.civ[site.cell] - 1]?.id === 'han-classical' && !cityUsed.has(site.name)) {
+                    if (site && h.civLib[h.civ[site.cell] - 1]?.id === hanProvider.id && !cityUsed.has(site.name)) {
                         hanCities.set(city.idx, site.name);
                         cityUsed.add(site.name);
                     }
                 }
             }
-            const evolve = h.hanOrigins && G.HanToponymy?.evolution(h.seed, CPol.cities, h.FW, h.cellKm);
+            const evolve = h.hanOrigins && hanProvider?.evolution ? hanProvider.evolution(h.seed, CPol.cities, h.FW, h.cellKm) : undefined;
             const rndHan = mulberry32Pol((h.seed | 0) ^ 0x4587d3);
             const ownSeq: any[] = Array.from({ length: nR + 1 }, () => []);
             for (let i = 0; i < log.length; i += 3)
@@ -76,7 +77,7 @@
                 const civ = civOr(known ? known[1] : r > 0 ? seqAt(cSeq[r], year, -1) : -1, r), pool = state.kind === 'city' ? cityUsed : provUsed;
                 if (evolve && state.kind === 'city') {
                     const idx = state.object.idx, initial = hanCities.get(idx);
-                    const local = libOf(civ).id === 'han-classical';
+                    const local = Boolean(hanProvider && libOf(civ).id === hanProvider.id);
                     if (initial || state.han || (!state.names.length && local)) {
                         state.han = true;
                         const dynasty = o >= 0 && state.lastOwner !== o &&
@@ -90,7 +91,7 @@
                 }
                 advancePlaceName(state, year, civ, o, state.firstKind, libKeyOf, (c: number) => {
                     const lib = libOf(c);
-                    if (lib.id === 'han-classical' && !state.names.length) {
+                    if (hanProvider && lib.id === hanProvider.id && !state.names.length) {
                         if (state.kind === 'city') {
                             const name = hanCities.get(state.object.idx);
                             if (name) return name;

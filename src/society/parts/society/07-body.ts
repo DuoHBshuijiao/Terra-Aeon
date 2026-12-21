@@ -105,7 +105,8 @@
         const nr = mulberry32(cfg.seed + 7);
         const usedNames = new Set<string>((options.preserveCities || []).map((c: { name: string }) => c.name));
         const rawDrawSoc: NameDraw = G.NameGen.drawer(usedNames, nr);
-        const hanSoc = LIBS.some((l: NameLib) => l.id === 'han-classical') && G.HanToponymy;
+        const hanProviderSoc: ToponymyProvider | undefined = LIBS.some((l: NameLib) => l.id === 'han-classical') ? G.Toponymy?.get('han-classical') : undefined;
+        const hanSoc = hanProviderSoc && G.HanToponymy;
         const hanNames = new Map<string, string>(), hanLakes = new Map<number, string>();
         const drawSoc: NameDraw = !hanSoc ? rawDrawSoc : (lib, key, hint) => {
             const name = rawDrawSoc(lib, key, hint);

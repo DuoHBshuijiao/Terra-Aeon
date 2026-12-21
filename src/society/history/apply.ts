@@ -334,14 +334,27 @@
             citiesByRegion[city.r].push(i); });
         const added: any[] = [];
         // 在区块 r 新建一座城镇（名称取当地文化库；人口来自本区乡村，已分给其他城镇的居民不重复计算）
-        const continueTown = h.hanOrigins && G.HanToponymy?.ruins(C.cities, h.FW, h.cellKm);
+        const ruinsByProvider = new Map<string, ReturnType<NonNullable<ToponymyProvider['ruins']>>>();
+        const getContinueTown = (libId: string) => {
+            if (!h.hanOrigins) return undefined;
+            const provider = G.Toponymy?.get(libId);
+            if (!provider?.ruins) return undefined;
+            let fn = ruinsByProvider.get(provider.id);
+            if (!fn) {
+                const created = provider.ruins(C.cities, h.FW, h.cellKm);
+                ruinsByProvider.set(provider.id, created);
+                fn = created;
+            }
+            return fn;
+        };
         function foundTown(k: number, r: number, spot: {cell: number; x: number; y: number}, since: number, pop: number) {
             const { cell, x, y } = spot;
             const culture = end.cult[r], lib = (culture <= -2 ? D.ancient[-2 - culture]?.libObj : h.civLib[culture]) || h.civLib[h.civ[cell] - 1] || h.LIBS[0];
             const rand = G.Noise.mulberry32(h.seed ^ Math.imul(cell + 1, 7919));
-            const han = lib.id === 'han-classical' && continueTown;
+            const continueTown = getContinueTown(lib.id);
+            const han = Boolean(continueTown);
             const start: {x:number; y:number; r:number; origin?: [string,string,number?]} = {x,y,r};
-            const inherited = han && continueTown(start, since, used);
+            const inherited = continueTown && continueTown(start, since, used as Set<string>);
             const name = inherited || G.NameGen.make(lib, 'city', used, rand), idx = Cv.cities.length;
             const reason = !inherited ? 'found' : start.origin?.[0] === '复建' ? 'rebuild' : 'move';
             const type = h.order[cell] >= 3 ? 'river-city' : 'market', tier = 'town', role = 'urban';

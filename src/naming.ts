@@ -80,7 +80,7 @@ interface NameGenApi {
 interface NameGenScope {
     Math?: Math;
     NameGen?: NameGenApi;
-    HanToponymy?: { allowed(name: string): boolean };
+    Toponymy?: ToponymyRegistry;
     CULTURE_LIBRARIES?: CultureLibraryInput[];
     CultureExt?: CultureExtApi;
     Noise?: { mulberry32(seed: number): NameRng };
@@ -90,7 +90,7 @@ interface NameGenScope {
     'use strict';
     function libraries(cfg: NameGenConfig): NormalizedLibrary[] {
         const BUILTIN = G.CULTURE_LIBRARIES || [];
-        let chosen = (Array.isArray(cfg.cultureSelection) ? BUILTIN.filter(l => (cfg.cultureSelection as string[]).includes(l.id)) : BUILTIN.filter(l => l.id !== 'han-classical')).concat(cfg.customLibraries || []);
+        let chosen = (Array.isArray(cfg.cultureSelection) ? BUILTIN.filter(l => (cfg.cultureSelection as string[]).includes(l.id)) : BUILTIN.filter(l => !G.Toponymy?.isOptIn(l.id))).concat(cfg.customLibraries || []);
         {
             const byId = new Map();
             for (const l of chosen)
@@ -98,7 +98,7 @@ interface NameGenScope {
             chosen = [...byId.values()];
         } // 改过的内置库（同 id）覆盖原版
         if (!chosen.length)
-            chosen = BUILTIN.filter(l => l.id !== 'han-classical');
+            chosen = BUILTIN.filter(l => !G.Toponymy?.isOptIn(l.id));
         const presetFn = G.CultureExt?.preset;
         if (presetFn)
             chosen = chosen.map(l => presetFn(l)); // 国号后缀预设（改过的内置库：没改过的项也换成预设）
@@ -217,9 +217,9 @@ interface NameGenScope {
             : [() => pick(pre) + pick(C.roots), () => pick(C.roots) + pick(suf), () => pick(pre) + pick(C.roots) + pick(suf), () => pick(C.roots) + pick(C.roots), () => pick(C.roots)];
         const add = (w: string): string => { used.add(w); return w; };
         const available = (w: string): boolean => !used.has(w) &&
-            (lib.id !== 'han-classical' || !G.HanToponymy || G.HanToponymy.allowed(w));
-        // 历史中新建城镇会直接调用 make，仍应优先使用该世界冻结的双字词表。
-        if (kind === 'city' && lib.id === 'han-classical' && lib.n?.['cities']?.length) {
+            (!G.Toponymy || G.Toponymy.allowed(lib.id, w));
+        // 历史中新建城镇会直接调用 make，仍应优先使用该世界冻结的词表。
+        if (kind === 'city' && G.Toponymy?.get(lib.id) && lib.n?.['cities']?.length) {
             const list = lib.n['cities'];
             const start = Math.floor(rnd() * list.length);
             for (let i = 0; !opt.listExhausted && i < list.length; i++) {

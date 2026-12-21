@@ -1,5 +1,5 @@
 // 汉语架空古典。词库随世界冻结，地理关系只在本次生成中使用。
-(function (G: typeof globalThis & { CULTURE_LIBRARIES?: CultureLibraryInput[]; HanToponymy?: object }) {
+(function (G: typeof globalThis & { CULTURE_LIBRARIES?: CultureLibraryInput[]; HanToponymy?: object; Toponymy?: ToponymyRegistry }) {
     'use strict';
     const id = 'han-classical';
     const libs = G.CULTURE_LIBRARIES;
@@ -799,5 +799,69 @@
             city.name = name;
         };
     }
-    G.HanToponymy = { id, derive, allowed, variant, soundCost, districts, evolution, ruins };
+    // 供表音语系在跨语接触时读取汉名近似音形（无声调拼音拼合）。
+    function romanize(name: string): string {
+        const parts: string[] = [];
+        for (const ch of name) {
+            const p = sounds.get(ch);
+            if (p) parts.push(p.slice(0, -1));
+        }
+        return parts.join('');
+    }
+    const hybridEndings = ['城', '邑', '堡', '津', '镇'];
+    // 跨语接触：保留异域旧根，按确定性掷骰选择保留、半音半意（叠挂汉式通名）或短音节音译。
+    function adapt(source: ToponymyContactSource, roll: number): ToponymyContactResult | undefined {
+        const bucket = Math.abs(roll) % 10;
+        if (bucket < 2) {
+            return { name: source.name, strategy: 'retain', source: source.name };
+        }
+        const core = source.name.slice(0, Math.min(2, source.name.length));
+        if (core.length < 2) return undefined;
+        if (bucket < 7) {
+            const end = hybridEndings[Math.abs(roll >>> 3) % hybridEndings.length];
+            const name = core + end;
+            if (allowed(name)) return { name, strategy: 'hybrid', source: source.name };
+        }
+        if (allowed(core)) {
+            return { name: core, strategy: 'transliterate', source: source.name };
+        }
+        return undefined;
+    }
+    const api = {
+        id,
+        mode: 'logographic' as const,
+        optIn: true,
+        derive,
+        allowed,
+        variant,
+        soundCost,
+        districts,
+        evolution,
+        ruins,
+        romanize,
+        adapt
+    };
+    G.HanToponymy = api;
+    G.Toponymy?.register({
+        id,
+        mode: 'logographic',
+        optIn: true,
+        allowed,
+        soundCost,
+        romanize,
+        adapt,
+        variant,
+        derive: (ctx: unknown) => derive(ctx as Parameters<typeof derive>[0]),
+        districts: (ctx: unknown, tradition: unknown) =>
+            districts(ctx as Parameters<typeof districts>[0], tradition as Parameters<typeof districts>[1]),
+        ruins: (cities, width, cellKm) => {
+            const fn = ruins(cities as HistoricPlace[], width, cellKm);
+            return (city, year, used) => fn(city as HistoricPlace, year, used);
+        },
+        evolution: (seed, cities, width, cellKm) => {
+            const fn = evolution(seed, cities as HistoricPlace[], width, cellKm);
+            return (state, year, owner, key, local, dynasty, initial, origin, manual, used, draw) =>
+                fn(state as PlaceState, year, owner, key, local, dynasty, initial, origin, manual, used, draw);
+        }
+    });
 })(globalThis);

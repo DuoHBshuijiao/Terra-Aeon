@@ -14,6 +14,7 @@ function engine() {
         });
     load('libraries');
     const original = g.CULTURE_LIBRARIES.map((l) => l.id);
+    load('toponymy');
     load('han-toponymy');
     for (const file of ['culture-ext', 'naming', 'human-rules']) load(file);
     return { g, original };
@@ -387,4 +388,16 @@ test('历史演化遵守手工锁定、60 年冷却、旧称保留计数、更�
         }
     }
     assert.ok(restoreYear >= alienYear + 60, '本土文化回归应可恢复初名');
+});
+
+test('Toponymy 注册表正确收口 han-classical 的 optIn 与 allowed', () => {
+    assert.ok(g.Toponymy, 'Toponymy 注册表应已挂载');
+    const provider = g.Toponymy.get('han-classical');
+    assert.ok(provider, 'han-classical 应已注册');
+    assert.equal(provider.mode, 'logographic');
+    assert.equal(g.Toponymy.isOptIn('han-classical'), true);
+    assert.equal(g.Toponymy.isOptIn('realistic-00'), false);
+    assert.equal(g.Toponymy.allowed('han-classical', '洛阳'), false);
+    assert.equal(g.Toponymy.allowed('han-classical', '棠阳'), true);
+    assert.equal(g.Toponymy.allowed('realistic-00', '洛阳'), true);
 });
