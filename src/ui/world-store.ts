@@ -42,6 +42,8 @@ interface WorldStoreScope {
         openDb(name: string, version: number, store: string, opts?: WorldStoreOpenOpts): Promise<IDBDatabase>;
         moveFileHandle(from: string, to: string): Promise<void>;
         isNative(): boolean;
+        cleanupRevision(): number | null;
+        withCleanupLock<T>(task: () => Promise<T>): Promise<T>;
     };
 }
 
@@ -52,6 +54,22 @@ interface WorldStoreScope {
     let db: IDBDatabase | null = null, initialized = false, useNative = false;
     let cache: WorldRec[] = [], committed: WorldRec[] = [], revision = 0, pendingWorldsWrites = 0, pendingEarthWrites = 0;
     let initPromise: Promise<void> | null = null, writes: Promise<unknown> = Promise.resolve();
+    let storageRevision = 0;
+    const storageLock = 'planet-forge-world-maintenance';
+    function cleanupRevision(): number | null {
+        return pendingWorldsWrites || pendingEarthWrites ? null : storageRevision;
+    }
+    function withSaveLock<T>(task: () => Promise<T>): Promise<T> {
+        if (typeof navigator === 'undefined' || !navigator.locks) return task();
+        return navigator.locks.request(storageLock, { mode: 'shared' }, task);
+    }
+    function withCleanupLock<T>(task: () => Promise<T>): Promise<T> {
+        if (typeof navigator === 'undefined' || !navigator.locks) return task();
+        return navigator.locks.request(storageLock, { ifAvailable: true }, lock => {
+            if (!lock) throw new Error('其他窗口正在保存或清理，稍后请重新检查。');
+            return task();
+        });
+    }
 
     const syncChannel: BroadcastChannel | null = typeof G.BroadcastChannel === 'function' ? (() => {
         try {
@@ -60,10 +78,12 @@ interface WorldStoreScope {
                 const msg = ev?.data as WorldStoreBroadcastMsg | null | undefined;
                 if (!msg || typeof msg !== 'object') return;
                 if (msg.type === 'worlds' && Array.isArray(msg.worlds)) {
+                    storageRevision++;
                     if (pendingWorldsWrites > 0) return;
                     cache = copy(userRecords(msg.worlds as WorldRec[]));
                     committed = copy(cache);
                 } else if (msg.type === 'earth' && msg.earth && typeof msg.earth === 'object') {
+                    storageRevision++;
                     if (pendingEarthWrites > 0) return;
                     earth = copy(msg.earth as WorldRec);
                 }
@@ -356,7 +376,8 @@ interface WorldStoreScope {
         const delta = computeDelta(prevSnapshot, value);
         cache = value;
         pendingWorldsWrites++;
-        const op = writes.catch(() => { }).then(async (): Promise<WorldRec[]> => {
+        storageRevision++;
+        const op = writes.catch(() => { }).then(() => withSaveLock(async (): Promise<WorldRec[]> => {
             if (useNative && G.WorldRepository) {
                 const rawLatest = await G.WorldRepository.nativeGetKV('world-store', 'worlds');
                 const parsedLatest = parseJson<WorldRec[]>(rawLatest);
@@ -385,7 +406,7 @@ interface WorldStoreScope {
                 tx.onerror = () => reject(tx.error || new Error('无法保存世界记录'));
                 tx.onabort = () => reject(tx.error || new Error('保存世界记录中断'));
             });
-        }).then((merged) => {
+        })).then((merged) => {
             pendingWorldsWrites = Math.max(0, pendingWorldsWrites - 1);
             committed = copy(merged);
             if (current === revision)
@@ -406,7 +427,8 @@ interface WorldStoreScope {
             return Promise.reject(new Error('世界存储尚未初始化'));
         const value = copy({ ...rec, builtin: true, key: builtinEarth().record.key });
         pendingEarthWrites++;
-        const op = writes.catch(() => { }).then(async (): Promise<boolean> => {
+        storageRevision++;
+        const op = writes.catch(() => { }).then(() => withSaveLock(async (): Promise<boolean> => {
             if (useNative && G.WorldRepository) {
                 const ok = await G.WorldRepository.nativePutKV('world-store', 'earth-world', JSON.stringify(value));
                 if (!ok) throw new Error('无法保存个人地球到原生存储');
@@ -427,7 +449,7 @@ interface WorldStoreScope {
                 tx.oncomplete = () => resolve(true);
                 tx.onerror = tx.onabort = () => reject(tx.error || new Error('无法保存个人地球'));
             });
-        }).then((ok) => {
+        })).then((ok) => {
             pendingEarthWrites = Math.max(0, pendingEarthWrites - 1);
             earth = value;
             broadcast({ type: 'earth', earth: value });
@@ -539,5 +561,5 @@ interface WorldStoreScope {
         return useNative;
     }
 
-    G.WorldStore = { init, list, save, saveEarth, earthArchive, openDb, moveFileHandle, isNative };
+    G.WorldStore = { init, list, save, saveEarth, earthArchive, openDb, moveFileHandle, isNative, cleanupRevision, withCleanupLock };
 })(window);

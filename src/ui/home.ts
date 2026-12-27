@@ -455,7 +455,7 @@ interface Window {
       <p class="wmeta">${esc(job.stage || '')} · ${Math.round((job.f || 0) * 100)}%</p><div class="bar"><i style="width:${Math.round((job.f || 0) * 100)}%"></i></div>
       ${job.done ? '<button class="wlink" data-home="current">打开世界地图 ↗</button>' : ''}</div></div>`;
     }
-    function renderHome() {
+    function renderHome(): void {
         renderJob();
         $('homeDrafts').hidden = !G.Studio?.hasDrafts;
         const list = hooks.loadSaved();
@@ -644,25 +644,25 @@ interface Window {
                 modal('更新说明', note(NOTES[0]) + (NOTES.length > 1 ? `<details class="notes-old"><summary>${NOTES[1][0]} 及更早版本（${NOTES.slice(1).reduce((n, x) => n + x[2].length, 0)} 条）</summary>${NOTES.slice(1).map(note).join('')}</details>` : ''), `<button class="btn primary" data-lm-close>知道了</button>`);
             };
         $('homeImport').onclick = () => hooks.pickImport ? hooks.pickImport() : $('importFile').click();
-        $('homeSaved').addEventListener('click', async (e: any) => {
-            const b = e.target.closest('button');
+        $('homeSaved').addEventListener('click', async (e: Event) => {
+            const b = e.target instanceof Element ? e.target.closest('button') : null;
             if (!b)
                 return;
-            if (b.dataset.homeCreate) {
+            if (b.dataset['homeCreate']) {
                 hooks.createWorld();
                 return;
             }
-            if (b.dataset.homeImport) {
+            if (b.dataset['homeImport']) {
                 hooks.pickImport();
                 return;
             }
             const list = hooks.loadSaved();
-            const i = +(b.dataset.open ?? b.dataset.settings ?? b.dataset.export ?? b.dataset.delete), w = list[i];
+            const i = +(b.dataset['open'] ?? b.dataset['settings'] ?? b.dataset['export'] ?? b.dataset['delete'] ?? -1), w = list[i];
             if (!w)
                 return;
-            if (b.dataset.open !== undefined && hooks.openWorld(w))
+            if (b.dataset['open'] !== undefined && hooks.openWorld(w))
                 hide();
-            if (b.dataset.settings !== undefined && hooks.checkWorld(w)) {
+            if (b.dataset['settings'] !== undefined && hooks.checkWorld(w)) {
                 if (w.builtin) {
                     const state = JSON.parse(JSON.stringify(w.state));
                     modal('地球生成设置', '<p>板块、地形地貌、河流和湖泊沿用实测底图。修改以下设置可重新推演个人地球。</p><div id="earthQuestions" class="wiz"></div>',
@@ -678,9 +678,9 @@ interface Window {
                 modal('生成设置 · ' + esc(w.name), settingsHtml(w.state), `<button class="btn ghost" data-lm-close>关闭</button><button class="btn primary" data-recreate="${i}">${w.builtin ? '保留地球底图，换种子推演' : '用此设置换种子再推演'}</button>`);
                 }
             }
-            if (b.dataset.export !== undefined)
+            if (b.dataset['export'] !== undefined)
                 hooks.exportWorld(w);
-            if (!w.builtin && b.dataset.delete !== undefined && confirm(`删除「${w.name}」？该世界关联的原图、草稿、照片和城市布局也会一并清理，共享资源会保留。`)) {
+            if (!w.builtin && b.dataset['delete'] !== undefined) {
                 await hooks.deleteWorld(w);
                 renderHome();
             }
@@ -808,6 +808,7 @@ interface Window {
         enableOnly(id: string) {
             if (allLibs().some((lib: { id: string }) => lib.id === id)) setSel([id]);
         },
+        previewPreset: (original:boolean): string[] => presetIds(original),
         enablePreset(original: boolean) { setSel(presetIds(original)); },
         enableAll() { setSel(allLibs().map((l: { id: string }) => l.id)); },
         filters: () => CATS.map(c => [c[0], c[1]]),

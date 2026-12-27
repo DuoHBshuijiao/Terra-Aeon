@@ -17,8 +17,15 @@ interface Window {
     const DOCS = () => G.HumanRules.DOCTRINES;
     // 所有宗教库一视同仁：内置库只是现成的起点，教义、教条、名称都可以改，也可以删
     const EFF: any = { religiousResistance: '抵抗改宗', religiousSpread: '传教强度', tolerance: '异教治理包容', governance: '治理触达', theocracyChance: '政教合一概率', deathRate: '死亡率', birthRate: '出生率', foodOutput: '粮食产出', foodNeed: '食物需求', defense: '防御', attack: '攻击', culturalResistance: '抵抗文化转变' };
-    const pctTxt = (v: any) => (v > 0 ? '+' : '−') + Math.round(Math.abs(v) * 100) + '%';
-    function optEffects(o: any) {
+    const pctTxt = (v: number) => (v > 0 ? '+' : '−') + Math.round(Math.abs(v) * 100) + '%';
+    type DoctrineEffects={effects?:Record<string,number>;heresy?:number;schism?:number;suppress?:number};
+    function effectList(o:DoctrineEffects):string {
+        return optEffects(o).split('；').filter(Boolean).map(entry=>{
+            const parts=entry.split(' ');
+            return `<span class="ld-effect"><span>${esc(parts[0])}</span><strong>${esc(parts[1]||'')}</strong></span>`;
+        }).join('');
+    }
+    function optEffects(o: DoctrineEffects) {
         const out = Object.entries(o.effects || {}).filter(([, v]) => v).map(([k, v]) => `${EFF[k] || k} ${pctTxt(v)}`);
         if (o.heresy)
             out.push(`异端倾向 ${pctTxt(o.heresy)}`);
@@ -108,7 +115,7 @@ interface Window {
     function viewHtml(l: any) {
         const nm = l.names || {}, cl = l.clergy || {};
         return (`<p class="lm-note">${esc(TYPES()[l.type] || '')} · ${esc(SPREADS()[l.spread] || '')} · 适合的文明：${esc((l.cats || []).map((c: any) => CAT[c] || c).join('、') || '不限')} · 圣物：${esc(l.relic || '—')}</p>`
-            + `<h5>宗教教义</h5><ul class="tview dview">${DOCS().map((d: any) => { const o = d.options.find((x: any) => x.id === (l.doctrines || {})[d.id]); return `<li><b>${esc(d.label)}<em>${esc(o ? o.label : '—')}</em></b><small>${esc(o ? o.desc : '')}${o && optEffects(o) ? '（' + esc(optEffects(o)) + '）' : ''}</small></li>`; }).join('')}</ul>`
+            + `<h5>宗教教义</h5><ul class="tview dview">${DOCS().map((d: any) => { const o = d.options.find((x: any) => x.id === (l.doctrines || {})[d.id]); return `<li><b>${esc(d.label)}<em>${esc(o ? o.label : '—')}</em></b><small>${esc(o ? o.desc : '')}${o ? effectList(o) : ''}</small></li>`; }).join('')}</ul>`
             + G.TraitEditor.view('religion', l.traits)
             + NAME_KEYS.map(([k, lab]) => `<h5>${lab} <small>${(nm[k] || []).length}</small></h5><p class="names">${esc((nm[k] || []).join('、')) || '—'}</p>`).join('')
             + `<h5>圣职与神权</h5><p class="names">${CLERGY_KEYS.map(([k, lab]) => `${lab}：${esc(cl[k] || '—')}`).join('<br>')}</p>`

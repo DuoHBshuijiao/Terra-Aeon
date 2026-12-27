@@ -89,6 +89,12 @@ interface RepoOrphanReport {
     totalBytes: number;
 }
 
+interface RepoOrphanSafety {
+    protectDrafts: boolean;
+    preview?: RepoOrphanReport;
+    check?: () => void;
+}
+
 interface RepoOrphanPurgeResult {
     contents: number;
     photos: number;
@@ -112,10 +118,10 @@ interface WorldRepositoryApi {
     ensureNativePrimary(browserState?: NativeSwitchBrowserState): Promise<NativeSwitchResult>;
     executeDeletion(plan: RepoDeletionPlan): Promise<void>;
     resumeDeletions(): Promise<number>;
-    collectOrphans(records: RepoRecord[], draftLinks?: Record<string, string>): Promise<{ contents: string[]; photos: string[]; drafts: string[] }>;
+    collectOrphans(records: RepoRecord[], draftLinks?: Record<string, string>, safety?: RepoOrphanSafety): Promise<{ contents: string[]; photos: string[]; drafts: string[] }>;
     estimateValueBytes(value: unknown): number;
-    scanOrphans(records: RepoRecord[], draftLinks?: Record<string, string>): Promise<RepoOrphanReport>;
-    purgeOrphans(records: RepoRecord[], draftLinks?: Record<string, string>): Promise<RepoOrphanPurgeResult>;
+    scanOrphans(records: RepoRecord[], draftLinks?: Record<string, string>, safety?: RepoOrphanSafety): Promise<RepoOrphanReport>;
+    purgeOrphans(records: RepoRecord[], draftLinks?: Record<string, string>, safety?: RepoOrphanSafety): Promise<RepoOrphanPurgeResult>;
     crawlDatabases(): Promise<string[]>;
     detectNative(): Promise<boolean>;
     nativePutBlob(hash: string, body: Blob): Promise<boolean>;
@@ -991,7 +997,7 @@ interface WorldRepositoryScope {
         return count;
     }
 
-    async function collectOrphans(records: RepoRecord[], draftLinks: Record<string, string> = {}): Promise<{ contents: string[]; photos: string[]; drafts: string[] }> {
+    async function collectOrphans(records: RepoRecord[], draftLinks: Record<string, string> = {}, safety?: RepoOrphanSafety): Promise<{ contents: string[]; photos: string[]; drafts: string[] }> {
         const usedAssets = new Set<string>();
         const usedPhotos = new Set<string>();
         const usedDrafts = new Set<string>(readActiveCreationDraftIds());
@@ -1005,22 +1011,22 @@ interface WorldRepositoryScope {
         const draftSet = new Set<string>();
         if (await detectNative()) {
             // 原生 contents/ 混合存放原图、快照分块、地球档案和草稿内容块；清理前必须将三类索引全部纳入引用保护集合。
-            const earthRef = await nativeGetKV('world-store', 'earth-reference-hash').catch(() => null);
+            const earthRef = await nativeGetKV('world-store', 'earth-reference-hash');
             if (earthRef && HASH_RE.test(earthRef)) usedAssets.add(earthRef);
-            const snapItems = await nativeListKVWithValues('snapshots').catch(() => []);
+            const snapItems = await nativeListKVWithValues('snapshots');
             for (const item of snapItems) {
                 for (const hash of collectSnapshotBlobHashes(item.value)) usedAssets.add(hash);
             }
-            const draftItems = await nativeListKVWithValues('drafts').catch(() => []);
+            const draftItems = await nativeListKVWithValues('drafts');
             for (const item of draftItems) {
-                if (usedDrafts.has(item.key)) {
+                if (safety?.protectDrafts || usedDrafts.has(item.key)) {
                     const hash = collectDraftHashFromJson(item.value);
                     if (hash) usedAssets.add(hash);
                 } else {
                     draftSet.add(item.key);
                 }
             }
-            const versionItems = await nativeListKVWithValues('versions').catch(() => []);
+            const versionItems = await nativeListKVWithValues('versions');
             for (const item of versionItems) {
                 try {
                     const parsed: unknown = JSON.parse(item.value);
@@ -1029,7 +1035,9 @@ interface WorldRepositoryScope {
                             if (typeof hash === 'string' && HASH_RE.test(hash)) usedAssets.add(hash);
                         }
                     }
-                } catch { /* 忽略损坏版本行 */ }
+                } catch {
+                    if (safety) throw new Error('存档版本索引无法读取，已暂停清理。');
+                }
             }
             const blobs = await nativeListBlobs();
             const photoKeys = await nativeListKV('photos');
@@ -1040,7 +1048,7 @@ interface WorldRepositoryScope {
             const keys = (await getAllKeys('contents').catch(() => [])).map(String);
             for (const k of keys) {
                 if (HASH_RE.test(k) && !usedAssets.has(k)) contentSet.add(k);
-                else if (k.startsWith('draft:') && !usedDrafts.has(k.slice('draft:'.length))) draftSet.add(k.slice('draft:'.length));
+                else if (!safety?.protectDrafts && k.startsWith('draft:') && !usedDrafts.has(k.slice('draft:'.length))) draftSet.add(k.slice('draft:'.length));
             }
             const photoKeys = (await getAllKeys('photos').catch(() => [])).map(String);
             for (const id of photoKeys) if (!usedPhotos.has(id)) photoSet.add(id);
@@ -1078,8 +1086,8 @@ interface WorldRepositoryScope {
         return total;
     }
 
-    async function scanOrphans(records: RepoRecord[], draftLinks: Record<string, string> = {}): Promise<RepoOrphanReport> {
-        const orphans = await collectOrphans(records, draftLinks);
+    async function scanOrphans(records: RepoRecord[], draftLinks: Record<string, string> = {}, safety?: RepoOrphanSafety): Promise<RepoOrphanReport> {
+        const orphans = await collectOrphans(records, draftLinks, safety);
         const backendMode = await detectBackend();
         let totalBytes = 0;
         for (const hash of orphans.contents) {
@@ -1107,21 +1115,34 @@ interface WorldRepositoryScope {
         };
     }
 
-    async function purgeOrphans(records: RepoRecord[], draftLinks: Record<string, string> = {}): Promise<RepoOrphanPurgeResult> {
+    async function purgeOrphans(records: RepoRecord[], draftLinks: Record<string, string> = {}, safety?: RepoOrphanSafety): Promise<RepoOrphanPurgeResult> {
         // 删除前必须按全部现存世界重新复核引用，确保共享块绝不误删。
-        const verified = await scanOrphans(records, draftLinks);
+        const verified = await scanOrphans(records, draftLinks, safety);
+        safety?.check?.();
+        if (safety?.preview) {
+            const preview = safety.preview;
+            if (verified.totalBytes !== preview.totalBytes || (['contents', 'photos', 'drafts'] as const).some(kind =>
+                verified[kind].length !== preview[kind].length || verified[kind].some((id, index) => id !== preview[kind][index])))
+                throw new Error('引用或可清理项目已变化，请重新检查。');
+        }
         if (!verified.totalCount) {
             return { contents: 0, photos: 0, drafts: 0, totalCount: 0, freedBytes: 0 };
         }
         const nativeActive = await detectNative();
         for (const hash of verified.contents) {
+            safety?.check?.();
             if (G.indexedDB) await ignoreFailure(deleteKeys('contents', [hash]));
+            safety?.check?.();
             await ignoreFailure(deleteFromLegacyDb('planet-world-assets-1.4.3', 'assets', hash));
+            safety?.check?.();
             if (nativeActive) await nativeDeleteBlob(hash).catch(() => false);
         }
         for (const photoId of verified.photos) {
+            safety?.check?.();
             if (G.indexedDB) await ignoreFailure(deleteKeys('photos', [photoId]));
+            safety?.check?.();
             await ignoreFailure(deleteFromLegacyDb('planet-evidence-1', 'photos', photoId));
+            safety?.check?.();
             if (nativeActive) await nativeDeleteKV('photos', photoId).catch(() => false);
         }
         const draftBlobCandidates = new Set<string>();
@@ -1842,10 +1863,16 @@ interface WorldRepositoryScope {
                 await new Promise<void>((resolve, reject) => {
                     const tx = db.transaction('layouts', 'readwrite');
                     const store = tx.objectStore('layouts');
-                    for (const [k, v] of normalized) store.put(v, k);
                     tx.oncomplete = () => resolve();
                     tx.onerror = () => reject(tx.error || new Error('写入城市布局库失败'));
                     tx.onabort = () => reject(tx.error || new Error('写入城市布局库中断'));
+                    // A synchronous put error does not automatically roll back earlier queued writes.
+                    try {
+                        for (const [k, v] of normalized) store.put(v, k);
+                    } catch (error: unknown) {
+                        tx.abort();
+                        reject(error);
+                    }
                 });
             } finally {
                 db.close();

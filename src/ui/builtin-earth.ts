@@ -14,13 +14,39 @@
     summary: '首次推演个人地球 · 实测板块、地形与河湖',
     thumb: new URL('data/earth/earth-thumb.png', document.baseURI).href
   };
-  const matches = (value: any) => value === key;
-  async function archive() {
-    const saved = await G.WorldStore.earthArchive();
+  const matches = (value: unknown) => value === key;
+  const file = 'earth.planet.zip';
+  function reason(error: unknown): string {
+    return error instanceof Error ? error.name + ' · ' + error.message : String(error);
+  }
+  async function readFailure(error: unknown, size: number): Promise<Error> {
+    let free: number | undefined;
+    try {
+      const { quota, usage } = await navigator.storage.estimate();
+      if (quota !== undefined && usage !== undefined) free = Math.max(0, quota - usage);
+    } catch { /* 部分本地环境不提供配额估算 */ }
+    const quota = error instanceof Error && error.name === 'QuotaExceededError' || free !== undefined && free < size;
+    const action = quota ? '本地存储空间不足或配额受限，请腾出空间后重试。' : '请检查文件完整性和本地可用空间后重试。';
+    const detail = free === undefined ? '' : ' · 站点可用配额约 ' + Math.floor(free / 1048576) + ' MB';
+    return new Error(file + ' 读取失败。' + action + detail + ' · ' + reason(error));
+  }
+  async function archive(): Promise<Blob> {
+    const saved = await G.WorldStore.earthArchive().catch(async (error: unknown) => { throw await readFailure(error, 0); });
     if (saved) return saved;
-    const response = await fetch('data/earth/earth.planet.zip?build=1703r1');
-    if (!response.ok) throw new Error('地球档案读取失败');
-    return response.blob();
+    let response: Response;
+    try {
+      response = await fetch('data/earth/earth.planet.zip?build=1703r1');
+      if (!response.ok) throw new Error('HTTP ' + response.status);
+    } catch (error) {
+      throw new Error(file + ' 连接或请求失败，请确认本机服务正在运行，安装目录包含 data/earth 下的档案后重试。' + reason(error));
+    }
+    const size = Number(response.headers.get('content-length')) || 0;
+    try {
+      // 直接从内存构建归档，避免浏览器把大响应先转为临时 Blob 文件。
+      return new Blob([await response.arrayBuffer()], { type: 'application/zip' });
+    } catch (error) {
+      throw await readFailure(error, size);
+    }
   }
   const text = (s: any) => typeof s === 'string' && s.length > 0 && s.length <= 120 && !/[<>&\u0000-\u001f]/.test(s);
   const location = (lon: any, lat: any) => Number.isFinite(lon) && Math.abs(lon) <= 180 && Number.isFinite(lat) && Math.abs(lat) <= 90;
@@ -89,9 +115,16 @@
     return { width, height, identity: Object.keys(manifest.layers).sort().map(id => manifest.layers[id]).join('.'), elev, outlineLakes: lakes, shoreSubdivisions: fine, shoreline, lakeShore, relief, sourceHash: manifest.layers.elevation, plate, geo };
   }
   async function load() {
-    const result = await G.WorldPackage.decode(await archive(), { decodeEarth: decode });
-    if (!result.earthReference) throw new Error('文件不是地球基准档案');
-    return result.earthReference;
+    const source = await archive();
+    try {
+      const result = await G.WorldPackage.decode(source, { decodeEarth: decode });
+      if (!result.earthReference) throw new Error('文件不是地球基准档案');
+      return result.earthReference;
+    } catch (error) {
+      if (error instanceof Error && ['NotReadableError', 'QuotaExceededError'].includes(error.name))
+        throw await readFailure(error, source.size);
+      throw new Error(file + ' 解包或校验失败。请核对档案版本，恢复同版完整档案后重试。' + reason(error));
+    }
   }
   G.BuiltinEarth = { record, matches, state, newSeed, archive, load, decode };
 })(window);

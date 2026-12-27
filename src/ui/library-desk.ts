@@ -77,7 +77,9 @@
         new MutationObserver(() => { if (!root.hidden && $('libModal').hidden)
             render(); }).observe($('libModal'), { attributes: true, attributeFilter: ['hidden'] });
     }
-    async function open(kind: any) {
+    const priorSets = new Map<string,string[]>();
+    const listScroll = new Map<string,number>();
+    async function open(kind: string) {
         build();
         if (G.LibNav)
             G.LibNav(null);
@@ -96,6 +98,7 @@
         root.querySelector('.ld-kinds [aria-selected="true"]')?.focus({ preventScroll: true });
     }
     function close() {
+        listScroll.set(state.kind,root.querySelector('.ld-rows').scrollTop);
         if (!$('libModal').hidden)
             $('libModal').hidden = true;
         root.hidden = true;
@@ -119,6 +122,7 @@
         renderSide();
         renderIndex();
         renderDetail();
+        root.querySelector('.ld-rows').scrollTop=listScroll.get(state.kind)??0;
     }
     function renderKinds() {
         root.querySelector('.ld-kinds').replaceChildren(...KINDS.map(([k, code, name, en, get]) => {
@@ -142,6 +146,8 @@
                 el('button', { type: 'button', class: 'ld-key', data: { ld: 'original' }, title: '只启用原版内置文化库' }, '原版')
             ] : []),
             el('button', { type: 'button', class: 'ld-key', data: { ld: 'all' }, disabled: n === libs.length }, '全部启用'), a.hiddenCount && a.hiddenCount() ? el('button', { type: 'button', class: 'ld-key', data: { ld: 'restore' } }, '找回已删 ' + a.hiddenCount()) : null));
+        if (priorSets.has(state.kind)) usage.querySelector('.ld-side-acts').append(
+            el('button',{type:'button',class:'ld-key',data:{ld:'undo-set'}},'恢复上次组合'));
         const filters = a.filters();
         const sec = root.querySelector('.ld-filter-sec');
         sec.hidden = !filters.length;
@@ -179,7 +185,7 @@
             return;
         }
         const on = a.enabled().includes(l.id), r = a.row(l);
-        const head = el('header', { class: 'ld-dhead' }, el('div', { class: 'ld-dtitle' }, r.symbol ? el('i', { class: 'ld-sym', style: r.color ? `color:${rgb(r.color)}` : null, text: r.symbol }) : r.color ? el('i', { class: 'ld-chip', style: `background:${rgb(r.color)}` }) : null, el('h2', { text: l.label })), el('p', { class: 'ld-dmeta', text: a.meta(l) }), el('div', { class: 'ld-dacts' }, el('button', { type: 'button', class: 'ld-use', role: 'switch', 'aria-checked': String(on), data: { toggle: l.id } }, el('i'), on ? '已启用' : '未启用'), el('span', { class: 'gap' }), el('button', { type: 'button', class: 'ld-key ld-primary', data: { ld: 'edit' } }, '编辑'), el('button', { type: 'button', class: 'ld-key', data: { ld: 'copy' } }, '复制'), a.canReset(l) ? el('button', { type: 'button', class: 'ld-key', data: { ld: 'reset' } }, '恢复默认') : null, a.canDelete(l) ? el('button', { type: 'button', class: 'ld-key danger', data: { ld: 'delete' } }, '删除') : null));
+        const head = el('header', { class: 'ld-dhead' }, el('div', { class: 'ld-dtitle' }, r.symbol ? el('i', { class: 'ld-sym', style: r.color ? `color:${rgb(r.color)}` : null, text: r.symbol }) : r.color ? el('i', { class: 'ld-chip', style: `background:${rgb(r.color)}` }) : null, el('h2', { text: l.label })), el('p', { class: 'ld-dmeta', text: a.meta(l) }), el('div', { class: 'ld-dacts' }, el('button', { type: 'button', class: 'ld-use', role: 'switch', 'aria-checked': String(on), data: { toggle: l.id } }, el('i'), on ? '已启用' : '未启用'), el('span', { class: 'gap' }), el('button', { type: 'button', class: 'ld-key ld-primary', data: { ld: 'edit' } }, '编辑'), el('button', { type: 'button', class: 'ld-key', data: { ld: 'copy' } }, '复制为自定义库'), a.canReset(l) ? el('button', { type: 'button', class: 'ld-key', data: { ld: 'reset' } }, '恢复默认') : null, a.canDelete(l) ? el('button', { type: 'button', class: 'ld-key danger', data: { ld: 'delete' } }, '删除') : null));
         const body = el('div', { class: 'ld-dbody', html: a.detail(l) });
         if (a.enableOnly && (a.enabled().length !== 1 || !on)) {
             head.append(el('button', { type: 'button', class: 'ld-key', data: { ld: 'only' } }, '只启用此文化库'));
@@ -194,7 +200,74 @@
             });
             body.prepend(el('label', {}, '地名陌生化程度 ', select));
         }
-        box.replaceChildren(head, body);
+        const origin = el('span',{class:'ld-source',text: r.origin + ' · ' + (a.canDelete(l)?l.builtin?'可移除后找回':'自建可删除':'不可移除')});
+        head.querySelector('.ld-dtitle').after(origin);
+        const search = el('input',{type:'search','aria-label':'搜库内文字',placeholder:'搜库内文字'});
+        const jump = el('select',{'aria-label':'跳转素材字段'},el('option',{value:'',text:'跳至字段'}));
+        const sections = Array.from(body.querySelectorAll('h4,h5,h6')) as HTMLElement[];
+        sections.forEach((title,i)=>jump.append(new Option(title.textContent?.trim().slice(0,24),String(i))));
+        jump.hidden=!sections.length;
+        jump.onchange=()=>{
+            if (jump.value==='') return;
+            sections[Number(jump.value)]?.scrollIntoView({block:'start'});
+            jump.value='';
+        };
+        const label=el('small',{role:'status'});
+        const previous=el('button',{type:'button',class:'ld-key','aria-label':'上一处'},'↑');
+        const next=el('button',{type:'button',class:'ld-key','aria-label':'下一处'},'↓');
+        const tools=el('div',{class:'ld-find'},search,jump,label,previous,next);
+        const matches:HTMLElement[]=[];
+        let at=-1;
+        const move=(step:number)=>{
+            if (!matches.length) return;
+            matches[at]?.removeAttribute('aria-current');
+            at=(at+step+matches.length)%matches.length;
+            const mark=matches[at];
+            mark.setAttribute('aria-current','true');
+            mark.closest('details')?.setAttribute('open','');
+            mark.scrollIntoView({block:'center'});
+            label.textContent=(at+1)+'/'+matches.length;
+        };
+        function findInside() {
+            for (const match of matches) match.replaceWith(match.textContent??'');
+            body.normalize();
+            at=-1;
+            matches.length=0;
+            const query=search.value.trim().toLowerCase();
+            if (query) {
+                const walk=document.createTreeWalker(body,NodeFilter.SHOW_TEXT);
+                const texts:Text[]=[];
+                for (let n=walk.nextNode();n;n=walk.nextNode()) {
+                    if(n instanceof Text && !n.parentElement?.closest('select,button') && n.data.toLowerCase().includes(query)) texts.push(n);
+                }
+                for (const node of texts) {
+                    const value=node.data, lower=value.toLowerCase(), fragment=document.createDocumentFragment();
+                    let offset=0;
+                    for(let i=lower.indexOf(query);i>=0;i=lower.indexOf(query,offset)){
+                        const mark=document.createElement('mark');
+                        mark.textContent=value.slice(i,i+query.length);
+                        fragment.append(value.slice(offset,i),mark);
+                        matches.push(mark);
+                        offset=i+query.length;
+                    }
+                    fragment.append(value.slice(offset));
+                    node.replaceWith(fragment);
+                }
+            }
+            previous.disabled=next.disabled=matches.length<2;
+            label.textContent=query?'未找到':'';
+            move(1);
+        }
+        previous.onclick=()=>move(-1);
+        next.onclick=()=>move(1);
+        search.addEventListener('input',findInside);
+        search.addEventListener('keydown',(e:KeyboardEvent)=>{
+            if(e.isComposing) return;
+            if(e.key==='Enter') {e.preventDefault();move(e.shiftKey?-1:1);}
+            if(e.key==='Escape'&&search.value) {e.preventDefault();e.stopPropagation();search.value='';findInside();}
+        });
+        previous.disabled=next.disabled=true;
+        box.replaceChildren(head,tools,body);
         body.scrollTop = 0;
     }
     function current() { return list().find((x: { id: string }) => x.id === state.current[state.kind]); }
@@ -203,28 +276,54 @@
         alert(message);
         return;
     } t.textContent = message; t.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, 2600); }
-    function onClick(event: any) {
+    function applySet(op:string,id?:string):void {
+        const kind=state.kind,a=api(kind);
+        const before:string[]=a.enabled().slice();
+        const ids:string[]=a.list().map((l:{id:string})=>l.id);
+        const now:string[]=op==='only' && id?[id]:op==='all'?ids:
+            op==='undo-set'?(priorSets.get(kind)||[]).filter(k=>ids.includes(k)):a.previewPreset(op==='original');
+        if (!now.length) {toast('原组合中的素材已不存在。');return;}
+        const added=now.filter(k=>!before.includes(k)).length;
+        const removed=before.filter(k=>!now.includes(k)).length;
+        if(!added && !removed) {toast('当前组合已生效。');return;}
+        if (op!=='undo-set' && !confirm(`启用数量将从 ${before.length} 变为 ${now.length}，新增 ${added}，停用 ${removed}。仅用于后续推演，保存的世界不变。是否应用？`)) return;
+        if (op==='undo-set') {
+            for(const k of now) if(!before.includes(k)) a.setEnabled(k,true);
+            for(const k of before) if(!now.includes(k)) a.setEnabled(k,false);
+            priorSets.delete(kind);
+        } else {
+            priorSets.set(kind,before);
+            if(op==='only') a.enableOnly(id);
+            else if(op==='all') a.enableAll();
+            else a.enablePreset(op==='original');
+        }
+        render();
+        root.querySelector(op==='undo-set'?'.ld-row[aria-selected=true]':'[data-ld=undo-set]')?.focus({preventScroll:true});
+    }
+    function onClick(event: MouseEvent) {
+        if (!(event.target instanceof HTMLElement || event.target instanceof SVGElement)) return;
         const a = api(state.kind);
-        const kind = event.target.closest('.ld-kinds [data-kind]');
+        listScroll.set(state.kind,root.querySelector('.ld-rows').scrollTop);
+        const kind = event.target.closest<HTMLElement>('.ld-kinds [data-kind]');
         if (kind) {
-            state.kind = kind.dataset.kind;
+            state.kind = kind.dataset['kind']!;
             if (!$('libModal').hidden)
                 $('libModal').hidden = true;
             a.load && api(state.kind).load().then(render);
             render();
             return;
         }
-        const filter = event.target.closest('[data-filter]');
+        const filter = event.target.closest<HTMLElement>('[data-filter]');
         if (filter) {
-            state.filter[state.kind] = filter.dataset.filter;
+            state.filter[state.kind] = filter.dataset['filter'];
             renderSide();
             renderIndex();
             renderDetail();
             return;
         }
-        const toggle = event.target.closest('[data-toggle]');
+        const toggle = event.target.closest<HTMLElement>('[data-toggle]');
         if (toggle) {
-            const id = toggle.dataset.toggle, on = !a.enabled().includes(id);
+            const id = toggle.dataset['toggle']!, on = !a.enabled().includes(id);
             const err = a.setEnabled(id, on);
             if (err)
                 toast(err);
@@ -232,9 +331,9 @@
             root.querySelector(`.ld-row[data-id="${CSS.escape(id)}"] .ld-switch`)?.focus({ preventScroll: true });
             return;
         }
-        const act = event.target.closest('[data-ld]');
+        const act = event.target.closest<HTMLElement>('[data-ld]');
         if (act) {
-            const l = current(), op = act.dataset.ld;
+            const l = current(), op = act.dataset['ld']!;
             if (op === 'back')
                 close();
             else if (op === 'import')
@@ -243,26 +342,13 @@
                 a.exportEnabled();
             else if (op === 'create')
                 a.create();
-            else if ((op === 'modern' || op === 'original') && a.enablePreset) {
-                a.enablePreset(op === 'original');
-                state.current[state.kind] = null;
-                render();
-                root.querySelector('.ld-row[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
-            }
-            else if (op === 'all') {
-                a.enableAll();
-                render();
-            }
+            else if (['modern','original','only','all','undo-set'].includes(op)) applySet(op,l?.id);
             else if (op === 'restore') {
                 a.restoreHidden();
                 render();
             }
             else if (!l)
                 return;
-            else if (op === 'only' && a.enableOnly) {
-                a.enableOnly(l.id);
-                render();
-            }
             else if (op === 'edit')
                 a.edit(l);
             else if (op === 'copy')
@@ -279,9 +365,9 @@
             }
             return;
         }
-        const row = event.target.closest('.ld-row');
+        const row = event.target.closest<HTMLElement>('.ld-row');
         if (row)
-            select(row.dataset.id);
+            select(row.dataset['id']);
     }
     function select(id: any) {
         if (!$('libModal').hidden)

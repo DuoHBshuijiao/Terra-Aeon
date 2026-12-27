@@ -904,7 +904,7 @@
       "asAny": 1
     },
     "src/ui/builtin-earth.ts": {
-      "colonAny": 23
+      "colonAny": 22
     },
     "src/ui/city.ts": {
       "colonAny": 57
@@ -957,7 +957,7 @@
       "colonAny": 8
     },
     "src/ui/home.ts": {
-      "colonAny": 59
+      "colonAny": 58
     },
     "src/ui/icons.ts": {
       "colonAny": 9
@@ -971,7 +971,7 @@
       "colonAny": 7
     },
     "src/ui/library-desk.ts": {
-      "colonAny": 36,
+      "colonAny": 34,
       "arrayAny": 2
     },
     "src/ui/magic-editor.ts": {
@@ -1004,7 +1004,7 @@
       "arrayAny": 3
     },
     "src/ui/military-settings.ts": {
-      "colonAny": 34
+      "colonAny": 31
     },
     "src/ui/mobile.ts": {
       "colonAny": 5,
@@ -1107,7 +1107,7 @@
       "asAny": 1
     },
     "src/ui/religion-lib.ts": {
-      "colonAny": 100,
+      "colonAny": 98,
       "asAny": 3
     },
     "src/ui/ruler-life.ts": {
@@ -1119,7 +1119,7 @@
       "colonAny": 1
     },
     "src/ui/species-lib.ts": {
-      "colonAny": 53,
+      "colonAny": 52,
       "asAny": 1
     },
     "src/ui/terrain-analysis.ts": {
@@ -1134,7 +1134,7 @@
       "colonAny": 3
     },
     "src/ui/wizard.ts": {
-      "colonAny": 105,
+      "colonAny": 67,
       "doubleAssert": 1
     },
     "src/ui/zoom-sites.ts": {

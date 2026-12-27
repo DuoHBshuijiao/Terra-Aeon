@@ -44,18 +44,31 @@
         return openByForm.get(st);
     }
     const rulesOf = (st: any) => G.Military.validateRules(st.militaryRules);
-    const same = (a: any, b: any) => Math.abs(a - b) < 1e-9;
+    const same = (a: number, b: number) => Math.abs(a - b) < 1e-9;
     const optOf = (q: any, v: any) => q.o.findIndex((o: any) => same(o[0], v));
     const hintOf = (key: any, v: any) => { const h = HINTS[key]; if (!h)
         return null; const k = Object.keys(h).find(x => same(+x, +v)); return k ? h[k] : null; };
-    function html(st: any) {
+    function comparison(key: string, value: number): string {
+        const base = Number(G.Military.DEFAULTS[key]);
+        const delta = value - base;
+        const percent = key === 'mobilizationRate', day = key === 'campaignDays';
+        const unit = percent ? ' 个百分点' : day ? ' 日' : '';
+        const label = percent ? (100 * base) + '%' : day ? base + ' 日' : base.toFixed(2);
+        const change = same(value, base) ? '与默认相同'
+            : `较默认 ${label} ${delta > 0 ? '+' : '−'}${+Math.abs(delta * (percent ? 100 : 1)).toFixed(3)}${unit}`;
+        const effect = percent ? '征召越多，田间与工坊可用劳力越少。'
+            : day ? '出征越久，军粮、误工和军中疫病风险越高。'
+            : key === 'training' ? '训练越多，占用劳力越多。' : '装备投入越高，工坊负担越重。';
+        return change + '。' + effect;
+    }
+    function html(st: object) {
         const r = rulesOf(st), open = customFields(st);
         const controls = MQ.map(q => {
             const v = r[q.key], idx = optOf(q, v), custom = idx < 0 || open.has(q.key);
-            const opts = q.o.map((o, i) => `<button class="opt${i === idx && !custom ? ' on' : ''} has-hint" data-mil="${q.key}" data-mv="${o[0]}"><span class="k">${'ABC'[i]}</span><b>${o[1]}</b><small>${o[2]}</small><span class="hint" data-hq="mil:${q.key}" data-hv="${o[0]}" role="note" aria-label="大致影响">i</span></button>`).join('');
-            return `<div class="opts">${opts}</div><div class="extra"><label><input type="checkbox" data-milcu="${q.key}" ${custom ? 'checked' : ''}> 自定义数值</label>${custom ? `<label>${q.label} <input type="number" data-military="${q.key}" min="${q.min}" max="${q.max}" step="${q.step}" value="${v}" style="width:96px"></label>` : ''}</div>`;
+            const opts = q.o.map((o, i) => `<div class="wz-choice"><button type="button" class="opt${i === idx && !custom ? ' on' : ''} has-hint" aria-pressed="${i === idx && !custom}" data-mil="${q.key}" data-mv="${o[0]}"><b>${o[1]}</b><small>${o[2]}</small></button><button type="button" class="hint" data-hq="mil:${q.key}" data-hv="${o[0]}" aria-label="${o[1]}的影响">i</button></div>`).join('');
+            return `<div class="opts">${opts}</div><div class="extra"><label><input type="checkbox" data-milcu="${q.key}" ${custom ? 'checked' : ''}> 自定义数值</label>${custom ? `<label>${q.label} <input type="number" data-military="${q.key}" min="${q.min}" max="${q.max}" step="${q.step}" value="${v}" style="width:96px"></label>` : ''}</div><p class="wz-effect" data-mil-effect="${q.key}">${q.unit(v)} · ${comparison(q.key, v)}</p>`;
         });
-        return groups.map((g, n) => `<div class="q"><h4><em>${FIRST + n}</em>${g.title}</h4>${g.items.map(i => (g.items.length > 1 ? `<h5>${MQ[i].t}</h5>` : '') + controls[i]).join('')}</div>`).join('');
+        return groups.map((g, n) => `<div class="q" data-wiz-question="${FIRST + n}"><h4>${g.title}</h4>${g.items.map(i => (g.items.length > 1 ? `<h5>${MQ[i].t}</h5>` : '') + controls[i]).join('')}</div>`).join('');
     }
     // 返回 true 表示需要重绘
     function click(target: any, st: any) {
@@ -84,6 +97,9 @@
             try {
                 st.militaryRules = G.Military.validateRules({ ...rulesOf(st), [key]: Number(target.value) });
                 target.setCustomValidity('');
+                const effect = target.closest('.q')?.querySelector('[data-mil-effect="' + key + '"]');
+                const field = MQ.find(q => q.key === key);
+                if (effect && field) effect.textContent = field.unit(st.militaryRules[key]) + ' · ' + comparison(key, st.militaryRules[key]);
             }
             catch (error: any) {
                 target.setCustomValidity(error.message);
@@ -106,7 +122,10 @@
                 const q = MQ[j], opt = optOf(q, r[q.key]);
                 return opt < 0 ? '自定义' : q.o[opt][1];
             });
-            return { n: FIRST + i, t: g.title, b: choices.join(' · '), s: g.items.map(j => MQ[j].unit(r[MQ[j].key])).join(' · ') };
+            return { n: FIRST + i, t: g.title, b: choices.join(' · '), s: g.items.map(j => {
+                const q = MQ[j], value = r[q.key];
+                return q.unit(value) + ' · ' + comparison(q.key, value);
+            }).join(' ') };
         });
     }
     // 世界总结中的军事倾向
