@@ -54,6 +54,8 @@ site/engine/core/history/apply.js
 site/engine/core/toponymy.js
 site/engine/core/han-toponymy.js
 site/engine/core/phono-toponymy.js
+site/engine/core/anthroponymy.js
+site/engine/core/historical-names.js
 site/engine/core/naming.js
 site/engine/core/noise-core.js
 site/engine/globe/globe-bundle.js

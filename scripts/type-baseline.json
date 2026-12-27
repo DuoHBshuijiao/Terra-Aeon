@@ -124,7 +124,7 @@
       "arrayAny": 2
     },
     "src/sim/human-rules.ts": {
-      "colonAny": 51,
+      "colonAny": 48,
       "arrayAny": 1
     },
     "src/sim/ice-refuge.ts": {
@@ -340,7 +340,7 @@
       "asAny": 1
     },
     "src/society/culture-ext.ts": {
-      "colonAny": 29
+      "colonAny": 25
     },
     "src/society/history/administration.ts": {
       "colonAny": 48,

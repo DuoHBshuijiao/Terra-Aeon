@@ -1,0 +1,219 @@
+{
+    "spread": {"singleKeep": 74, "modifierKeep": 29, "reach": 74, "river": 1.78, "road": 1.34, "sea": 0.2, "rugged": 0.93, "dry": 0.82, "border": 0.46, "arrival": 1.37, "repeat": 1.55},
+    "id": "phono-savanna",
+    "familyTerm": "氏族",
+    "houseTerm": "河谷大族",
+    "regional": {
+        "districtCount": 5,
+        "cultureCount": 3,
+        "districtShare": 25,
+        "cultureShare": 14
+    },
+    "houses": {
+        "settlementYears": 45,
+        "seatYears": 24,
+        "legacyYears": 150,
+        "townWeight": 1,
+        "seatWeight": 3,
+        "share": {
+            "labor": 12,
+            "craft": 14,
+            "trade": 18,
+            "learned": 13,
+            "default": 14
+        }
+    },
+    "migration": {
+        "minimumPeople": 16,
+        "waveYears": 24,
+        "memoryYears": 165,
+        "fullSharePeople": 150,
+        "maxShare": 29,
+        "relayShare": 71,
+        "maxHops": 5
+    },
+    "districts": [
+        {
+            "roots": [
+                "bago",
+                "bama",
+                "beda",
+                "bela",
+                "boga",
+                "buna",
+                "bura",
+                "daga",
+                "dama"
+            ],
+            "families": [
+                "达加齐",
+                "巴拉",
+                "博里纳",
+                "贝马莫",
+                "萨比马",
+                "马利尼阿",
+                "梅鲁科",
+                "祖马扎"
+            ]
+        },
+        {
+            "roots": [
+                "dara",
+                "dila",
+                "duna",
+                "gala",
+                "gama",
+                "gira",
+                "gola",
+                "goma",
+                "kama"
+            ],
+            "families": [
+                "加拉齐",
+                "吉苏洛",
+                "卡努里纳",
+                "达加戈",
+                "格洛齐阿",
+                "诺罗莫",
+                "扎加瓦扎",
+                "穆科巴"
+            ]
+        },
+        {
+            "roots": [
+                "kasa",
+                "keba",
+                "kemi",
+                "koba",
+                "koma",
+                "kula",
+                "lira",
+                "lona",
+                "luba",
+                "maba"
+            ],
+            "families": [
+                "科莫洛",
+                "库巴比阿",
+                "利佐拉",
+                "克拉尼",
+                "卢巴戈",
+                "洛齐巴",
+                "卡格拉马",
+                "马库阿科"
+            ]
+        },
+        {
+            "roots": [
+                "mala",
+                "mela",
+                "mora",
+                "muna",
+                "nago",
+                "nala",
+                "naza",
+                "nema",
+                "nuba"
+            ],
+            "families": [
+                "努巴瓦",
+                "莫西纳",
+                "内布莫",
+                "纳迪尼",
+                "梅鲁齐阿",
+                "穆科扎",
+                "雷卡齐",
+                "拉穆洛"
+            ]
+        },
+        {
+            "roots": [
+                "paga",
+                "palo",
+                "pela",
+                "pira",
+                "raga",
+                "rago",
+                "sana",
+                "sava",
+                "sima"
+            ],
+            "families": [
+                "帕雷库阿",
+                "萨比扎",
+                "基格齐尼",
+                "索加瓦",
+                "韦扎洛",
+                "佐博纳",
+                "普罗拉",
+                "泽拉莫"
+            ]
+        },
+        {
+            "roots": [
+                "somo",
+                "sula",
+                "sura",
+                "vema",
+                "vuma",
+                "zalu",
+                "zema",
+                "ziba",
+                "zova",
+                "zumo"
+            ],
+            "families": [
+                "乌科马",
+                "索科巴",
+                "泽拉瓦",
+                "韦扎",
+                "扎加瓦齐",
+                "祖马洛",
+                "佐博戈",
+                "里马比阿"
+            ]
+        }
+    ],
+    "civilizations": [
+        [
+            "塞加莫",
+            "瓦多戈",
+            "莱马比阿",
+            "多拉洛",
+            "莫西马",
+            "雷卡纳",
+            "洛齐",
+            "库巴"
+        ],
+        [
+            "吉苏齐",
+            "里马纳",
+            "多拉尼",
+            "科拉比阿",
+            "塞加马",
+            "帕雷扎",
+            "克拉巴",
+            "乌科戈"
+        ],
+        [
+            "诺罗巴",
+            "巴拉马",
+            "莱马齐",
+            "格洛拉",
+            "普罗扎",
+            "拉穆尼",
+            "纳迪库阿",
+            "博里洛"
+        ],
+        [
+            "基格齐戈",
+            "加尼库阿",
+            "利佐尼",
+            "内布瓦",
+            "瓦多马",
+            "贝马科",
+            "努巴齐",
+            "卢巴莫"
+        ]
+    ]
+}

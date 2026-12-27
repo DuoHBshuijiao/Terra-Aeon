@@ -1,0 +1,218 @@
+{
+    "spread": {"singleKeep": 72, "modifierKeep": 30, "reach": 78, "river": 1.55, "road": 1.36, "sea": 0.31, "rugged": 1, "dry": 1, "border": 0.34, "arrival": 1.31, "repeat": 1.46},
+    "id": "phono-slavic",
+    "familyTerm": "姓氏",
+    "houseTerm": "地方世家",
+    "regional": {
+        "districtCount": 5,
+        "cultureCount": 3,
+        "districtShare": 24,
+        "cultureShare": 12
+    },
+    "houses": {
+        "settlementYears": 60,
+        "seatYears": 28,
+        "legacyYears": 165,
+        "townWeight": 3,
+        "seatWeight": 4,
+        "share": {
+            "labor": 8,
+            "craft": 11,
+            "trade": 14,
+            "learned": 19,
+            "default": 13
+        }
+    },
+    "migration": {
+        "minimumPeople": 24,
+        "waveYears": 26,
+        "memoryYears": 180,
+        "fullSharePeople": 220,
+        "maxShare": 25,
+        "relayShare": 61,
+        "maxHops": 4
+    },
+    "districts": [
+        {
+            "roots": [
+                "belo",
+                "bere",
+                "beza",
+                "bisa",
+                "bor",
+                "brdo",
+                "bura",
+                "dol",
+                "dubr"
+            ],
+            "families": [
+                "贝莱夫",
+                "博吉",
+                "杜布斯基",
+                "格莱宾",
+                "莱贝丁",
+                "斯塔宁",
+                "沃林",
+                "兹拉廷"
+            ]
+        },
+        {
+            "roots": [
+                "glin",
+                "goro",
+                "kam",
+                "koba",
+                "kosa",
+                "kras",
+                "kula",
+                "lesa",
+                "liba"
+            ],
+            "families": [
+                "科佐夫",
+                "戈林",
+                "卡利宁",
+                "利佩夫斯基",
+                "马尔金",
+                "帕温",
+                "古辛",
+                "库兹诺夫"
+            ]
+        },
+        {
+            "roots": [
+                "luga",
+                "mir",
+                "moga",
+                "mora",
+                "mura",
+                "nema",
+                "niva",
+                "novo",
+                "osta"
+            ],
+            "families": [
+                "尼科洛夫",
+                "米勒斯基",
+                "诺温",
+                "德拉吉",
+                "奥尔林",
+                "达宁",
+                "拉丁",
+                "塞明"
+            ]
+        },
+        {
+            "roots": [
+                "palo",
+                "pesk",
+                "plav",
+                "pol",
+                "pril",
+                "rada",
+                "rav",
+                "rega",
+                "ruda"
+            ],
+            "families": [
+                "鲁德夫",
+                "波拉宁",
+                "罗格斯基",
+                "佩特林",
+                "塔拉辛",
+                "特雷金",
+                "雷克夫",
+                "索罗金"
+            ]
+        },
+        {
+            "roots": [
+                "rula",
+                "sade",
+                "selo",
+                "skal",
+                "slav",
+                "sogo",
+                "sola",
+                "sosa",
+                "stola"
+            ],
+            "families": [
+                "塞姆斯基",
+                "韦特罗夫",
+                "佐尔宁",
+                "索科林",
+                "杜宾",
+                "梅德韦丁",
+                "莫罗齐恩",
+                "鲁德斯基"
+            ]
+        },
+        {
+            "roots": [
+                "turo",
+                "tver",
+                "visk",
+                "voda",
+                "volo",
+                "vuk",
+                "zali",
+                "zara",
+                "zima",
+                "zora"
+            ],
+            "families": [
+                "图林",
+                "沃罗斯基",
+                "佐尔内夫",
+                "巴拉宁",
+                "提廷",
+                "夫拉辛",
+                "贝雷齐恩",
+                "罗吉"
+            ]
+        }
+    ],
+    "civilizations": [
+        [
+            "克拉塞夫",
+            "伊凡斯基",
+            "阿恩托宁",
+            "韦特林",
+            "科齐恩",
+            "卡尔平",
+            "戈雷夫",
+            "斯内吉"
+        ],
+        [
+            "丹斯基",
+            "梅勒内夫",
+            "马利宁",
+            "尼科林",
+            "博里辛",
+            "利平",
+            "图雷夫",
+            "戈卢宾"
+        ],
+        [
+            "佩特罗夫",
+            "达宁斯基",
+            "库兹宁",
+            "巴拉斯基",
+            "夫拉塞夫",
+            "莱斯诺夫",
+            "提托夫",
+            "马卡林"
+        ],
+        [
+            "莫罗佐夫",
+            "诺夫斯基",
+            "米林斯基",
+            "塔拉塞夫",
+            "斯特帕宁",
+            "雷克斯基",
+            "伊瓦诺夫",
+            "特雷科夫"
+        ]
+    ]
+}

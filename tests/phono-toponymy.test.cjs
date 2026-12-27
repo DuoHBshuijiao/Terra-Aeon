@@ -24,13 +24,18 @@ function engine() {
 const { g, original } = engine();
 const phono = g.PhonoToponymy;
 
-test('海岭表音语注册为 phonographic + optIn，默认 32 库顺序不变且通过校验', () => {
+test('默认启用汉语和全部表音库，原版保留 32 库顺序', () => {
     const provider = g.Toponymy.get('phono-maritime');
     assert.ok(provider);
     assert.equal(provider.mode, 'phonographic');
-    assert.equal(g.Toponymy.isOptIn('phono-maritime'), true);
+    assert.equal(g.Toponymy.isOptIn('phono-maritime'), false);
     assert.deepEqual(
         g.NameGen.libraries({}).map((l) => l.id),
+        g.Toponymy.list().map((l) => l.id)
+    );
+    assert.deepEqual(g.NameGen.builtinIds(true), original);
+    assert.deepEqual(
+        g.NameGen.libraries({ histV: 9 }).map((l) => l.id),
         original
     );
     const lib = g.CULTURE_LIBRARIES.find((l) => l.id === 'phono-maritime');
@@ -139,7 +144,7 @@ test('PhonoEngine 全部 11 套模板语系（加 han-classical 共 12 原型）
         const provider = g.Toponymy.get(id);
         assert.ok(provider, id);
         assert.equal(provider.mode, 'phonographic');
-        assert.equal(g.Toponymy.isOptIn(id), true);
+        assert.equal(g.Toponymy.isOptIn(id), false);
         const lib = g.CULTURE_LIBRARIES.find((l) => l.id === id);
         assert.ok(lib, id);
         g.HumanRules.validateLibrary(JSON.parse(JSON.stringify(lib)), 'culture');

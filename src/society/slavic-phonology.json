@@ -1,0 +1,568 @@
+{
+    "id": "phono-slavic",
+    "label": "林原长辅音",
+    "society": {
+        "model": "realistic-03",
+        "family": "slavic",
+        "given": [
+            "mir",
+            "slav",
+            "dan",
+            "ko",
+            "ena",
+            "bor"
+        ],
+        "houses": [
+            "ov",
+            "in",
+            "ski",
+            "ev"
+        ]
+    },
+    "category": "agrarian",
+    "consonants": "ptkbdgmnrlsvz",
+    "codas": [
+        "v",
+        "k",
+        "n",
+        "r",
+        "l",
+        "s",
+        "m",
+        "d"
+    ],
+    "roots": [
+        {
+            "raw": "voda",
+            "cat": "water"
+        },
+        {
+            "raw": "reka",
+            "cat": "water"
+        },
+        {
+            "raw": "bisa",
+            "cat": "water"
+        },
+        {
+            "raw": "nema",
+            "cat": "water"
+        },
+        {
+            "raw": "luga",
+            "cat": "water"
+        },
+        {
+            "raw": "moka",
+            "cat": "water"
+        },
+        {
+            "raw": "rula",
+            "cat": "water"
+        },
+        {
+            "raw": "plav",
+            "cat": "water"
+        },
+        {
+            "raw": "mora",
+            "cat": "coast"
+        },
+        {
+            "raw": "bura",
+            "cat": "coast"
+        },
+        {
+            "raw": "zali",
+            "cat": "coast"
+        },
+        {
+            "raw": "kosa",
+            "cat": "coast"
+        },
+        {
+            "raw": "bere",
+            "cat": "coast"
+        },
+        {
+            "raw": "osta",
+            "cat": "coast"
+        },
+        {
+            "raw": "sola",
+            "cat": "coast"
+        },
+        {
+            "raw": "pril",
+            "cat": "coast"
+        },
+        {
+            "raw": "goro",
+            "cat": "hill"
+        },
+        {
+            "raw": "kras",
+            "cat": "hill"
+        },
+        {
+            "raw": "zora",
+            "cat": "hill"
+        },
+        {
+            "raw": "zima",
+            "cat": "hill"
+        },
+        {
+            "raw": "visk",
+            "cat": "hill"
+        },
+        {
+            "raw": "kopa",
+            "cat": "hill"
+        },
+        {
+            "raw": "brdo",
+            "cat": "hill"
+        },
+        {
+            "raw": "stola",
+            "cat": "hill"
+        },
+        {
+            "raw": "kam",
+            "cat": "stone"
+        },
+        {
+            "raw": "tver",
+            "cat": "stone"
+        },
+        {
+            "raw": "kula",
+            "cat": "stone"
+        },
+        {
+            "raw": "ruda",
+            "cat": "stone"
+        },
+        {
+            "raw": "pesk",
+            "cat": "stone"
+        },
+        {
+            "raw": "skal",
+            "cat": "stone"
+        },
+        {
+            "raw": "glin",
+            "cat": "stone"
+        },
+        {
+            "raw": "mura",
+            "cat": "stone"
+        },
+        {
+            "raw": "lesa",
+            "cat": "wood"
+        },
+        {
+            "raw": "volo",
+            "cat": "wood"
+        },
+        {
+            "raw": "palo",
+            "cat": "wood"
+        },
+        {
+            "raw": "dubr",
+            "cat": "wood"
+        },
+        {
+            "raw": "bor",
+            "cat": "wood"
+        },
+        {
+            "raw": "beza",
+            "cat": "wood"
+        },
+        {
+            "raw": "sosa",
+            "cat": "wood"
+        },
+        {
+            "raw": "lipa",
+            "cat": "wood"
+        },
+        {
+            "raw": "belo",
+            "cat": "plain"
+        },
+        {
+            "raw": "selo",
+            "cat": "plain"
+        },
+        {
+            "raw": "pol",
+            "cat": "plain"
+        },
+        {
+            "raw": "niva",
+            "cat": "plain"
+        },
+        {
+            "raw": "dol",
+            "cat": "plain"
+        },
+        {
+            "raw": "rav",
+            "cat": "plain"
+        },
+        {
+            "raw": "luka",
+            "cat": "plain"
+        },
+        {
+            "raw": "sade",
+            "cat": "plain"
+        },
+        {
+            "raw": "novo",
+            "cat": "clan"
+        },
+        {
+            "raw": "soko",
+            "cat": "clan"
+        },
+        {
+            "raw": "vuk",
+            "cat": "clan"
+        },
+        {
+            "raw": "mir",
+            "cat": "clan"
+        },
+        {
+            "raw": "rada",
+            "cat": "clan"
+        },
+        {
+            "raw": "slav",
+            "cat": "clan"
+        },
+        {
+            "raw": "zara",
+            "cat": "clan"
+        },
+        {
+            "raw": "turo",
+            "cat": "clan"
+        }
+    ],
+    "suffixes": {
+        "city": [
+            "ov",
+            "ka",
+            "sk",
+            "no",
+            "in",
+            "grad",
+            "an"
+        ],
+        "water": [
+            "ka",
+            "ov",
+            "na",
+            "in"
+        ],
+        "coast": [
+            "sk",
+            "ov",
+            "va",
+            "in"
+        ],
+        "hill": [
+            "gor",
+            "ov",
+            "ka",
+            "in"
+        ],
+        "plain": [
+            "ov",
+            "no",
+            "sk",
+            "in"
+        ],
+        "wood": [
+            "les",
+            "ka",
+            "ov",
+            "no"
+        ],
+        "state": [
+            "ia",
+            "ov",
+            "sk",
+            "an"
+        ],
+        "province": [
+            "ov",
+            "sk",
+            "ka",
+            "no"
+        ],
+        "river": [
+            "ka",
+            "na",
+            "ra",
+            "ov",
+            "in"
+        ],
+        "mountain": [
+            "gor",
+            "ka",
+            "ta",
+            "ov",
+            "sk"
+        ],
+        "lake": [
+            "ov",
+            "no",
+            "ka",
+            "na"
+        ],
+        "sea": [
+            "mor",
+            "ov",
+            "sk"
+        ]
+    },
+    "hybridSuffixes": [
+        "ov",
+        "ka",
+        "sk",
+        "grad"
+    ],
+    "cvMap": {
+        "pa": "帕",
+        "pe": "佩",
+        "pi": "皮",
+        "po": "波",
+        "pu": "普",
+        "ta": "塔",
+        "te": "特",
+        "ti": "提",
+        "to": "托",
+        "tu": "图",
+        "ka": "卡",
+        "ke": "克",
+        "ki": "基",
+        "ko": "科",
+        "ku": "库",
+        "ba": "巴",
+        "be": "贝",
+        "bi": "比",
+        "bo": "博",
+        "bu": "布",
+        "da": "达",
+        "de": "德",
+        "di": "迪",
+        "do": "多",
+        "du": "杜",
+        "ga": "加",
+        "ge": "格",
+        "gi": "吉",
+        "go": "戈",
+        "gu": "古",
+        "ma": "马",
+        "me": "梅",
+        "mi": "米",
+        "mo": "莫",
+        "mu": "穆",
+        "na": "纳",
+        "ne": "内",
+        "ni": "尼",
+        "no": "诺",
+        "nu": "努",
+        "ra": "拉",
+        "re": "雷",
+        "ri": "里",
+        "ro": "罗",
+        "ru": "鲁",
+        "la": "拉",
+        "le": "莱",
+        "li": "利",
+        "lo": "洛",
+        "lu": "卢",
+        "sa": "萨",
+        "se": "塞",
+        "si": "西",
+        "so": "索",
+        "su": "苏",
+        "va": "瓦",
+        "ve": "韦",
+        "vi": "维",
+        "vo": "沃",
+        "vu": "乌",
+        "za": "扎",
+        "ze": "泽",
+        "zi": "齐",
+        "zo": "佐",
+        "zu": "祖"
+    },
+    "cvnMap": {
+        "pan": "潘",
+        "tan": "坦",
+        "kan": "坎",
+        "ban": "班",
+        "dan": "丹",
+        "gan": "甘",
+        "man": "曼",
+        "nan": "南",
+        "ran": "拉",
+        "lan": "拉",
+        "san": "桑",
+        "van": "凡",
+        "fan": "凡",
+        "pen": "彭",
+        "ten": "滕",
+        "ken": "肯",
+        "ben": "本",
+        "den": "登",
+        "gen": "根",
+        "men": "门",
+        "nen": "内",
+        "ren": "伦",
+        "len": "伦",
+        "sen": "森",
+        "ven": "文",
+        "fen": "芬",
+        "pin": "平",
+        "tin": "廷",
+        "kin": "金",
+        "bin": "宾",
+        "din": "丁",
+        "gin": "吉",
+        "min": "明",
+        "nin": "宁",
+        "rin": "林",
+        "lin": "林",
+        "sin": "辛",
+        "vin": "温",
+        "fin": "芬",
+        "pon": "蓬",
+        "ton": "通",
+        "kon": "孔",
+        "bon": "邦",
+        "don": "顿",
+        "gon": "贡",
+        "mon": "蒙",
+        "non": "农",
+        "ron": "罗",
+        "lon": "洛",
+        "son": "松",
+        "von": "翁",
+        "fon": "丰",
+        "pun": "蓬",
+        "tun": "通",
+        "kun": "昆",
+        "bun": "本",
+        "dun": "顿",
+        "gun": "贡",
+        "mun": "蒙",
+        "nun": "农",
+        "run": "伦",
+        "lun": "伦",
+        "sun": "松",
+        "vun": "文",
+        "fun": "丰"
+    },
+    "codaMap": {
+        "v": "夫",
+        "k": "克",
+        "n": "恩",
+        "r": "尔",
+        "l": "勒",
+        "s": "斯",
+        "m": "姆",
+        "b": "布",
+        "g": "格",
+        "p": "普",
+        "d": "德",
+        "t": "特"
+    },
+    "deny": [
+        "莫斯",
+        "基辅",
+        "华沙",
+        "布拉",
+        "贝尔",
+        "波兰",
+        "俄罗",
+        "乌克",
+        "捷克",
+        "斯洛",
+        "保加",
+        "塞维",
+        "克罗",
+        "波黑",
+        "马其",
+        "白俄",
+        "明斯",
+        "索菲",
+        "萨格",
+        "克拉",
+        "诺夫",
+        "顿涅",
+        "伏尔",
+        "多瑙",
+        "米尔"
+    ],
+    "salt": 617,
+    "links": {
+        "sounds": {
+            "斯基": "ski",
+            "诺夫": "nov",
+            "维奇": "viki",
+            "格勒": "gle",
+            "斯克": "sk",
+            "沃": "vo",
+            "耶夫": "ev",
+            "因": "in",
+            "科": "ko",
+            "伊克": "ik",
+            "奥夫": "ov",
+            "维尔": "vir"
+        },
+        "near": [
+            "里利",
+            "奇齐",
+            "格戈",
+            "罗洛",
+            "鲁卢",
+            "克科",
+            "基吉"
+        ],
+        "family": {
+            "homeShare": 63,
+            "preferredLength": 5,
+            "branches": [
+                "耶夫",
+                "因",
+                "科",
+                "伊克",
+                "奥夫",
+                "维尔"
+            ],
+            "avoid": [
+                "斯克斯基",
+                "夫诺夫",
+                "斯基斯基",
+                "斯克维奇"
+            ]
+        }
+    },
+    "voicing": {
+        "p": "b",
+        "t": "d",
+        "k": "g"
+    }
+}

@@ -1,0 +1,541 @@
+{
+    "id": "phono-celtic",
+    "label": "雾岭古音系",
+    "society": {
+        "model": "realistic-09",
+        "family": "celtic",
+        "given": [
+            "an",
+            "ed",
+            "rin",
+            "en",
+            "ael",
+            "i"
+        ],
+        "houses": [
+            "ag",
+            "aid",
+            "on",
+            "in"
+        ]
+    },
+    "category": "highland",
+    "consonants": "ptkbdgmnrlsvh",
+    "codas": [
+        "n",
+        "r",
+        "l",
+        "s",
+        "g",
+        "d",
+        "t",
+        "k",
+        "m"
+    ],
+    "roots": [
+        {
+            "raw": "glen",
+            "cat": "water"
+        },
+        {
+            "raw": "tarn",
+            "cat": "water"
+        },
+        {
+            "raw": "lin",
+            "cat": "water"
+        },
+        {
+            "raw": "avon",
+            "cat": "water"
+        },
+        {
+            "raw": "dubr",
+            "cat": "water"
+        },
+        {
+            "raw": "sela",
+            "cat": "water"
+        },
+        {
+            "raw": "inber",
+            "cat": "water"
+        },
+        {
+            "raw": "naut",
+            "cat": "water"
+        },
+        {
+            "raw": "aber",
+            "cat": "coast"
+        },
+        {
+            "raw": "mora",
+            "cat": "coast"
+        },
+        {
+            "raw": "ros",
+            "cat": "coast"
+        },
+        {
+            "raw": "kove",
+            "cat": "coast"
+        },
+        {
+            "raw": "pors",
+            "cat": "coast"
+        },
+        {
+            "raw": "sair",
+            "cat": "coast"
+        },
+        {
+            "raw": "trai",
+            "cat": "coast"
+        },
+        {
+            "raw": "hava",
+            "cat": "coast"
+        },
+        {
+            "raw": "dun",
+            "cat": "hill"
+        },
+        {
+            "raw": "bren",
+            "cat": "hill"
+        },
+        {
+            "raw": "pen",
+            "cat": "hill"
+        },
+        {
+            "raw": "ard",
+            "cat": "hill"
+        },
+        {
+            "raw": "brig",
+            "cat": "hill"
+        },
+        {
+            "raw": "tor",
+            "cat": "hill"
+        },
+        {
+            "raw": "muli",
+            "cat": "hill"
+        },
+        {
+            "raw": "kraig",
+            "cat": "hill"
+        },
+        {
+            "raw": "karn",
+            "cat": "stone"
+        },
+        {
+            "raw": "kreg",
+            "cat": "stone"
+        },
+        {
+            "raw": "tar",
+            "cat": "stone"
+        },
+        {
+            "raw": "maen",
+            "cat": "stone"
+        },
+        {
+            "raw": "slig",
+            "cat": "stone"
+        },
+        {
+            "raw": "galt",
+            "cat": "stone"
+        },
+        {
+            "raw": "benk",
+            "cat": "stone"
+        },
+        {
+            "raw": "dras",
+            "cat": "stone"
+        },
+        {
+            "raw": "kila",
+            "cat": "wood"
+        },
+        {
+            "raw": "der",
+            "cat": "wood"
+        },
+        {
+            "raw": "nema",
+            "cat": "wood"
+        },
+        {
+            "raw": "vera",
+            "cat": "wood"
+        },
+        {
+            "raw": "koil",
+            "cat": "wood"
+        },
+        {
+            "raw": "beir",
+            "cat": "wood"
+        },
+        {
+            "raw": "huld",
+            "cat": "wood"
+        },
+        {
+            "raw": "salg",
+            "cat": "wood"
+        },
+        {
+            "raw": "bal",
+            "cat": "plain"
+        },
+        {
+            "raw": "loma",
+            "cat": "plain"
+        },
+        {
+            "raw": "pira",
+            "cat": "plain"
+        },
+        {
+            "raw": "mag",
+            "cat": "plain"
+        },
+        {
+            "raw": "lan",
+            "cat": "plain"
+        },
+        {
+            "raw": "rat",
+            "cat": "plain"
+        },
+        {
+            "raw": "tre",
+            "cat": "plain"
+        },
+        {
+            "raw": "gven",
+            "cat": "plain"
+        },
+        {
+            "raw": "kora",
+            "cat": "clan"
+        },
+        {
+            "raw": "bela",
+            "cat": "clan"
+        },
+        {
+            "raw": "gala",
+            "cat": "clan"
+        },
+        {
+            "raw": "eog",
+            "cat": "clan"
+        },
+        {
+            "raw": "rhid",
+            "cat": "clan"
+        },
+        {
+            "raw": "mabon",
+            "cat": "clan"
+        },
+        {
+            "raw": "talg",
+            "cat": "clan"
+        },
+        {
+            "raw": "dara",
+            "cat": "clan"
+        }
+    ],
+    "suffixes": {
+        "city": [
+            "dun",
+            "kil",
+            "ber",
+            "en",
+            "or",
+            "kon",
+            "ros"
+        ],
+        "water": [
+            "lin",
+            "ber",
+            "en",
+            "ar"
+        ],
+        "coast": [
+            "mor",
+            "ros",
+            "ar",
+            "dun"
+        ],
+        "hill": [
+            "dun",
+            "pen",
+            "kar",
+            "tor"
+        ],
+        "plain": [
+            "bal",
+            "en",
+            "an",
+            "mag"
+        ],
+        "wood": [
+            "kil",
+            "der",
+            "en",
+            "nem"
+        ],
+        "state": [
+            "ia",
+            "an",
+            "or",
+            "is",
+            "kon"
+        ],
+        "province": [
+            "en",
+            "ar",
+            "al",
+            "os",
+            "kon"
+        ],
+        "river": [
+            "ar",
+            "in",
+            "el",
+            "or"
+        ],
+        "mountain": [
+            "pen",
+            "kar",
+            "dun",
+            "tor"
+        ],
+        "lake": [
+            "lin",
+            "na",
+            "ma",
+            "or"
+        ],
+        "sea": [
+            "mor",
+            "ar",
+            "in"
+        ]
+    },
+    "hybridSuffixes": [
+        "dun",
+        "kil",
+        "ber",
+        "pen"
+    ],
+    "cvMap": {
+        "pa": "帕",
+        "pe": "佩",
+        "pi": "皮",
+        "po": "波",
+        "pu": "普",
+        "ta": "塔",
+        "te": "特",
+        "ti": "提",
+        "to": "托",
+        "tu": "图",
+        "ka": "卡",
+        "ke": "克",
+        "ki": "基",
+        "ko": "科",
+        "ku": "库",
+        "ba": "巴",
+        "be": "贝",
+        "bi": "比",
+        "bo": "博",
+        "bu": "布",
+        "da": "达",
+        "de": "德",
+        "di": "迪",
+        "do": "多",
+        "du": "杜",
+        "ga": "加",
+        "ge": "格",
+        "gi": "吉",
+        "go": "戈",
+        "gu": "古",
+        "ma": "马",
+        "me": "梅",
+        "mi": "米",
+        "mo": "莫",
+        "mu": "穆",
+        "na": "纳",
+        "ne": "内",
+        "ni": "尼",
+        "no": "诺",
+        "nu": "努",
+        "ra": "拉",
+        "re": "雷",
+        "ri": "里",
+        "ro": "罗",
+        "ru": "鲁",
+        "la": "拉",
+        "le": "莱",
+        "li": "利",
+        "lo": "洛",
+        "lu": "卢",
+        "sa": "萨",
+        "se": "塞",
+        "si": "西",
+        "so": "索",
+        "su": "苏",
+        "va": "瓦",
+        "ve": "韦",
+        "vi": "维",
+        "vo": "沃",
+        "vu": "乌",
+        "ha": "哈",
+        "he": "赫",
+        "hi": "希",
+        "ho": "霍",
+        "hu": "胡"
+    },
+    "cvnMap": {
+        "pan": "潘",
+        "tan": "坦",
+        "kan": "坎",
+        "ban": "班",
+        "dan": "丹",
+        "gan": "甘",
+        "man": "曼",
+        "nan": "南",
+        "ran": "拉",
+        "lan": "拉",
+        "san": "桑",
+        "van": "凡",
+        "fan": "凡",
+        "pen": "彭",
+        "ten": "滕",
+        "ken": "肯",
+        "ben": "本",
+        "den": "登",
+        "gen": "根",
+        "men": "门",
+        "nen": "内",
+        "ren": "伦",
+        "len": "伦",
+        "sen": "森",
+        "ven": "文",
+        "fen": "芬",
+        "pin": "平",
+        "tin": "廷",
+        "kin": "金",
+        "bin": "宾",
+        "din": "丁",
+        "gin": "吉",
+        "min": "明",
+        "nin": "宁",
+        "rin": "林",
+        "lin": "林",
+        "sin": "辛",
+        "vin": "温",
+        "fin": "芬",
+        "pon": "蓬",
+        "ton": "通",
+        "kon": "孔",
+        "bon": "邦",
+        "don": "顿",
+        "gon": "贡",
+        "mon": "蒙",
+        "non": "农",
+        "ron": "罗",
+        "lon": "洛",
+        "son": "松",
+        "von": "翁",
+        "fon": "丰",
+        "pun": "蓬",
+        "tun": "通",
+        "kun": "昆",
+        "bun": "本",
+        "dun": "顿",
+        "gun": "贡",
+        "mun": "蒙",
+        "nun": "农",
+        "run": "伦",
+        "lun": "伦",
+        "sun": "松",
+        "vun": "文",
+        "fun": "丰"
+    },
+    "codaMap": {
+        "n": "恩",
+        "r": "尔",
+        "l": "勒",
+        "s": "斯",
+        "g": "格",
+        "d": "德",
+        "t": "特",
+        "k": "克",
+        "m": "姆",
+        "b": "布"
+    },
+    "deny": [
+        "都柏",
+        "爱丁",
+        "加的",
+        "高卢",
+        "格拉",
+        "贝尔",
+        "加利"
+    ],
+    "salt": 733,
+    "links": {
+        "sounds": {
+            "奥": "o",
+            "堡": null,
+            "邓": "dun",
+            "谷": null,
+            "安": "an",
+            "艾德": "aid",
+            "奥克": "ok",
+            "恩": "en",
+            "阿格": "ag",
+            "埃尔": "er"
+        },
+        "near": [
+            "里利",
+            "罗洛",
+            "格戈",
+            "鲁卢",
+            "克科",
+            "登邓",
+            "古谷"
+        ],
+        "family": {
+            "homeShare": 63,
+            "preferredLength": 4,
+            "branches": [
+                "安",
+                "艾德",
+                "奥克",
+                "恩",
+                "阿格",
+                "埃尔"
+            ]
+        }
+    },
+    "voicing": {
+        "p": "b",
+        "t": "d",
+        "k": "g"
+    }
+}

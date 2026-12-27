@@ -1,0 +1,215 @@
+{
+    "spread": {"singleKeep": 50, "modifierKeep": 22, "reach": 56, "river": 1.17, "road": 1.22, "sea": 0.55, "rugged": 1.45, "dry": 1.25, "border": 0.19, "arrival": 1.25, "repeat": 1.55},
+    "id": "phono-celtic",
+    "familyTerm": "氏族",
+    "houseTerm": "古老氏族",
+    "regional": {
+        "districtCount": 3,
+        "cultureCount": 3,
+        "districtShare": 29,
+        "cultureShare": 11
+    },
+    "houses": {
+        "settlementYears": 70,
+        "seatYears": 22,
+        "legacyYears": 220,
+        "townWeight": 2,
+        "seatWeight": 4,
+        "share": {
+            "labor": 13,
+            "craft": 12,
+            "trade": 14,
+            "learned": 17,
+            "default": 14
+        }
+    },
+    "migration": {
+        "minimumPeople": 15,
+        "waveYears": 28,
+        "memoryYears": 225,
+        "fullSharePeople": 150,
+        "maxShare": 23,
+        "relayShare": 72,
+        "maxHops": 5
+    },
+    "districts": [
+        {
+            "roots": [
+                "aber",
+                "ard",
+                "avon",
+                "bal",
+                "beir",
+                "bela",
+                "benk",
+                "bren"
+            ],
+            "families": [
+                "阿勒博尔",
+                "贝洛克",
+                "巴拉",
+                "布雷阿宁",
+                "内洛",
+                "洛肯",
+                "马拉格",
+                "卡伊拉勒"
+            ]
+        },
+        {
+            "roots": [
+                "brig",
+                "dara",
+                "der",
+                "dras",
+                "dubr",
+                "eog",
+                "gala",
+                "galt",
+                "glen"
+            ],
+            "families": [
+                "杜格阿恩",
+                "德拉索克",
+                "埃伊伦",
+                "达拉伊德",
+                "加勒瓦格",
+                "格莱尼勒",
+                "特雷文",
+                "哈勒坎"
+            ]
+        },
+        {
+            "roots": [
+                "gven",
+                "hava",
+                "huld",
+                "inber",
+                "karn",
+                "kila",
+                "koil",
+                "kora",
+                "kove"
+            ],
+            "families": [
+                "基拉克",
+                "伊尼拉勒",
+                "金特尔",
+                "科勒丁",
+                "卡姆巴格",
+                "利内阿恩",
+                "斯克洛",
+                "蒙坦"
+            ]
+        },
+        {
+            "roots": [
+                "kraig",
+                "kreg",
+                "loma",
+                "mabon",
+                "maen",
+                "mag",
+                "mora",
+                "muli"
+            ],
+            "families": [
+                "穆拉格",
+                "莫尔尼克",
+                "马利勒",
+                "洛梅尔",
+                "韦尔内",
+                "蒙通",
+                "博伊洛",
+                "莱纳伊恩"
+            ]
+        },
+        {
+            "roots": [
+                "naut",
+                "nema",
+                "pira",
+                "pors",
+                "rat",
+                "rhid",
+                "ros",
+                "sair",
+                "salg"
+            ],
+            "families": [
+                "罗松",
+                "内拉克",
+                "克里科尔",
+                "肯登",
+                "多勒瓦格",
+                "戈尔丹",
+                "里阿达勒",
+                "赫夫南"
+            ]
+        },
+        {
+            "roots": [
+                "sela",
+                "slig",
+                "talg",
+                "tar",
+                "tarn",
+                "tor",
+                "trai",
+                "tre",
+                "vera"
+            ],
+            "families": [
+                "塔勒贡",
+                "斯利吉勒",
+                "特雷瓦克",
+                "佩南",
+                "韦尔宁",
+                "达洛",
+                "金通",
+                "罗萨伊尔"
+            ]
+        }
+    ],
+    "civilizations": [
+        [
+            "克洛尔",
+            "杜吉克",
+            "埃伊罗",
+            "多勒翁",
+            "伊尼拉",
+            "里阿达格",
+            "肯迪勒",
+            "德鲁蒙"
+        ],
+        [
+            "布拉南",
+            "穆拉伊尔",
+            "塔勒吉勒",
+            "莫尔农",
+            "巴拉伊德",
+            "哈勒金",
+            "阿尔甘",
+            "赫夫纳克"
+        ],
+        [
+            "贝拉勒",
+            "加勒瓦克",
+            "佩宁",
+            "基拉伊恩",
+            "利农",
+            "莱纳伊尔",
+            "科勒达格",
+            "博伊林"
+        ],
+        [
+            "格莱尼克",
+            "戈尔德尔",
+            "阿尔吉",
+            "罗萨伊德",
+            "穆雷阿恩",
+            "达林",
+            "马埃内",
+            "布伦金"
+        ]
+    ]
+}

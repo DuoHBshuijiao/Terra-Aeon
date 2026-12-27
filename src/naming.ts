@@ -33,6 +33,7 @@ interface NameLib {
 }
 
 interface NameGenConfig {
+    histV?: number;
     cultureSelection?: string[];
     customLibraries?: CultureLibraryInput[];
 }
@@ -44,12 +45,13 @@ interface NameCulture {
     subsistence?: string;
 }
 
-type NameDraw = (lib: NameLib, key: string, suffixHint?: string) => string;
+type NameDraw = (lib: NameLib, key: string, suffixHint?: string, neighbors?: readonly string[]) => string;
 type NameKind = 'state' | 'prov' | 'city' | 'fort' | 'other';
 type NameRng = () => number;
 
 interface NameOpt {
     listExhausted?: boolean;
+    neighbors?: readonly string[] | undefined;
     suffix?: string;
     maxLen?: number;
 }
@@ -71,7 +73,9 @@ interface NameGenApi {
     fort(lib: NameLib, used: Set<string>, rnd: NameRng): string;
     endings(lib: NameLib): NameEndings;
     libraries(cfg: NameGenConfig): NormalizedLibrary[];
+    builtinIds(original?: boolean): string[];
     draftLibrary(culture: NameCulture, libs: CultureLibraryInput[], seed: number): CultureLibraryInput;
+    stateIndex(list: string[], start: number, used: Set<string>, neighbors: readonly string[]): number;
     drawer(usedNames: Set<string>, nr: NameRng): NameDraw;
     shortDraw(draw: NameDraw, lib: NameLib, key: string, max: number): string;
     languageName(lib: NameLib, draw: NameDraw, used: Set<string>, random: NameRng): string;
@@ -88,17 +92,27 @@ interface NameGenScope {
 
 (function (G: NameGenScope) {
     'use strict';
+    // 只在没有明确选择时套用预设。未加载扩展脚本的轻量入口仍可使用原版。
+    function builtinIds(original = false): string[] {
+        const all = G.CULTURE_LIBRARIES || [];
+        const selected = all.filter((lib) => original ? !G.Toponymy?.get(lib.id) : !G.Toponymy?.isOptIn(lib.id));
+        return (selected.length ? selected : all).map((lib) => lib.id);
+    }
     function libraries(cfg: NameGenConfig): NormalizedLibrary[] {
         const BUILTIN = G.CULTURE_LIBRARIES || [];
-        let chosen = (Array.isArray(cfg.cultureSelection) ? BUILTIN.filter(l => (cfg.cultureSelection as string[]).includes(l.id)) : BUILTIN.filter(l => !G.Toponymy?.isOptIn(l.id))).concat(cfg.customLibraries || []);
+        const legacy = cfg.histV !== undefined && cfg.histV < 10;
+        const ids = cfg.cultureSelection ?? builtinIds(legacy);
+        let chosen = BUILTIN.filter(l => ids.includes(l.id)).concat(cfg.customLibraries || []);
         {
             const byId = new Map();
             for (const l of chosen)
                 byId.set(l.id, l);
             chosen = [...byId.values()];
         } // 改过的内置库（同 id）覆盖原版
-        if (!chosen.length)
-            chosen = BUILTIN.filter(l => !G.Toponymy?.isOptIn(l.id));
+        if (!chosen.length) {
+            const fallback = builtinIds(legacy);
+            chosen = BUILTIN.filter(l => fallback.includes(l.id));
+        }
         const presetFn = G.CultureExt?.preset;
         if (presetFn)
             chosen = chosen.map(l => presetFn(l)); // 国号后缀预设（改过的内置库：没改过的项也换成预设）
@@ -115,13 +129,47 @@ interface NameGenScope {
         const pool = group.length ? group : LIBS, pick = G.Noise!.mulberry32(seed ^ Math.imul(culture.id, 7919));
         return pool[Math.floor(pick() * pool.length)];
     }
+    // 只比较国名本体。优先避开包含、仅差一字和相同的双字开头，其次错开显眼的长尾。
+    // 只看接下来的 12 个可用候选，平分时仍用原词表顺序，不额外消耗世界随机数。
+    function stateIndex(list: string[], start: number, used: Set<string>, neighbors: readonly string[]): number {
+        let best = -1, cost = Infinity, count = 0;
+        for (let t = 0; t < list.length && count < 12; t++) {
+            const i = (start + t) % list.length, name = list[i];
+            if (!name || used.has(name)) continue;
+            count++;
+            let score = 0;
+            for (const other of neighbors) {
+                const shorter = name.length <= other.length ? name : other;
+                const longer = name.length <= other.length ? other : name;
+                let left = 0, right = 0;
+                while (left < shorter.length && shorter[left] === longer[left]) left++;
+                while (right < shorter.length && shorter.at(-1 - right) === longer.at(-1 - right)) right++;
+                if (longer.includes(shorter) || (longer.length - shorter.length <= 1 && left + right >= longer.length - 1))
+                    score += 12;
+                else if (left >= 2) score += 6;
+                else if (right >= 2) score += 2;
+                else if (left || right) score++;
+            }
+            if (!score) return i;
+            if (score < cost) { best = i; cost = score; }
+        }
+        return best;
+    }
     function drawer(usedNames: Set<string>, nr: NameRng): NameDraw {
         const cursors = new Map();
-        return function (lib: NameLib, key: string, suffixHint?: string): string {
+        return function (lib: NameLib, key: string, suffixHint?: string, neighbors?: readonly string[]): string {
             const list = lib.n[key] || [], ck = lib.id + ':' + key;
             let c = cursors.get(ck);
             if (c === undefined) {
                 c = Math.floor(nr() * Math.max(1, list.length));
+            }
+            if (key === 'states' && neighbors?.length) {
+                const i = stateIndex(list, c, usedNames, neighbors);
+                if (i >= 0) {
+                    cursors.set(ck, i === c ? (c + 1) % list.length : c);
+                    usedNames.add(list[i]);
+                    return list[i];
+                }
             }
             for (let t = 0; t < list.length; t++) {
                 const name = list[(c + t) % list.length];
@@ -131,7 +179,7 @@ interface NameGenScope {
                     return name;
                 }
             }
-            return makeName(lib, key === 'provinces' ? 'prov' : key === 'states' ? 'state' : key === 'cities' ? 'city' : 'other', usedNames, nr, { suffix: suffixHint || '' });
+            return makeName(lib, key === 'provinces' ? 'prov' : key === 'states' ? 'state' : key === 'cities' ? 'city' : 'other', usedNames, nr, { suffix: suffixHint || '', listExhausted: key === 'states', neighbors });
         };
     }
     function shortDraw(draw: NameDraw, lib: NameLib, key: string, max: number): string {
@@ -199,6 +247,18 @@ interface NameGenScope {
     function makeName(lib: NameLib, kind: NameKind, used: Set<string>, rnd: NameRng, opt?: NameOpt): string {
         opt = opt || {};
         const finish = kind === 'fort' ? fortEndingOf(lib) : (name: string): string => name + (opt.suffix || '');
+        if (kind === 'state' && opt.listExhausted && !opt.suffix && !opt.maxLen) {
+            const compose = G.Toponymy?.get(lib.id)?.compoundStates;
+            if (compose) {
+                const nearby = opt.neighbors ?? [];
+                const candidates = compose(lib, used, rnd, nearby.length ? 12 : 1);
+                const index = stateIndex(candidates, 0, used, nearby);
+                if (index >= 0) {
+                    used.add(candidates[index]);
+                    return candidates[index];
+                }
+            }
+        }
         const C = lib && lib.c && lib.c.roots && lib.c.roots.length ? lib.c : lib && lib.n && (G.CultureExt as CultureExtApi).autoComposition(lib).roots.length ? (G.CultureExt as CultureExtApi).autoComposition(lib) : { roots: ['安', '宁', '岚', '川', '溪', '岱'], prefixes: ['东', '西', '南', '北'], suffixes: ['阳', '平', '和'] };
         const pre = C.prefixes && C.prefixes.length ? C.prefixes : [''], suf = C.suffixes && C.suffixes.length ? C.suffixes : [''];
         const pick = (a: string[]): string => a[Math.floor(rnd() * a.length) % a.length] as string;
@@ -262,6 +322,6 @@ interface NameGenScope {
             w = NG_DIR[Math.floor(rnd() * NG_DIR.length)] + w;
         return add(w);
     }
-    G.NameGen = { make: makeName, fort: makeFortName, endings: ngEndings, libraries, draftLibrary, drawer, shortDraw, languageName,
+    G.NameGen = { make: makeName, fort: makeFortName, endings: ngEndings, libraries, builtinIds, draftLibrary, stateIndex, drawer, shortDraw, languageName,
     };
 })(typeof self !== 'undefined' ? self : globalThis);

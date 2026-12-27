@@ -103,6 +103,20 @@
             gov: { style: 'tribal', minister: '长老', org: { clan: '氏族长与家族议事', chief: '长老议事会', city: '村社大会', king: '王与部族会议', empire: '大王与诸部会盟', feudal: '领主与部族', central: '王室议会', nomad: '部族会议', republic: '议会', theo: '萨满会', vassal: '领主府', colony: '总督府', rebel: '起事部众' } },
             rebel: { style: 'place', fmt: '{place}起义军', symbols: [] },
             places: { port: ['港'], fort: ['堡'], pass: ['山口'] }, titles: { vassal: '领地', colony: '殖民地' } },
+        savanna: { label: '旷野河市', regnal: 'plain', succession: 'house', house: '{s}家族',
+            people: { surnames: ['纳扎戈', '巴马齐阿', '泽马戈', '加马戈'], given: ['克巴迪', '扎卢齐', '利拉莱', '苏拉迪'] },
+            ruler: { chief: '长老', city: '市镇长', king: '河谷王', empire: '万邦之王', nomad: '牧群长', republic: '议长', vassal: '属邦王', colony: '商站长', rebel: '战团长' },
+            gov: { style: 'tribal', minister: '王庭总管', org: { clan: '母族长老与王族议事会', chief: '村社长老会', city: '市集议会与商队长', king: '王庭与村社长老', empire: '贡赋诸邦与王庭议会', feudal: '世袭领主与纳贡村社', central: '王庭派驻的税官与长官', nomad: '牧群首领会议', republic: '河市代表大会', theo: '圣林祭司议会', vassal: '属邦长老会', colony: '商站议会', rebel: '战团大会' } },
+            rebel: { style: 'place', fmt: '{place}战团', symbols: [] },
+            places: { port: ['河港', '渡口'], fort: ['土堡', '营地'], pass: ['山口'] },
+            titles: { vassal: '属邦', colony: '商站' } },
+        cordillera: { label: '山地梯田', regnal: 'plain', succession: 'house', house: '{s}王族',
+            people: { surnames: ['皮塔马尼', '莫洛马尼', '卢马尼', '尼曼塔'], given: ['喀利西', '纳达利', '萨加古', '皮纳西'] },
+            ruler: { chief: '村社长', city: '谷主', king: '山王', empire: '至高王', nomad: '牧群首领', republic: '议长', vassal: '谷主', colony: '驻地长官', rebel: '战首' },
+            gov: { style: 'bureaucratic', minister: '大总管', org: { clan: '王族支系与公社领地', chief: '村社合议', city: '河谷公社议会', king: '山王与诸谷首领', empire: '分区总督与劳役征调制', feudal: '世袭谷主与属村', central: '分区总督与结绳记事官', nomad: '高原牧社集会', republic: '公社代表大会', theo: '山岳神庙祭司团', vassal: '属谷议会', colony: '移民公社', rebel: '公社联军' } },
+            rebel: { style: 'place', fmt: '{place}联军', symbols: [] },
+            places: { port: ['港', '渡口'], fort: ['石堡', '山堡'], pass: ['山隘'] },
+            titles: { vassal: '属谷', colony: '移民区' } },
         arctic: { label: '极北原住民', regnal: 'plain', house: '{s}一族',
             people: { surnames: ['纳努克', '阿基克', '乌米克', '西库', '卡纳克', '图卢', '皮塔', '伊努'], given: ['纳努克', '阿基克', '乌米克', '西库', '卡纳克', '图卢', '伊克', '皮塔', '阿玛鲁', '基纳', '塔基', '乌卢'] },
             ruler: { chief: '长老', city: '首领', king: '大首领', empire: '至高首领', nomad: '首领', republic: '议长', vassal: '首领', colony: '总督', rebel: '首领' },
@@ -130,6 +144,8 @@
         malay: { plan: 'organic', wall: 'none', wallFrom: '', moat: 'none', orient: 'terrain', gates: 'auto', core: 'palace', suburb: 'none' },
         celtic: { plan: 'organic', wall: 'follow', wallFrom: '2500', moat: 'ditch', orient: 'terrain', gates: 'auto', core: 'castle', suburb: 'ribbon' },
         finnic: { plan: 'organic', wall: 'none', wallFrom: '', moat: 'none', orient: 'terrain', gates: 'auto', core: 'cathedral', suburb: 'none' },
+        savanna: { plan: 'organic', wall: 'follow', wallFrom: '2500', moat: 'ditch', orient: 'terrain', gates: 'auto', core: 'palace', suburb: 'ribbon' },
+        cordillera: { plan: 'grid', wall: 'follow', wallFrom: '2000', moat: 'none', orient: 'terrain', gates: 'auto', core: 'temple', suburb: 'none' },
         arctic: { plan: 'organic', wall: 'none', wallFrom: '', moat: 'none', orient: 'terrain', gates: 'auto', core: 'none', suburb: 'none' }
     };
     for (const [k, v] of Object.entries(CITY_DEF))
@@ -174,6 +190,8 @@
         malay: { monarchy: ['国', '苏丹国'], duchy: [], empire: ['帝国'], cityRepublic: ['国'] },
         celtic: { monarchy: ['王国'], duchy: ['亲王国'], empire: ['高王国'], chiefdom: ['部族'] },
         finnic: { monarchy: ['王国'], duchy: [], empire: ['帝国'], chiefdom: ['部'] },
+        savanna: { monarchy: ['王国'], duchy: [], empire: ['帝国'], city: ['市邦'], cityRepublic: ['市邦'], chiefdom: ['酋邦'], league: ['河市联盟'], jimi: ['纳贡部族', '附庸邦'], nomad: ['牧群'], tribe: ['村社', '部族'] },
+        cordillera: { monarchy: ['王国'], duchy: [], empire: ['帝国'], city: ['谷邦'], cityRepublic: ['谷邦'], chiefdom: ['村社'], league: ['山地邦联'], jimi: ['属谷', '纳贡公社'], nomad: ['牧社'], tribe: ['公社', '村社'] },
         arctic: { monarchy: ['国'], duchy: [], empire: ['帝国'], chiefdom: ['部'], league: ['部落联盟'] }
     };
     // ---------- 松散政体（游牧、部落、落后政体）的国号后缀与下辖部众的称谓 ----------
@@ -310,8 +328,13 @@
     function extraTitle(lib: any, key: string) { const t = lib && lib.t && lib.t[key] && lib.t[key][0]; if (t)
         return t; const x = ext(lib); return x.titles && x.titles[key] || null; }
     // 人名
-    function personName(lib: any, rnd: any, opt: any) {
-        const x = ext(lib), P = x.people, pick = (a: any) => a[Math.floor(rnd() * a.length) % a.length];
+    function fullName(family: string, name: { given: string; surname: string }): string {
+        return ['sinitic', 'japanese', 'korean'].includes(family)
+            ? name.surname + name.given
+            : name.given + '·' + name.surname;
+    }
+    function personName(lib: CultureLibraryInput, rnd: () => number, opt?: { surname?: string }): { given: string; surname: string } {
+        const x = ext(lib), P: { given: string[]; surnames: string[]; twoChar?: number } = x.people, pick = (a: string[]): string => a[Math.floor(rnd() * a.length) % a.length];
         let given = pick(P.given);
         if (x.family === 'sinitic' || x.family === 'korean') {
             given = pick(P.given);
@@ -372,5 +395,5 @@
     const NUM = ['', '一世', '二世', '三世', '四世', '五世', '六世', '七世', '八世', '九世', '十世', '十一世', '十二世', '十三世', '十四世', '十五世'];
     const TEMPLE = ['太祖', '太宗', '世宗', '高宗', '仁宗', '英宗', '神宗', '哲宗', '孝宗', '光宗', '宁宗', '理宗', '中宗', '睿宗', '玄宗', '肃宗', '代宗', '德宗', '顺宗', '宪宗', '穆宗', '敬宗', '文宗', '武宗', '宣宗', '懿宗', '僖宗', '昭宗', '景宗', '显宗', '成宗', '明宗'];
     applyBuiltin();
-    G.CultureExt = { composition, autoComposition, looseTitles, LOOSE_DEF, LOOSE_FAM, FAMILIES: F, FAMILY_OF, ORG_KEYS, ext, extraTitle, preset, applyBuiltin, bareName, TITLE_PRESET: { family: TP_FAM, lib: TP_LIB }, personName, NUM, TEMPLE, GOV_STYLE: { bureaucratic: '官僚制', feudal: '封建制', tribal: '部族制', mercantile: '商贸型', temple: '神庙型' } };
+    G.CultureExt = { composition, autoComposition, looseTitles, LOOSE_DEF, LOOSE_FAM, FAMILIES: F, FAMILY_OF, ORG_KEYS, ext, extraTitle, preset, applyBuiltin, bareName, TITLE_PRESET: { family: TP_FAM, lib: TP_LIB }, personName, fullName, NUM, TEMPLE, GOV_STYLE: { bureaucratic: '官僚制', feudal: '封建制', tribal: '部族制', mercantile: '商贸型', temple: '神庙型' } };
 })(typeof self !== 'undefined' ? self : this);

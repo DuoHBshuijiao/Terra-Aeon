@@ -1,0 +1,454 @@
+{
+    "id": "phono-savanna",
+    "label": "旷野元音系",
+    "society": {
+        "model": "realistic-11",
+        "family": "savanna",
+        "given": [
+            "ba",
+            "le",
+            "ma",
+            "ndi",
+            "zi",
+            "ka"
+        ],
+        "houses": [
+            "lani",
+            "mba",
+            "ngo",
+            "zia"
+        ]
+    },
+    "category": "tribal",
+    "consonants": "bdkgmnlrszvp",
+    "codas": [],
+    "roots": [
+        {
+            "raw": "mala",
+            "cat": "water"
+        },
+        {
+            "raw": "sima",
+            "cat": "water"
+        },
+        {
+            "raw": "bela",
+            "cat": "water"
+        },
+        {
+            "raw": "mela",
+            "cat": "water"
+        },
+        {
+            "raw": "ziba",
+            "cat": "water"
+        },
+        {
+            "raw": "kemi",
+            "cat": "water"
+        },
+        {
+            "raw": "dila",
+            "cat": "water"
+        },
+        {
+            "raw": "lira",
+            "cat": "water"
+        },
+        {
+            "raw": "sana",
+            "cat": "coast"
+        },
+        {
+            "raw": "lona",
+            "cat": "coast"
+        },
+        {
+            "raw": "bura",
+            "cat": "coast"
+        },
+        {
+            "raw": "vuma",
+            "cat": "coast"
+        },
+        {
+            "raw": "somo",
+            "cat": "coast"
+        },
+        {
+            "raw": "pira",
+            "cat": "coast"
+        },
+        {
+            "raw": "gira",
+            "cat": "coast"
+        },
+        {
+            "raw": "zova",
+            "cat": "coast"
+        },
+        {
+            "raw": "zalu",
+            "cat": "hill"
+        },
+        {
+            "raw": "kula",
+            "cat": "hill"
+        },
+        {
+            "raw": "sura",
+            "cat": "hill"
+        },
+        {
+            "raw": "goma",
+            "cat": "hill"
+        },
+        {
+            "raw": "nuba",
+            "cat": "hill"
+        },
+        {
+            "raw": "dama",
+            "cat": "hill"
+        },
+        {
+            "raw": "koma",
+            "cat": "hill"
+        },
+        {
+            "raw": "boga",
+            "cat": "hill"
+        },
+        {
+            "raw": "kopa",
+            "cat": "stone"
+        },
+        {
+            "raw": "raka",
+            "cat": "stone"
+        },
+        {
+            "raw": "duna",
+            "cat": "stone"
+        },
+        {
+            "raw": "paka",
+            "cat": "stone"
+        },
+        {
+            "raw": "rako",
+            "cat": "stone"
+        },
+        {
+            "raw": "muna",
+            "cat": "stone"
+        },
+        {
+            "raw": "bako",
+            "cat": "stone"
+        },
+        {
+            "raw": "zumo",
+            "cat": "stone"
+        },
+        {
+            "raw": "buna",
+            "cat": "wood"
+        },
+        {
+            "raw": "nema",
+            "cat": "wood"
+        },
+        {
+            "raw": "mora",
+            "cat": "wood"
+        },
+        {
+            "raw": "sula",
+            "cat": "wood"
+        },
+        {
+            "raw": "kasa",
+            "cat": "wood"
+        },
+        {
+            "raw": "vema",
+            "cat": "wood"
+        },
+        {
+            "raw": "gola",
+            "cat": "wood"
+        },
+        {
+            "raw": "pela",
+            "cat": "wood"
+        },
+        {
+            "raw": "kama",
+            "cat": "plain"
+        },
+        {
+            "raw": "dara",
+            "cat": "plain"
+        },
+        {
+            "raw": "palo",
+            "cat": "plain"
+        },
+        {
+            "raw": "nala",
+            "cat": "plain"
+        },
+        {
+            "raw": "sava",
+            "cat": "plain"
+        },
+        {
+            "raw": "nako",
+            "cat": "plain"
+        },
+        {
+            "raw": "gala",
+            "cat": "plain"
+        },
+        {
+            "raw": "beda",
+            "cat": "plain"
+        },
+        {
+            "raw": "luba",
+            "cat": "clan"
+        },
+        {
+            "raw": "zema",
+            "cat": "clan"
+        },
+        {
+            "raw": "gama",
+            "cat": "clan"
+        },
+        {
+            "raw": "keba",
+            "cat": "clan"
+        },
+        {
+            "raw": "bama",
+            "cat": "clan"
+        },
+        {
+            "raw": "daga",
+            "cat": "clan"
+        },
+        {
+            "raw": "maba",
+            "cat": "clan"
+        },
+        {
+            "raw": "naza",
+            "cat": "clan"
+        }
+    ],
+    "suffixes": {
+        "city": [
+            "ma",
+            "ba",
+            "za",
+            "na",
+            "la",
+            "ra",
+            "ga"
+        ],
+        "water": [
+            "na",
+            "ma",
+            "la",
+            "za"
+        ],
+        "coast": [
+            "sa",
+            "va",
+            "na",
+            "ba"
+        ],
+        "hill": [
+            "zu",
+            "ma",
+            "ka",
+            "ga"
+        ],
+        "plain": [
+            "da",
+            "ba",
+            "na",
+            "la"
+        ],
+        "wood": [
+            "bu",
+            "ma",
+            "la",
+            "ra"
+        ],
+        "state": [
+            "za",
+            "na",
+            "ba",
+            "la"
+        ],
+        "province": [
+            "ma",
+            "na",
+            "za",
+            "ka"
+        ],
+        "river": [
+            "na",
+            "ma",
+            "ba",
+            "la"
+        ],
+        "mountain": [
+            "za",
+            "ka",
+            "ru",
+            "ma"
+        ],
+        "lake": [
+            "na",
+            "ma",
+            "la",
+            "va"
+        ],
+        "sea": [
+            "va",
+            "sa",
+            "na"
+        ]
+    },
+    "hybridSuffixes": [
+        "ma",
+        "ba",
+        "za",
+        "na"
+    ],
+    "cvMap": {
+        "pa": "帕",
+        "pe": "佩",
+        "pi": "皮",
+        "po": "波",
+        "pu": "普",
+        "ta": "塔",
+        "te": "特",
+        "ti": "提",
+        "to": "托",
+        "tu": "图",
+        "ka": "卡",
+        "ke": "克",
+        "ki": "基",
+        "ko": "科",
+        "ku": "库",
+        "ba": "巴",
+        "be": "贝",
+        "bi": "比",
+        "bo": "博",
+        "bu": "布",
+        "da": "达",
+        "de": "德",
+        "di": "迪",
+        "do": "多",
+        "du": "杜",
+        "ga": "加",
+        "ge": "格",
+        "gi": "吉",
+        "go": "戈",
+        "gu": "古",
+        "ma": "马",
+        "me": "梅",
+        "mi": "米",
+        "mo": "莫",
+        "mu": "穆",
+        "na": "纳",
+        "ne": "内",
+        "ni": "尼",
+        "no": "诺",
+        "nu": "努",
+        "ra": "拉",
+        "re": "雷",
+        "ri": "里",
+        "ro": "罗",
+        "ru": "鲁",
+        "la": "拉",
+        "le": "莱",
+        "li": "利",
+        "lo": "洛",
+        "lu": "卢",
+        "sa": "萨",
+        "se": "塞",
+        "si": "西",
+        "so": "索",
+        "su": "苏",
+        "va": "瓦",
+        "ve": "韦",
+        "vi": "维",
+        "vo": "沃",
+        "vu": "乌",
+        "za": "扎",
+        "ze": "泽",
+        "zi": "齐",
+        "zo": "佐",
+        "zu": "祖"
+    },
+    "codaMap": {},
+    "deny": [
+        "马里",
+        "加纳",
+        "肯尼",
+        "赞比",
+        "尼日",
+        "卢旺",
+        "达卡",
+        "巴马",
+        "库马",
+        "戈马"
+    ],
+    "salt": 829,
+    "links": {
+        "sounds": {
+            "拉": "la",
+            "齐阿": "zia",
+            "戈": "go",
+            "达加": "daga",
+            "集": null,
+            "库": "ku",
+            "马": "ma",
+            "尼": "ni",
+            "瓦": "va",
+            "莫": "mo",
+            "比阿": "bia",
+            "库阿": "kua"
+        },
+        "near": [
+            "克科",
+            "里利",
+            "格戈",
+            "罗洛",
+            "鲁卢",
+            "基吉集"
+        ],
+        "family": {
+            "homeShare": 57,
+            "preferredLength": 4,
+            "branches": [
+                "马",
+                "尼",
+                "瓦",
+                "莫",
+                "比阿",
+                "库阿"
+            ]
+        }
+    },
+    "voicing": {
+        "p": "b",
+        "k": "g"
+    }
+}

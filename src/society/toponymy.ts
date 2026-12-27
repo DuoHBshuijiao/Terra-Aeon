@@ -19,6 +19,7 @@ interface ToponymyProvider {
     readonly optIn?: boolean;
     allowed(name: string): boolean;
     soundCost?(name: string): number;
+    compoundStates?(lib: NameLib, used: Set<string>, random: NameRng, count: number): string[];
     romanize?(name: string): string;
     adapt?(source: ToponymyContactSource, roll: number): ToponymyContactResult | undefined;
     derive?(context: unknown): unknown[];
@@ -73,7 +74,9 @@ interface ToponymyRegistry {
             return [...providers.values()];
         },
         isOptIn(id: string | undefined): boolean {
-            return Boolean(id && providers.get(id)?.optIn);
+            if (!id || !providers.size) return false;
+            const provider = providers.get(id);
+            return !provider || provider.optIn === true;
         },
         allowed(libId: string | undefined, name: string): boolean {
             const provider = libId ? providers.get(libId) : undefined;

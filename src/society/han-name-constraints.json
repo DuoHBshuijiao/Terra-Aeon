@@ -1,0 +1,29 @@
+{
+    "backgroundScale": { "labor": 1.5, "craft": 1, "trade": 1, "learned": 0.7, "court": 0.5 },
+    "groups": [
+        {
+            "id": "everyday",
+            "retain": 30,
+            "words": ["图书", "园林", "春天", "公园", "公文", "树木", "门庭", "知识", "养生", "时辰", "门卫", "心思", "开荒", "耕田", "大麦"],
+            "sounds": []
+        },
+        {
+            "id": "modern",
+            "retain": 10,
+            "words": ["化学", "开学", "休学", "时尚", "物理", "物质", "教育", "化工", "学术", "开业", "业务", "职业", "生产", "市场", "工业", "技术"],
+            "sounds": []
+        },
+        {
+            "id": "awkward",
+            "retain": 5,
+            "words": ["范统", "杜子腾", "虚荣", "开庭", "虚弱"],
+            "sounds": ["fan4 tong3", "du4 zi3 teng2", "shi3 jin4", "hu2 shuo1", "wu2 yong4", "yang2 wei3"]
+        },
+        {
+            "id": "indelicate",
+            "retain": 1,
+            "words": ["性福", "性欲", "性器", "性爱"],
+            "sounds": ["xing4 yu4", "shi3 niao4", "yin1 jing1", "yin1 dao4", "pi4 gu3"]
+        }
+    ]
+}

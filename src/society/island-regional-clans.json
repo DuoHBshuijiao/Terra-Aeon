@@ -1,0 +1,219 @@
+{
+    "spread": {"singleKeep": 81, "modifierKeep": 35, "reach": 58, "river": 1.08, "road": 1.12, "sea": 0.98, "rugged": 1, "dry": 1.3, "border": 0.23, "arrival": 1.28, "repeat": 1.5},
+    "id": "phono-island",
+    "familyTerm": "氏族",
+    "houseTerm": "岛上大族",
+    "regional": {
+        "districtCount": 3,
+        "cultureCount": 2,
+        "districtShare": 31,
+        "cultureShare": 9
+    },
+    "houses": {
+        "settlementYears": 40,
+        "seatYears": 24,
+        "legacyYears": 170,
+        "townWeight": 3,
+        "seatWeight": 2,
+        "share": {
+            "labor": 14,
+            "craft": 12,
+            "trade": 15,
+            "learned": 12,
+            "default": 13
+        }
+    },
+    "migration": {
+        "minimumPeople": 10,
+        "waveYears": 24,
+        "memoryYears": 200,
+        "fullSharePeople": 100,
+        "maxShare": 27,
+        "relayShare": 74,
+        "maxHops": 6
+    },
+    "districts": [
+        {
+            "roots": [
+                "kava",
+                "kepa",
+                "kero",
+                "kila",
+                "kolo",
+                "kora",
+                "kuna",
+                "lati",
+                "lila"
+            ],
+            "families": [
+                "基瑞瓦萨",
+                "拉瓦科洛",
+                "凯利普纳",
+                "库米洛阿",
+                "卡伊阿努伊",
+                "科莫瓦莱",
+                "阿罗图穆",
+                "萨瓦卡"
+            ]
+        },
+        {
+            "roots": [
+                "loka",
+                "lona",
+                "lova",
+                "luka",
+                "mako",
+                "manu",
+                "mara",
+                "mela",
+                "milo"
+            ],
+            "families": [
+                "马科纳洛",
+                "洛马拉尼",
+                "卢马努伊",
+                "穆利马朗",
+                "帕尼马纳",
+                "莫瑞莫阿",
+                "乌塔瓦莱",
+                "蒂朗瓦卡"
+            ]
+        },
+        {
+            "roots": [
+                "mori",
+                "mota",
+                "naki",
+                "nalo",
+                "nara",
+                "nela",
+                "neva",
+                "nona",
+                "nupi",
+                "pala"
+            ],
+            "families": [
+                "纳洛瓦卡",
+                "莫库瓦莱",
+                "帕利拉尼",
+                "图瑞努库",
+                "托卡莫阿",
+                "维蒂马朗",
+                "伊洛纳洛",
+                "韦卡瓦萨"
+            ]
+        },
+        {
+            "roots": [
+                "pami",
+                "pato",
+                "peko",
+                "pilo",
+                "pora",
+                "puna",
+                "raka",
+                "rava",
+                "rima"
+            ],
+            "families": [
+                "朗基图穆",
+                "佩卡瓦卡",
+                "瑞帕洛阿",
+                "波朗马朗",
+                "普卡塔伊",
+                "塔朗马纳",
+                "瓦图努库",
+                "尼帕拉尼"
+            ]
+        },
+        {
+            "roots": [
+                "rupi",
+                "salo",
+                "sapa",
+                "seka",
+                "siku",
+                "siva",
+                "sora",
+                "suni",
+                "tali"
+            ],
+            "families": [
+                "鲁马纳",
+                "索卡努伊",
+                "萨马洛阿",
+                "塔维努库",
+                "沃拉图穆",
+                "罗马科洛",
+                "佩卡瓦莱",
+                "瑞帕瓦卡"
+            ]
+        },
+        {
+            "roots": [
+                "tara",
+                "tava",
+                "tola",
+                "tumi",
+                "tupa",
+                "turo",
+                "vaka",
+                "varu",
+                "veta",
+                "vona"
+            ],
+            "families": [
+                "韦洛塔伊",
+                "瓦图纳洛",
+                "图瑞马纳",
+                "托瓦莱",
+                "沃拉瓦萨",
+                "塔朗洛阿",
+                "索卡莫图",
+                "维蒂图穆"
+            ]
+        }
+    ],
+    "civilizations": [
+        [
+            "罗马朗",
+            "纳瓦萨",
+            "洛纳图穆",
+            "乌塔伊",
+            "波朗莫图",
+            "鲁马瓦莱",
+            "马内普纳",
+            "朗基拉尼"
+        ],
+        [
+            "凯利塔伊",
+            "基瑞洛阿",
+            "库米莫图",
+            "拉瓦卡",
+            "卢马普纳",
+            "普卡瓦莱",
+            "蒂朗马朗",
+            "伊洛图穆"
+        ],
+        [
+            "科莫努伊",
+            "阿罗马纳",
+            "穆利莫图",
+            "尼帕图穆",
+            "拉纳瓦卡",
+            "索卡努库",
+            "卡伊阿拉尼",
+            "罗马瓦萨"
+        ],
+        [
+            "瑞帕瓦萨",
+            "萨马普纳",
+            "托瓦纳洛",
+            "库米拉尼",
+            "莫库图穆",
+            "马诺莫阿",
+            "蒂朗瓦莱",
+            "朗基莫图"
+        ]
+    ]
+}

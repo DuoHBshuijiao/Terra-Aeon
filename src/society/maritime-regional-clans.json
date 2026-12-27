@@ -1,0 +1,233 @@
+{
+    "spread": {"singleKeep": 64, "modifierKeep": 32, "reach": 78, "river": 1.23, "road": 1.3, "sea": 0.93, "rugged": 1.2, "dry": 1.2, "border": 0.55, "arrival": 1.35, "repeat": 1.4},
+    "id": "phono-maritime",
+    "familyTerm": "家族",
+    "houseTerm": "港市商族",
+    "regional": {
+        "districtCount": 5,
+        "cultureCount": 3,
+        "districtShare": 21,
+        "cultureShare": 11
+    },
+    "houses": {
+        "settlementYears": 45,
+        "seatYears": 30,
+        "legacyYears": 120,
+        "townWeight": 4,
+        "seatWeight": 2,
+        "share": {
+            "labor": 6,
+            "craft": 13,
+            "trade": 23,
+            "learned": 14,
+            "default": 14
+        }
+    },
+    "migration": {
+        "minimumPeople": 18,
+        "waveYears": 24,
+        "memoryYears": 155,
+        "fullSharePeople": 160,
+        "maxShare": 26,
+        "relayShare": 64,
+        "maxHops": 5
+    },
+    "districts": [
+        {
+            "roots": [
+                "bada",
+                "balu",
+                "bela",
+                "ber",
+                "bira",
+                "buga",
+                "daga",
+                "daru",
+                "dona",
+                "duma",
+                "gama"
+            ],
+            "families": [
+                "本提诺",
+                "多诺尼",
+                "丹迪西",
+                "巴拉罗",
+                "贝姆巴提",
+                "加利戈",
+                "门德瑞",
+                "洛姆贝塞"
+            ]
+        },
+        {
+            "roots": [
+                "goro",
+                "kaba",
+                "kalu",
+                "kamo",
+                "kar",
+                "keda",
+                "kemi",
+                "kera",
+                "kolo",
+                "kora",
+                "kura",
+                "lada"
+            ],
+            "families": [
+                "卡勒莫利",
+                "科尔纳诺",
+                "孔提戈",
+                "波列塞",
+                "萨格拉提",
+                "莫塞纳尼",
+                "瓦列内西",
+                "格瑞梅瑞"
+            ]
+        },
+        {
+            "roots": [
+                "logo",
+                "luma",
+                "mar",
+                "marm",
+                "mela",
+                "mira",
+                "molo",
+                "nala",
+                "navi",
+                "nema",
+                "nero",
+                "nira"
+            ],
+            "families": [
+                "纳韦西",
+                "马尔莫利",
+                "梅迪诺",
+                "蒙特提",
+                "米然达尼",
+                "莫列塞",
+                "洛姆贝洛",
+                "门迪戈"
+            ]
+        },
+        {
+            "roots": [
+                "nori",
+                "nuga",
+                "pada",
+                "palo",
+                "pedo",
+                "pela",
+                "pigu",
+                "pina",
+                "pomo",
+                "puro",
+                "rago"
+            ],
+            "families": [
+                "皮西戈",
+                "帕利诺",
+                "波兰尼",
+                "罗塞提",
+                "文德雷洛",
+                "博瑞西",
+                "索雷塞",
+                "奥尔萨罗"
+            ]
+        },
+        {
+            "roots": [
+                "rena",
+                "saba",
+                "sali",
+                "salo",
+                "saru",
+                "sel",
+                "sila",
+                "sima",
+                "soga",
+                "sora",
+                "sugo",
+                "taga"
+            ],
+            "families": [
+                "萨利尼戈",
+                "索雷西",
+                "维西尼",
+                "利韦洛",
+                "斯皮纳罗",
+                "提埃佩塞",
+                "阿雷纳多",
+                "瑞博利"
+            ]
+        },
+        {
+            "roots": [
+                "tama",
+                "tara",
+                "tava",
+                "tel",
+                "telo",
+                "tolo",
+                "tuba",
+                "turi",
+                "vaga",
+                "vani",
+                "veda",
+                "vena"
+            ],
+            "families": [
+                "托雷洛",
+                "韦兰瑞",
+                "瓦列尼西",
+                "文德瑞戈",
+                "特雷瓦罗",
+                "布拉戈利",
+                "阿雷尼",
+                "多拉提"
+            ]
+        }
+    ],
+    "civilizations": [
+        [
+            "加列提",
+            "帕列塞",
+            "卡勒马多",
+            "马洛尼",
+            "奥尔西戈",
+            "提埃佩西",
+            "梅多利",
+            "科尔内洛"
+        ],
+        [
+            "贝姆巴罗",
+            "瑞比诺",
+            "本塔瑞",
+            "皮西",
+            "斯卡列洛",
+            "格拉达提",
+            "巴尔比尼",
+            "蒙塔多"
+        ],
+        [
+            "罗萨瑞",
+            "韦利尼",
+            "利瓦诺",
+            "纳维西",
+            "博勒达多",
+            "托拉提",
+            "维索利",
+            "布拉格洛"
+        ],
+        [
+            "孔特洛",
+            "丹达诺",
+            "特雷韦提",
+            "米然迪戈",
+            "多拉罗",
+            "利沃尼",
+            "斯卡列西",
+            "卡佩列瑞"
+        ]
+    ]
+}

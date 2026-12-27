@@ -1,0 +1,8 @@
+{
+    "default": { "single": 35, "double": 35, "verse": 30 },
+    "labor": { "single": 45, "double": 35, "verse": 20 },
+    "craft": { "single": 35, "double": 35, "verse": 30 },
+    "trade": { "single": 30, "double": 35, "verse": 35 },
+    "learned": { "single": 25, "double": 25, "verse": 50 },
+    "court": { "single": 0, "double": 0, "verse": 100 }
+}

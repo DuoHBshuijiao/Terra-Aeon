@@ -235,7 +235,7 @@
     const CATEGORIES = ['agrarian', 'pastoral', 'maritime', 'highland', 'tribal', 'new-world'];
     const RELIGION_TYPES = ['monotheist', 'dualist', 'polytheist', 'dharmic', 'ancestral', 'shamanic', 'philosophy'];
     const RELIGION_SPREADS = ['missionary', 'ethnic', 'syncretic'];
-    const FAMILIES = ['sinitic', 'japanese', 'korean', 'germanic', 'latin', 'romance', 'slavic', 'steppe', 'persian', 'arabic', 'indic', 'malay', 'celtic', 'finnic', 'arctic'];
+    const FAMILIES = ['sinitic', 'japanese', 'korean', 'germanic', 'latin', 'romance', 'slavic', 'steppe', 'persian', 'arabic', 'indic', 'malay', 'celtic', 'finnic', 'arctic', 'savanna', 'cordillera'];
     const NAME_KEYS = ['states', 'provinces', 'cities', 'mountains', 'rivers', 'lakes', 'seas', 'regions', 'streets'];
     const TITLE_KEYS = ['monarchy', 'duchy', 'empire', 'republic', 'city', 'cityRepublic', 'nomadic', 'nomadEmpire', 'chiefdom', 'league', 'jimi', 'nomad', 'tribal', 'primitive', 'tribe', 'clan', 'vassal', 'colony', 'theocracy'];
     const RULER_KEYS = ['chief', 'city', 'king', 'empire', 'nomad', 'nomadEmpire', 'republic', 'vassal', 'colony', 'rebel'];
@@ -258,7 +258,7 @@
         list(v, field + '.' + k); }
     function textFields(value: any, allowed: any, field: any) { keys(value, allowed, field); for (const [k, v] of Object.entries(value))
         text(v, field + '.' + k); }
-    function enumField(v: any, options: any, field: any) { if (typeof v !== 'string' || !options.includes(v))
+    function enumField(v: unknown, options: readonly string[], field: string): void { if (typeof v !== 'string' || !options.includes(v))
         throw Error(field + ' 无效'); }
     const CITY_OPTIONS = {
         tradition: ['auto', 'east', 'jiangnan', 'shancheng', 'japanese', 'korean', 'west', 'mediterranean', 'slavic', 'celtic', 'boreal', 'fjord', 'arctic', 'steppe', 'iranian', 'mideast', 'southasian', 'swahili', 'archipelago', 'sylvan', 'astral', 'dwarven'],

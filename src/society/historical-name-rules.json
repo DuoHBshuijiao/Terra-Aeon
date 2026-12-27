@@ -1,0 +1,90 @@
+{
+    "han-classical": {
+        "origin": 24,
+        "dedicate": 19,
+        "ruler": 0,
+        "houseEndings": [],
+        "townEndings": ["家庄", "家集", "家堡", "氏里"],
+        "surnames": "安白包鲍毕卞蔡曹岑陈成池崔戴邓丁董杜段樊范方冯封高葛耿宫龚谷顾关管郭韩何贺洪侯胡黄霍姬纪姜江金景康孔赖蓝郎雷黎李连梁林柳刘龙陆罗卢吕马梅孟莫穆倪宁欧潘裴彭齐钱秦邱任沈石史宋苏孙唐陶田万王韦卫温文吴西夏萧谢徐许薛严杨叶易殷于余袁岳云曾翟张章赵郑钟周朱祝庄宗邹洛棠武燕兰清乐东南乔柏桑商曲楚项丰舒松邢路柴滕原常阳甘米虞"
+    },
+    "phono-maritime": {
+        "origin": 36,
+        "dedicate": 23,
+        "ruler": 40,
+        "houseEndings": ["诺", "里", "尼"],
+        "townEndings": ["港", "波利", "维拉"]
+    },
+    "phono-steppe": {
+        "origin": 28,
+        "dedicate": 26,
+        "ruler": 12,
+        "houseEndings": ["昆", "金", "古特", "兰尔"],
+        "townEndings": ["浩特", "斡耳朵", "营"]
+    },
+    "phono-desert": {
+        "origin": 35,
+        "dedicate": 18,
+        "ruler": 25,
+        "houseEndings": ["尼", "里", "伊"],
+        "townEndings": ["堡", "巴德", "集"]
+    },
+    "phono-island": {
+        "origin": 23,
+        "dedicate": 20,
+        "ruler": 20,
+        "houseEndings": ["拉尼", "努伊", "莫阿"],
+        "townEndings": ["瓦卡", "湾", "阿瓦"]
+    },
+    "phono-roman": {
+        "origin": 19,
+        "dedicate": 38,
+        "ruler": 78,
+        "houseEndings": ["尼乌斯", "提乌斯", "安努斯"],
+        "townEndings": ["尼亚", "亚", "堡"]
+    },
+    "phono-germanic": {
+        "origin": 43,
+        "dedicate": 32,
+        "ruler": 20,
+        "houseEndings": ["冯"],
+        "townEndings": ["堡", "海姆", "多夫"],
+        "prefix": true
+    },
+    "phono-slavic": {
+        "origin": 27,
+        "dedicate": 27,
+        "ruler": 43,
+        "houseEndings": ["斯基", "诺夫", "维奇"],
+        "townEndings": ["格勒", "斯克", "沃"]
+    },
+    "phono-celtic": {
+        "origin": 32,
+        "dedicate": 22,
+        "ruler": 18,
+        "houseEndings": ["奥"],
+        "townEndings": ["堡", "邓", "谷"],
+        "townPrefixes": ["邓"],
+        "prefix": true
+    },
+    "phono-savanna": {
+        "origin": 24,
+        "dedicate": 22,
+        "ruler": 29,
+        "houseEndings": ["拉", "齐阿", "戈"],
+        "townEndings": ["达加", "集", "库"]
+    },
+    "phono-cordillera": {
+        "origin": 30,
+        "dedicate": 23,
+        "ruler": 26,
+        "houseEndings": ["马尼", "古纳", "拉"],
+        "townEndings": ["坦博", "帕塔", "坎"]
+    },
+    "east-hybrid": {
+        "origin": 42,
+        "dedicate": 21,
+        "ruler": 4,
+        "houseEndings": ["野", "原", "川", "谷", "田"],
+        "townEndings": ["庄", "宿", "町", "津"]
+    }
+}

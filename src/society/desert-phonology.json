@@ -1,0 +1,561 @@
+{
+    "id": "phono-desert",
+    "label": "沙海辅音根",
+    "society": {
+        "model": "realistic-06",
+        "family": "arabic",
+        "given": [
+            "im",
+            "id",
+            "un",
+            "a",
+            "iq",
+            "am"
+        ],
+        "houses": [
+            "ani",
+            "iri",
+            "ila",
+            "uni"
+        ]
+    },
+    "category": "pastoral",
+    "consonants": "btkdmnsrlzhqgf",
+    "codas": [
+        "r",
+        "l",
+        "n",
+        "d",
+        "s",
+        "m",
+        "t",
+        "k",
+        "q",
+        "b",
+        "f",
+        "z",
+        "h",
+        "g"
+    ],
+    "roots": [
+        {
+            "raw": "nahr",
+            "cat": "water"
+        },
+        {
+            "raw": "ruhm",
+            "cat": "water"
+        },
+        {
+            "raw": "nifr",
+            "cat": "water"
+        },
+        {
+            "raw": "libn",
+            "cat": "water"
+        },
+        {
+            "raw": "sarf",
+            "cat": "water"
+        },
+        {
+            "raw": "nubd",
+            "cat": "water"
+        },
+        {
+            "raw": "fura",
+            "cat": "water"
+        },
+        {
+            "raw": "tirm",
+            "cat": "water"
+        },
+        {
+            "raw": "bahr",
+            "cat": "coast"
+        },
+        {
+            "raw": "silt",
+            "cat": "coast"
+        },
+        {
+            "raw": "zult",
+            "cat": "coast"
+        },
+        {
+            "raw": "hels",
+            "cat": "coast"
+        },
+        {
+            "raw": "guls",
+            "cat": "coast"
+        },
+        {
+            "raw": "mirz",
+            "cat": "coast"
+        },
+        {
+            "raw": "zabd",
+            "cat": "coast"
+        },
+        {
+            "raw": "mulh",
+            "cat": "coast"
+        },
+        {
+            "raw": "mord",
+            "cat": "hill"
+        },
+        {
+            "raw": "tubr",
+            "cat": "hill"
+        },
+        {
+            "raw": "hidr",
+            "cat": "hill"
+        },
+        {
+            "raw": "tarq",
+            "cat": "hill"
+        },
+        {
+            "raw": "teld",
+            "cat": "hill"
+        },
+        {
+            "raw": "dumr",
+            "cat": "hill"
+        },
+        {
+            "raw": "nosr",
+            "cat": "hill"
+        },
+        {
+            "raw": "gebl",
+            "cat": "hill"
+        },
+        {
+            "raw": "karm",
+            "cat": "stone"
+        },
+        {
+            "raw": "durm",
+            "cat": "stone"
+        },
+        {
+            "raw": "qasr",
+            "cat": "stone"
+        },
+        {
+            "raw": "gidr",
+            "cat": "stone"
+        },
+        {
+            "raw": "redm",
+            "cat": "stone"
+        },
+        {
+            "raw": "sobr",
+            "cat": "stone"
+        },
+        {
+            "raw": "bidr",
+            "cat": "stone"
+        },
+        {
+            "raw": "tefr",
+            "cat": "stone"
+        },
+        {
+            "raw": "muld",
+            "cat": "wood"
+        },
+        {
+            "raw": "zimr",
+            "cat": "wood"
+        },
+        {
+            "raw": "zorm",
+            "cat": "wood"
+        },
+        {
+            "raw": "hurn",
+            "cat": "wood"
+        },
+        {
+            "raw": "feld",
+            "cat": "wood"
+        },
+        {
+            "raw": "nahl",
+            "cat": "wood"
+        },
+        {
+            "raw": "gorm",
+            "cat": "wood"
+        },
+        {
+            "raw": "rimt",
+            "cat": "wood"
+        },
+        {
+            "raw": "berak",
+            "cat": "plain"
+        },
+        {
+            "raw": "zehr",
+            "cat": "plain"
+        },
+        {
+            "raw": "raml",
+            "cat": "plain"
+        },
+        {
+            "raw": "nism",
+            "cat": "plain"
+        },
+        {
+            "raw": "suhl",
+            "cat": "plain"
+        },
+        {
+            "raw": "qoml",
+            "cat": "plain"
+        },
+        {
+            "raw": "fith",
+            "cat": "plain"
+        },
+        {
+            "raw": "dohl",
+            "cat": "plain"
+        },
+        {
+            "raw": "qudm",
+            "cat": "clan"
+        },
+        {
+            "raw": "bunu",
+            "cat": "clan"
+        },
+        {
+            "raw": "rish",
+            "cat": "clan"
+        },
+        {
+            "raw": "fars",
+            "cat": "clan"
+        },
+        {
+            "raw": "roqm",
+            "cat": "clan"
+        },
+        {
+            "raw": "tiha",
+            "cat": "clan"
+        },
+        {
+            "raw": "goza",
+            "cat": "clan"
+        },
+        {
+            "raw": "sidr",
+            "cat": "clan"
+        }
+    ],
+    "suffixes": {
+        "city": [
+            "ad",
+            "ar",
+            "is",
+            "an",
+            "ir",
+            "al",
+            "et"
+        ],
+        "water": [
+            "ar",
+            "in",
+            "ad",
+            "ir"
+        ],
+        "coast": [
+            "is",
+            "ar",
+            "an",
+            "et"
+        ],
+        "hill": [
+            "ar",
+            "al",
+            "ad",
+            "ir"
+        ],
+        "plain": [
+            "ad",
+            "al",
+            "an",
+            "et"
+        ],
+        "wood": [
+            "ir",
+            "al",
+            "ad",
+            "an"
+        ],
+        "state": [
+            "an",
+            "ar",
+            "is",
+            "ad",
+            "ia"
+        ],
+        "province": [
+            "al",
+            "ar",
+            "an",
+            "ad"
+        ],
+        "river": [
+            "ar",
+            "ir",
+            "in",
+            "ad"
+        ],
+        "mountain": [
+            "ar",
+            "al",
+            "ad",
+            "ir"
+        ],
+        "lake": [
+            "in",
+            "ar",
+            "al",
+            "is"
+        ],
+        "sea": [
+            "ar",
+            "is",
+            "in"
+        ]
+    },
+    "hybridSuffixes": [
+        "ad",
+        "ar",
+        "is",
+        "al"
+    ],
+    "cvMap": {
+        "ba": "巴",
+        "be": "贝",
+        "bi": "比",
+        "bo": "博",
+        "bu": "布",
+        "ta": "塔",
+        "te": "特",
+        "ti": "提",
+        "to": "托",
+        "tu": "图",
+        "ka": "凯",
+        "ke": "克",
+        "ki": "基",
+        "ko": "科",
+        "ku": "库",
+        "da": "达",
+        "de": "德",
+        "di": "迪",
+        "do": "多",
+        "du": "杜",
+        "ma": "玛",
+        "me": "迈",
+        "mi": "米",
+        "mo": "莫",
+        "mu": "穆",
+        "na": "纳",
+        "ne": "内",
+        "ni": "尼",
+        "no": "诺",
+        "nu": "努",
+        "sa": "萨",
+        "se": "塞",
+        "si": "西",
+        "so": "索",
+        "su": "苏",
+        "ra": "拉",
+        "re": "雷",
+        "ri": "里",
+        "ro": "罗",
+        "ru": "鲁",
+        "la": "拉",
+        "le": "莱",
+        "li": "利",
+        "lo": "洛",
+        "lu": "卢",
+        "za": "扎",
+        "ze": "泽",
+        "zi": "齐",
+        "zo": "佐",
+        "zu": "祖",
+        "ha": "哈",
+        "he": "赫",
+        "hi": "希",
+        "ho": "霍",
+        "hu": "胡",
+        "qa": "卡",
+        "qe": "克",
+        "qi": "奇",
+        "qo": "库",
+        "qu": "曲",
+        "ga": "加",
+        "ge": "格",
+        "gi": "吉",
+        "go": "戈",
+        "gu": "古",
+        "fa": "法",
+        "fe": "费",
+        "fi": "菲",
+        "fo": "福",
+        "fu": "富"
+    },
+    "cvnMap": {
+        "pan": "潘",
+        "tan": "坦",
+        "kan": "坎",
+        "ban": "班",
+        "dan": "丹",
+        "gan": "甘",
+        "man": "曼",
+        "nan": "南",
+        "ran": "兰",
+        "lan": "兰",
+        "san": "桑",
+        "van": "凡",
+        "pen": "彭",
+        "ten": "滕",
+        "ken": "肯",
+        "ben": "本",
+        "den": "登",
+        "gen": "根",
+        "men": "门",
+        "nen": "涅",
+        "ren": "伦",
+        "len": "伦",
+        "sen": "森",
+        "ven": "文",
+        "pin": "平",
+        "tin": "廷",
+        "kin": "金",
+        "bin": "宾",
+        "din": "丁",
+        "gin": "吉",
+        "min": "明",
+        "nin": "宁",
+        "rin": "林",
+        "lin": "林",
+        "sin": "辛",
+        "vin": "温",
+        "pon": "蓬",
+        "ton": "通",
+        "kon": "孔",
+        "bon": "邦",
+        "don": "顿",
+        "gon": "贡",
+        "mon": "蒙",
+        "non": "农",
+        "ron": "伦",
+        "lon": "伦",
+        "son": "松",
+        "von": "翁",
+        "pun": "蓬",
+        "tun": "敦",
+        "kun": "昆",
+        "bun": "本",
+        "dun": "敦",
+        "gun": "贡",
+        "mun": "蒙",
+        "nun": "农",
+        "run": "润",
+        "lun": "伦",
+        "sun": "孙",
+        "vun": "文",
+        "han": "汉",
+        "zan": "赞",
+        "qan": "坎",
+        "fan": "凡"
+    },
+    "codaMap": {
+        "r": "尔",
+        "l": "勒",
+        "n": "恩",
+        "d": "德",
+        "s": "斯",
+        "m": "姆",
+        "t": "特",
+        "k": "克",
+        "q": "克",
+        "b": "布",
+        "f": "夫",
+        "z": "兹",
+        "h": "赫",
+        "g": "格"
+    },
+    "deny": [
+        "开罗",
+        "巴格",
+        "大马",
+        "麦加",
+        "麦地",
+        "卡塔",
+        "巴林",
+        "阿曼",
+        "苏丹",
+        "亚历",
+        "加沙",
+        "法塔"
+    ],
+    "salt": 257,
+    "links": {
+        "sounds": {
+            "尼": "ni",
+            "里": "ri",
+            "伊": "i",
+            "堡": null,
+            "巴德": "bad",
+            "集": null,
+            "阿尼": "ani",
+            "伊迪": "idi",
+            "阿里": "ari",
+            "米": "mi",
+            "迪": "di",
+            "西": "si"
+        },
+        "near": [
+            "里利",
+            "罗洛",
+            "格戈",
+            "奇齐",
+            "鲁卢",
+            "克科",
+            "希西",
+            "基吉",
+            "夫福富"
+        ],
+        "family": {
+            "homeShare": 65,
+            "preferredLength": 4,
+            "branches": [
+                "阿尼",
+                "伊迪",
+                "阿里",
+                "米",
+                "迪",
+                "西"
+            ]
+        }
+    },
+    "voicing": {
+        "t": "d",
+        "k": "g"
+    }
+}

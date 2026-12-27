@@ -1,0 +1,19 @@
+{
+    "regional": { "districtCount": 4, "cultureCount": 2, "districtShare": 24, "cultureShare": 10 },
+    "houses": {
+        "settlementYears": 60,
+        "seatYears": 25,
+        "legacyYears": 150,
+        "share": { "labor": 5, "craft": 9, "trade": 13, "learned": 21, "default": 10 }
+    },
+    "migration": {
+        "minimumPeople": 24,
+        "waveYears": 30,
+        "memoryYears": 180,
+        "fullSharePeople": 240,
+        "maxShare": 24,
+        "relayShare": 60,
+        "maxHops": 4
+    },
+    "generationYears": 28
+}

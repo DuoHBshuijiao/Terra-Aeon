@@ -1,0 +1,219 @@
+{
+    "spread": {"singleKeep": 65, "modifierKeep": 25, "reach": 47, "river": 1.25, "road": 1.75, "sea": 0.13, "rugged": 1.75, "dry": 1.34, "border": 0.16, "arrival": 1.24, "repeat": 1.43},
+    "id": "phono-cordillera",
+    "familyTerm": "氏族",
+    "houseTerm": "山地大族",
+    "regional": {
+        "districtCount": 3,
+        "cultureCount": 2,
+        "districtShare": 32,
+        "cultureShare": 8
+    },
+    "houses": {
+        "settlementYears": 65,
+        "seatYears": 30,
+        "legacyYears": 210,
+        "townWeight": 3,
+        "seatWeight": 3,
+        "share": {
+            "labor": 14,
+            "craft": 15,
+            "trade": 11,
+            "learned": 13,
+            "default": 13
+        }
+    },
+    "migration": {
+        "minimumPeople": 14,
+        "waveYears": 30,
+        "memoryYears": 210,
+        "fullSharePeople": 140,
+        "maxShare": 18,
+        "relayShare": 56,
+        "maxHops": 4
+    },
+    "districts": [
+        {
+            "roots": [
+                "kela",
+                "keta",
+                "kila",
+                "kolo",
+                "kuma",
+                "kupa",
+                "laka",
+                "lapa",
+                "lita"
+            ],
+            "families": [
+                "拉马普纳",
+                "克拉卡马",
+                "利卡帕塔",
+                "基萨提卡",
+                "科洛基帕",
+                "古马尼",
+                "昆卡古纳",
+                "卢卡拉"
+            ]
+        },
+        {
+            "roots": [
+                "loka",
+                "loma",
+                "luka",
+                "luma",
+                "maka",
+                "mali",
+                "mika",
+                "mila",
+                "mola"
+            ],
+            "families": [
+                "曼坦塔",
+                "莫洛基帕",
+                "洛马卡马",
+                "马拉卡塔拉",
+                "米斯卡古纳",
+                "乌马纳卡",
+                "穆拉马尼",
+                "卢卡曼塔"
+            ]
+        },
+        {
+            "roots": [
+                "molo",
+                "mula",
+                "naka",
+                "nata",
+                "nema",
+                "nima",
+                "nola",
+                "nupa",
+                "paka",
+                "pama"
+            ],
+            "families": [
+                "潘帕曼塔",
+                "努帕古纳",
+                "帕卡纳卡",
+                "尼纳萨帕",
+                "萨拉卡拉",
+                "喀萨马尼",
+                "皮塔卡马",
+                "穆兰塔"
+            ]
+        },
+        {
+            "roots": [
+                "pilo",
+                "pilu",
+                "pina",
+                "pita",
+                "poma",
+                "puna",
+                "qala",
+                "qali",
+                "qata"
+            ],
+            "families": [
+                "普纳西纳",
+                "波马提卡",
+                "喀萨塔拉",
+                "皮纳基帕",
+                "托拉曼塔",
+                "索帕卡马",
+                "桑卡马尼",
+                "图基萨帕"
+            ]
+        },
+        {
+            "roots": [
+                "qena",
+                "qepa",
+                "qima",
+                "quta",
+                "saka",
+                "sapa",
+                "sena",
+                "sila",
+                "sita"
+            ],
+            "families": [
+                "曲坦塔",
+                "西古马尼",
+                "奇纳提卡",
+                "桑卡塔拉",
+                "克帕西纳",
+                "萨卡萨帕",
+                "阔托卡马",
+                "特帕马尼"
+            ]
+        },
+        {
+            "roots": [
+                "sopa",
+                "sula",
+                "tala",
+                "tama",
+                "tapa",
+                "tepa",
+                "tika",
+                "tina",
+                "tola",
+                "tuki"
+            ],
+            "families": [
+                "塔帕曼塔",
+                "提卡古纳",
+                "图基图帕",
+                "特帕提卡",
+                "托拉卡马",
+                "阿伊卢拉",
+                "索帕马尼",
+                "卡拉帕拉"
+            ]
+        }
+    ],
+    "civilizations": [
+        [
+            "莫龙塔",
+            "塔姆普拉",
+            "利卡图帕",
+            "曲塔卡马",
+            "洛马普纳",
+            "古帕纳卡",
+            "阔卢马尼",
+            "波马普纳"
+        ],
+        [
+            "基萨古纳",
+            "尼纳古塔",
+            "拉帕提卡",
+            "普纳萨帕",
+            "乌恩卡拉",
+            "马拉卡马",
+            "奇纳马尼",
+            "科洛塔拉"
+        ],
+        [
+            "帕卡古纳",
+            "米斯卡拉",
+            "曼塔图帕",
+            "西古卡马",
+            "努帕提卡",
+            "潘帕古塔",
+            "昆卡马尼",
+            "提卡基帕"
+        ],
+        [
+            "卡拉潘塔",
+            "阿拉帕马尼",
+            "基萨帕",
+            "提卡纳卡",
+            "米斯卡马",
+            "西古普纳",
+            "曼塔拉",
+            "尼纳拉"
+        ]
+    ]
+}

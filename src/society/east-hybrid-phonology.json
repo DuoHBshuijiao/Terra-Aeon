@@ -1,0 +1,470 @@
+{
+    "id": "east-hybrid",
+    "label": "东洲混用风",
+    "society": {
+        "model": "realistic-japanese",
+        "family": "japanese",
+        "given": [
+            "ri",
+            "mi",
+            "hi",
+            "yu",
+            "ra",
+            "si"
+        ],
+        "houses": [
+            "ya",
+            "wa",
+            "i",
+            "ha"
+        ]
+    },
+    "category": "agrarian",
+    "maxLen": 4,
+    "consonants": "kstmnhryw",
+    "codas": [
+        "n"
+    ],
+    "roots": [
+        {
+            "raw": "tani",
+            "cat": "water"
+        },
+        {
+            "raw": "kawa",
+            "cat": "water"
+        },
+        {
+            "raw": "mika",
+            "cat": "water"
+        },
+        {
+            "raw": "yuma",
+            "cat": "water"
+        },
+        {
+            "raw": "numa",
+            "cat": "water"
+        },
+        {
+            "raw": "sawa",
+            "cat": "water"
+        },
+        {
+            "raw": "seki",
+            "cat": "water"
+        },
+        {
+            "raw": "kene",
+            "cat": "water"
+        },
+        {
+            "raw": "hama",
+            "cat": "coast"
+        },
+        {
+            "raw": "tosa",
+            "cat": "coast"
+        },
+        {
+            "raw": "suna",
+            "cat": "coast"
+        },
+        {
+            "raw": "waka",
+            "cat": "coast"
+        },
+        {
+            "raw": "minu",
+            "cat": "coast"
+        },
+        {
+            "raw": "nawa",
+            "cat": "coast"
+        },
+        {
+            "raw": "yura",
+            "cat": "coast"
+        },
+        {
+            "raw": "ruri",
+            "cat": "coast"
+        },
+        {
+            "raw": "kasa",
+            "cat": "hill"
+        },
+        {
+            "raw": "saka",
+            "cat": "hill"
+        },
+        {
+            "raw": "taka",
+            "cat": "hill"
+        },
+        {
+            "raw": "mine",
+            "cat": "hill"
+        },
+        {
+            "raw": "hira",
+            "cat": "hill"
+        },
+        {
+            "raw": "yomi",
+            "cat": "hill"
+        },
+        {
+            "raw": "tera",
+            "cat": "hill"
+        },
+        {
+            "raw": "kame",
+            "cat": "hill"
+        },
+        {
+            "raw": "kuro",
+            "cat": "stone"
+        },
+        {
+            "raw": "siro",
+            "cat": "stone"
+        },
+        {
+            "raw": "tama",
+            "cat": "stone"
+        },
+        {
+            "raw": "kiso",
+            "cat": "stone"
+        },
+        {
+            "raw": "toku",
+            "cat": "stone"
+        },
+        {
+            "raw": "reki",
+            "cat": "stone"
+        },
+        {
+            "raw": "kaki",
+            "cat": "stone"
+        },
+        {
+            "raw": "nima",
+            "cat": "stone"
+        },
+        {
+            "raw": "mori",
+            "cat": "wood"
+        },
+        {
+            "raw": "kiri",
+            "cat": "wood"
+        },
+        {
+            "raw": "nara",
+            "cat": "wood"
+        },
+        {
+            "raw": "suki",
+            "cat": "wood"
+        },
+        {
+            "raw": "mera",
+            "cat": "wood"
+        },
+        {
+            "raw": "hono",
+            "cat": "wood"
+        },
+        {
+            "raw": "yuri",
+            "cat": "wood"
+        },
+        {
+            "raw": "kono",
+            "cat": "wood"
+        },
+        {
+            "raw": "noma",
+            "cat": "plain"
+        },
+        {
+            "raw": "sato",
+            "cat": "plain"
+        },
+        {
+            "raw": "haru",
+            "cat": "plain"
+        },
+        {
+            "raw": "somi",
+            "cat": "plain"
+        },
+        {
+            "raw": "mura",
+            "cat": "plain"
+        },
+        {
+            "raw": "sena",
+            "cat": "plain"
+        },
+        {
+            "raw": "nema",
+            "cat": "plain"
+        },
+        {
+            "raw": "turu",
+            "cat": "plain"
+        },
+        {
+            "raw": "yori",
+            "cat": "clan"
+        },
+        {
+            "raw": "naka",
+            "cat": "clan"
+        },
+        {
+            "raw": "koma",
+            "cat": "clan"
+        },
+        {
+            "raw": "hime",
+            "cat": "clan"
+        },
+        {
+            "raw": "nina",
+            "cat": "clan"
+        },
+        {
+            "raw": "sora",
+            "cat": "clan"
+        },
+        {
+            "raw": "yako",
+            "cat": "clan"
+        },
+        {
+            "raw": "wamo",
+            "cat": "clan"
+        }
+    ],
+    "suffixes": {
+        "city": [
+            "no",
+            "ma",
+            "to",
+            "ka",
+            "ri",
+            "wa",
+            "n"
+        ],
+        "water": [
+            "ka",
+            "no",
+            "ma",
+            "se"
+        ],
+        "coast": [
+            "ma",
+            "sa",
+            "to",
+            "wa"
+        ],
+        "hill": [
+            "ka",
+            "mi",
+            "ta",
+            "ne"
+        ],
+        "plain": [
+            "no",
+            "to",
+            "sa",
+            "n"
+        ],
+        "wood": [
+            "ri",
+            "no",
+            "ka",
+            "me"
+        ],
+        "state": [
+            "ma",
+            "to",
+            "no",
+            "ka",
+            "wa"
+        ],
+        "province": [
+            "no",
+            "ma",
+            "ka",
+            "to"
+        ],
+        "river": [
+            "ka",
+            "mi",
+            "ri",
+            "no"
+        ],
+        "mountain": [
+            "ka",
+            "ta",
+            "mi",
+            "ro"
+        ],
+        "lake": [
+            "ma",
+            "no",
+            "mi",
+            "ka"
+        ],
+        "sea": [
+            "ma",
+            "sa",
+            "to"
+        ]
+    },
+    "hybridSuffixes": [
+        "城",
+        "津",
+        "浦",
+        "原"
+    ],
+    "cvMap": {
+        "ka": "香",
+        "ke": "溪",
+        "ki": "桐",
+        "ko": "古",
+        "ku": "九",
+        "sa": "佐",
+        "se": "濑",
+        "si": "志",
+        "so": "宗",
+        "su": "须",
+        "ta": "高",
+        "te": "寺",
+        "ti": "千",
+        "to": "东",
+        "tu": "津",
+        "ma": "真",
+        "me": "梅",
+        "mi": "三",
+        "mo": "茂",
+        "mu": "武",
+        "na": "南",
+        "ne": "音",
+        "ni": "新",
+        "no": "野",
+        "nu": "沼",
+        "ha": "滨",
+        "he": "平",
+        "hi": "日",
+        "ho": "穗",
+        "hu": "富",
+        "ra": "良",
+        "re": "礼",
+        "ri": "里",
+        "ro": "路",
+        "ru": "留",
+        "ya": "山",
+        "ye": "江",
+        "yi": "伊",
+        "yo": "吉",
+        "yu": "由",
+        "wa": "和",
+        "wi": "井",
+        "wo": "尾"
+    },
+    "codaMap": {
+        "n": "原"
+    },
+    "deny": [
+        "东京",
+        "大阪",
+        "京都",
+        "奈良",
+        "福冈",
+        "仙台",
+        "神户",
+        "横滨",
+        "长崎",
+        "日高",
+        "三原"
+    ],
+    "salt": 1009,
+    "links": {
+        "sounds": {
+            "野": "no",
+            "原": "hara",
+            "川": "kawa",
+            "谷": "tani",
+            "田": "ta",
+            "庄": "syo",
+            "宿": "syuku",
+            "町": "mati",
+            "津": "tu",
+            "木": "ki",
+            "山": "yama",
+            "村": "mura",
+            "本": "moto",
+            "冈": "oka",
+            "崎": "saki",
+            "岛": "sima",
+            "泽": "sawa",
+            "桥": "hasi",
+            "口": "kuti",
+            "内": "uti",
+            "井": "i",
+            "峰": "mine",
+            "浦": "ura"
+        },
+        "near": [
+            "古谷",
+            "原元源",
+            "田天",
+            "新心辛",
+            "井景京",
+            "野叶",
+            "溪希西",
+            "真贞",
+            "音银",
+            "久九",
+            "明铭",
+            "滨斌",
+            "香乡",
+            "高皋",
+            "山杉",
+            "梅美",
+            "尾伟",
+            "津金",
+            "穗慧"
+        ],
+        "family": {
+            "homeShare": 55,
+            "preferredLength": 2,
+            "branches": [
+                "木",
+                "山",
+                "村",
+                "本",
+                "冈",
+                "崎",
+                "岛",
+                "泽",
+                "桥",
+                "口",
+                "内",
+                "井",
+                "峰",
+                "浦",
+                "津"
+            ],
+            "inheritedEndings": "野原川谷田木井山岛崎泽村本冈桥口内峰浦津"
+        }
+    },
+    "voicing": {}
+}

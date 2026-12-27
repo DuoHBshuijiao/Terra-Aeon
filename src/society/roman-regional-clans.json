@@ -1,0 +1,219 @@
+{
+    "spread": {"singleKeep": 79, "modifierKeep": 39, "reach": 85, "river": 1.25, "road": 1.85, "sea": 0.56, "rugged": 0.95, "dry": 1, "border": 0.55, "arrival": 1.26, "repeat": 1.3},
+    "id": "phono-roman",
+    "familyTerm": "氏族",
+    "houseTerm": "门第",
+    "regional": {
+        "districtCount": 5,
+        "cultureCount": 3,
+        "districtShare": 18,
+        "cultureShare": 16
+    },
+    "houses": {
+        "settlementYears": 75,
+        "seatYears": 20,
+        "legacyYears": 240,
+        "townWeight": 1,
+        "seatWeight": 6,
+        "share": {
+            "labor": 4,
+            "craft": 9,
+            "trade": 13,
+            "learned": 24,
+            "default": 13
+        }
+    },
+    "migration": {
+        "minimumPeople": 36,
+        "waveYears": 30,
+        "memoryYears": 200,
+        "fullSharePeople": 320,
+        "maxShare": 19,
+        "relayShare": 53,
+        "maxHops": 4
+    },
+    "districts": [
+        {
+            "roots": [
+                "alto",
+                "bada",
+                "bela",
+                "dona",
+                "dora",
+                "dura",
+                "fabi",
+                "fago",
+                "faro"
+            ],
+            "families": [
+                "法巴斯",
+                "阿提利尼",
+                "巴埃比阿恩",
+                "多米提尼",
+                "贝洛雷乌斯",
+                "塞尔根斯",
+                "图拉努斯",
+                "丰达斯"
+            ]
+        },
+        {
+            "roots": [
+                "feno",
+                "fona",
+                "gabo",
+                "gala",
+                "gava",
+                "kado",
+                "kalo",
+                "kama",
+                "kera"
+            ],
+            "families": [
+                "加罗纳斯",
+                "卡埃利尼",
+                "梅里阿恩",
+                "卢基伦斯",
+                "洛里尼",
+                "瓦莱拉斯",
+                "帕皮里尼",
+                "克洛达斯"
+            ]
+        },
+        {
+            "roots": [
+                "koli",
+                "luma",
+                "mare",
+                "marma",
+                "mira",
+                "moda",
+                "mola",
+                "mura",
+                "nava",
+                "nilo"
+            ],
+            "families": [
+                "穆纳提尼",
+                "科米内斯",
+                "米努基阿恩",
+                "马尼拉斯",
+                "拉乌拉斯",
+                "卢塔里斯",
+                "伊乌尼",
+                "弗拉维乌斯"
+            ]
+        },
+        {
+            "roots": [
+                "nora",
+                "orno",
+                "palo",
+                "pana",
+                "peda",
+                "pina",
+                "poga",
+                "pora",
+                "prado"
+            ],
+            "families": [
+                "佩特罗尼",
+                "波姆皮拉斯",
+                "诺维滕斯",
+                "奥克塔维尼",
+                "帕皮拉斯",
+                "达维尼阿恩",
+                "萨卢斯滕斯",
+                "韦里莱乌斯"
+            ]
+        },
+        {
+            "roots": [
+                "riba",
+                "rivo",
+                "roga",
+                "ruba",
+                "sali",
+                "saso",
+                "sena",
+                "sera",
+                "sila"
+            ],
+            "families": [
+                "萨卢斯塔斯",
+                "塞尔吉尼",
+                "丰迪阿恩",
+                "韦里拉斯",
+                "达维纳斯",
+                "埃克纳提尼",
+                "梅内斯",
+                "法巴努斯"
+            ]
+        },
+        {
+            "roots": [
+                "sola",
+                "sorga",
+                "tava",
+                "tili",
+                "tola",
+                "tufa",
+                "tuli",
+                "ulmo",
+                "veda",
+                "vina"
+            ],
+            "families": [
+                "图利阿恩",
+                "阿伦塔斯",
+                "科米尼",
+                "弗拉瓦斯",
+                "卡尼努斯",
+                "拉贝伦斯",
+                "加比内斯",
+                "米努卡斯"
+            ]
+        }
+    ],
+    "civilizations": [
+        [
+            "贝洛伦斯",
+            "瓦莱里尼",
+            "穆纳滕斯",
+            "多米提阿恩",
+            "洛里纳斯",
+            "伊乌纳斯",
+            "马尼利尼",
+            "巴埃比尼"
+        ],
+        [
+            "诺维塔努斯",
+            "克洛迪尼",
+            "阿伦提阿恩",
+            "奥克塔瓦斯",
+            "埃克纳滕斯",
+            "巴埃巴斯",
+            "佩特罗内斯",
+            "丰迪努斯"
+        ],
+        [
+            "图洛鲁斯",
+            "加罗尼",
+            "法比阿恩",
+            "梅特拉斯",
+            "多米塔斯",
+            "卢塔提尼",
+            "拉埃利尼",
+            "诺维塔斯"
+        ],
+        [
+            "波姆皮伦斯",
+            "弗拉维尼",
+            "瓦莱里阿恩",
+            "卡西伦斯",
+            "达维尼",
+            "克洛登斯",
+            "米努基尼",
+            "贝洛拉斯"
+        ]
+    ]
+}

@@ -1,0 +1,589 @@
+{
+    "id": "phono-maritime",
+    "label": "海岭表音语",
+    "society": {
+        "model": "realistic-02",
+        "family": "romance",
+        "given": [
+            "io",
+            "ero",
+            "ina",
+            "el",
+            "os",
+            "en"
+        ],
+        "houses": [
+            "eri",
+            "ano",
+            "isi",
+            "aro"
+        ]
+    },
+    "category": "maritime",
+    "consonants": "ptkbdgmnrlsv",
+    "codas": [
+        "n",
+        "r",
+        "l",
+        "s",
+        "t",
+        "k",
+        "m"
+    ],
+    "roots": [
+        {
+            "raw": "tel",
+            "cat": "water"
+        },
+        {
+            "raw": "mar",
+            "cat": "water"
+        },
+        {
+            "raw": "sel",
+            "cat": "water"
+        },
+        {
+            "raw": "nori",
+            "cat": "water"
+        },
+        {
+            "raw": "palo",
+            "cat": "water"
+        },
+        {
+            "raw": "kemi",
+            "cat": "water"
+        },
+        {
+            "raw": "nira",
+            "cat": "water"
+        },
+        {
+            "raw": "tava",
+            "cat": "water"
+        },
+        {
+            "raw": "rena",
+            "cat": "water"
+        },
+        {
+            "raw": "luma",
+            "cat": "water"
+        },
+        {
+            "raw": "saru",
+            "cat": "water"
+        },
+        {
+            "raw": "vena",
+            "cat": "water"
+        },
+        {
+            "raw": "sali",
+            "cat": "coast"
+        },
+        {
+            "raw": "pata",
+            "cat": "coast"
+        },
+        {
+            "raw": "kora",
+            "cat": "coast"
+        },
+        {
+            "raw": "navi",
+            "cat": "coast"
+        },
+        {
+            "raw": "bela",
+            "cat": "coast"
+        },
+        {
+            "raw": "turi",
+            "cat": "coast"
+        },
+        {
+            "raw": "molo",
+            "cat": "coast"
+        },
+        {
+            "raw": "soka",
+            "cat": "coast"
+        },
+        {
+            "raw": "vani",
+            "cat": "coast"
+        },
+        {
+            "raw": "kapa",
+            "cat": "coast"
+        },
+        {
+            "raw": "kar",
+            "cat": "hill"
+        },
+        {
+            "raw": "mun",
+            "cat": "hill"
+        },
+        {
+            "raw": "taka",
+            "cat": "hill"
+        },
+        {
+            "raw": "goro",
+            "cat": "hill"
+        },
+        {
+            "raw": "piku",
+            "cat": "hill"
+        },
+        {
+            "raw": "kolo",
+            "cat": "hill"
+        },
+        {
+            "raw": "sapa",
+            "cat": "hill"
+        },
+        {
+            "raw": "buka",
+            "cat": "hill"
+        },
+        {
+            "raw": "daru",
+            "cat": "hill"
+        },
+        {
+            "raw": "kera",
+            "cat": "hill"
+        },
+        {
+            "raw": "peto",
+            "cat": "stone"
+        },
+        {
+            "raw": "kalu",
+            "cat": "stone"
+        },
+        {
+            "raw": "marm",
+            "cat": "stone"
+        },
+        {
+            "raw": "tolo",
+            "cat": "stone"
+        },
+        {
+            "raw": "bata",
+            "cat": "stone"
+        },
+        {
+            "raw": "rako",
+            "cat": "stone"
+        },
+        {
+            "raw": "sila",
+            "cat": "stone"
+        },
+        {
+            "raw": "daka",
+            "cat": "stone"
+        },
+        {
+            "raw": "ber",
+            "cat": "wood"
+        },
+        {
+            "raw": "salo",
+            "cat": "wood"
+        },
+        {
+            "raw": "pina",
+            "cat": "wood"
+        },
+        {
+            "raw": "keta",
+            "cat": "wood"
+        },
+        {
+            "raw": "loko",
+            "cat": "wood"
+        },
+        {
+            "raw": "mela",
+            "cat": "wood"
+        },
+        {
+            "raw": "nuka",
+            "cat": "wood"
+        },
+        {
+            "raw": "tama",
+            "cat": "wood"
+        },
+        {
+            "raw": "pela",
+            "cat": "plain"
+        },
+        {
+            "raw": "kamo",
+            "cat": "plain"
+        },
+        {
+            "raw": "dona",
+            "cat": "plain"
+        },
+        {
+            "raw": "sima",
+            "cat": "plain"
+        },
+        {
+            "raw": "tara",
+            "cat": "plain"
+        },
+        {
+            "raw": "vaka",
+            "cat": "plain"
+        },
+        {
+            "raw": "nero",
+            "cat": "plain"
+        },
+        {
+            "raw": "balu",
+            "cat": "plain"
+        },
+        {
+            "raw": "kura",
+            "cat": "clan"
+        },
+        {
+            "raw": "telo",
+            "cat": "clan"
+        },
+        {
+            "raw": "nema",
+            "cat": "clan"
+        },
+        {
+            "raw": "suko",
+            "cat": "clan"
+        },
+        {
+            "raw": "bira",
+            "cat": "clan"
+        },
+        {
+            "raw": "pomo",
+            "cat": "clan"
+        },
+        {
+            "raw": "lata",
+            "cat": "clan"
+        },
+        {
+            "raw": "gama",
+            "cat": "clan"
+        },
+        {
+            "raw": "mira",
+            "cat": "clan"
+        },
+        {
+            "raw": "keda",
+            "cat": "clan"
+        },
+        {
+            "raw": "tupa",
+            "cat": "clan"
+        },
+        {
+            "raw": "sora",
+            "cat": "clan"
+        },
+        {
+            "raw": "veta",
+            "cat": "clan"
+        },
+        {
+            "raw": "duma",
+            "cat": "clan"
+        },
+        {
+            "raw": "puro",
+            "cat": "clan"
+        },
+        {
+            "raw": "nala",
+            "cat": "clan"
+        }
+    ],
+    "suffixes": {
+        "city": [
+            "dun",
+            "tor",
+            "va",
+            "en",
+            "kal"
+        ],
+        "water": [
+            "mel",
+            "tor",
+            "na"
+        ],
+        "coast": [
+            "var",
+            "na",
+            "tor"
+        ],
+        "hill": [
+            "kar",
+            "dun",
+            "ra"
+        ],
+        "plain": [
+            "en",
+            "va",
+            "ba"
+        ],
+        "wood": [
+            "ber",
+            "en",
+            "la"
+        ],
+        "state": [
+            "ia",
+            "an",
+            "or",
+            "is"
+        ],
+        "province": [
+            "en",
+            "al",
+            "os",
+            "um"
+        ],
+        "river": [
+            "ar",
+            "el",
+            "is",
+            "on"
+        ],
+        "mountain": [
+            "kar",
+            "gor",
+            "dun",
+            "ta"
+        ],
+        "lake": [
+            "na",
+            "va",
+            "la",
+            "ma"
+        ],
+        "sea": [
+            "mar",
+            "sal",
+            "nor"
+        ]
+    },
+    "hybridSuffixes": [
+        "dun",
+        "tor",
+        "kal",
+        "va"
+    ],
+    "cvMap": {
+        "pa": "帕",
+        "pe": "佩",
+        "pi": "皮",
+        "po": "波",
+        "pu": "普",
+        "ta": "塔",
+        "te": "特",
+        "ti": "提",
+        "to": "托",
+        "tu": "图",
+        "ka": "卡",
+        "ke": "克",
+        "ki": "基",
+        "ko": "科",
+        "ku": "库",
+        "ba": "巴",
+        "be": "贝",
+        "bi": "比",
+        "bo": "博",
+        "bu": "布",
+        "da": "达",
+        "de": "德",
+        "di": "迪",
+        "do": "多",
+        "du": "杜",
+        "ga": "加",
+        "ge": "格",
+        "gi": "吉",
+        "go": "戈",
+        "gu": "古",
+        "ma": "马",
+        "me": "梅",
+        "mi": "米",
+        "mo": "莫",
+        "mu": "穆",
+        "na": "纳",
+        "ne": "内",
+        "ni": "尼",
+        "no": "诺",
+        "nu": "努",
+        "ra": "拉",
+        "re": "雷",
+        "ri": "瑞",
+        "ro": "罗",
+        "ru": "鲁",
+        "la": "兰",
+        "le": "列",
+        "li": "利",
+        "lo": "洛",
+        "lu": "卢",
+        "sa": "萨",
+        "se": "塞",
+        "si": "西",
+        "so": "索",
+        "su": "苏",
+        "va": "瓦",
+        "ve": "韦",
+        "vi": "维",
+        "vo": "沃",
+        "vu": "乌"
+    },
+    "cvnMap": {
+        "pan": "潘",
+        "tan": "坦",
+        "kan": "坎",
+        "ban": "班",
+        "dan": "丹",
+        "gan": "甘",
+        "man": "曼",
+        "nan": "南",
+        "ran": "然",
+        "lan": "兰",
+        "san": "桑",
+        "van": "凡",
+        "pen": "彭",
+        "ten": "滕",
+        "ken": "肯",
+        "ben": "本",
+        "den": "登",
+        "gen": "根",
+        "men": "门",
+        "nen": "涅",
+        "ren": "伦",
+        "len": "伦",
+        "sen": "森",
+        "ven": "文",
+        "pin": "平",
+        "tin": "廷",
+        "kin": "金",
+        "bin": "宾",
+        "din": "丁",
+        "gin": "吉",
+        "min": "明",
+        "nin": "宁",
+        "rin": "林",
+        "lin": "林",
+        "sin": "辛",
+        "vin": "温",
+        "pon": "蓬",
+        "ton": "通",
+        "kon": "孔",
+        "bon": "邦",
+        "don": "东",
+        "gon": "贡",
+        "mon": "蒙",
+        "non": "农",
+        "ron": "隆",
+        "lon": "龙",
+        "son": "松",
+        "von": "翁",
+        "pun": "蓬",
+        "tun": "敦",
+        "kun": "昆",
+        "bun": "本",
+        "dun": "敦",
+        "gun": "贡",
+        "mun": "蒙",
+        "nun": "农",
+        "run": "润",
+        "lun": "伦",
+        "sun": "孙",
+        "vun": "文"
+    },
+    "codaMap": {
+        "n": "恩",
+        "r": "尔",
+        "l": "勒",
+        "s": "斯",
+        "t": "特",
+        "k": "克",
+        "m": "姆"
+    },
+    "deny": [
+        "巴黎",
+        "罗马",
+        "雅典",
+        "伦敦",
+        "柏林",
+        "马德里",
+        "东京",
+        "北京",
+        "上海",
+        "帕马",
+        "巴库",
+        "苏丹",
+        "卡塔",
+        "萨拉"
+    ],
+    "salt": 17,
+    "links": {
+        "sounds": {
+            "诺": "no",
+            "里": "ri",
+            "尼": "ni",
+            "港": null,
+            "波利": "poli",
+            "维拉": "vira",
+            "里尼": "rini",
+            "内里": "neri",
+            "罗": "ro",
+            "蒂": "ti",
+            "莱": "le",
+            "西": "si"
+        },
+        "near": [
+            "罗洛",
+            "利里",
+            "鲁卢",
+            "克科",
+            "格戈",
+            "波博"
+        ],
+        "family": {
+            "homeShare": 62,
+            "preferredLength": 4,
+            "branches": [
+                "里尼",
+                "内里",
+                "罗",
+                "蒂",
+                "莱",
+                "西"
+            ]
+        }
+    },
+    "voicing": {
+        "p": "b",
+        "t": "d",
+        "k": "g"
+    }
+}

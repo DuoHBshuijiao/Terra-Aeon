@@ -92,6 +92,8 @@ const entries = [
   ["src/society/toponymy.ts", "site/engine/core/toponymy.js"],
   ["src/society/han-toponymy.ts", "site/engine/core/han-toponymy.js"],
   ["src/society/phono-toponymy.ts", "site/engine/core/phono-toponymy.js"],
+  ["src/society/anthroponymy.ts", "site/engine/core/anthroponymy.js"],
+  ["src/society/historical-names.ts", "site/engine/core/historical-names.js"],
   ["src/naming.ts", "site/engine/core/naming.js"],
   ["src/life-story.ts", "site/engine/core/life-story.js"],
   ["src/kernels/noise-core.ts", "site/engine/core/noise-core.js"],
@@ -348,6 +350,56 @@ async function main() {
     try {
       await esbuild.build({
         entryPoints: [src],
+        // 词库保留为可独立编辑的 JSON，构建时内联，页面与 Worker 无需异步读文件。
+        format: ["src/society/anthroponymy.ts", "src/society/historical-names.ts", "src/society/phono-toponymy.ts"].includes(src) ? "iife" : undefined,
+        define: src === "src/society/phono-toponymy.ts"
+          ? {
+              PHONO_PROFILES: JSON.stringify(
+                Object.keys(require("../src/society/historical-name-rules.json"))
+                  .filter((id) => id !== "han-classical")
+                  .map((id) => {
+                    const profile = require("../src/society/" + id.replace(/^phono-/, "") + "-phonology.json");
+                    if (profile.id !== id) throw new Error("音系档案 ID 不一致 " + id);
+                    return profile;
+                  })
+              )
+            }
+          : src === "src/society/historical-names.ts"
+          ? {
+              HISTORICAL_NAME_RULES: JSON.stringify(require("../src/society/historical-name-rules.json")),
+              HAN_REGIONAL_CLANS: JSON.stringify(require("../src/society/han-regional-clans.json")),
+              HAN_CLAN_RULES: JSON.stringify(require("../src/society/han-clan-rules.json")),
+              PHONO_REGIONAL_CLANS: JSON.stringify(
+                Object.keys(require("../src/society/historical-name-rules.json"))
+                  .filter((id) => id !== "han-classical")
+                  .map((id) => {
+                    const clans = require("../src/society/" + id.replace(/^phono-/, "") + "-regional-clans.json");
+                    if (clans.id !== id) throw new Error("地域家族词库 ID 不一致 " + id);
+                    return clans;
+                  })
+              )
+            }
+          : src === "src/society/anthroponymy.ts"
+          ? {
+              HAN_PERSON_NAMES: JSON.stringify(require("../src/society/han-person-names.json")),
+              HAN_SURNAME_RULES: JSON.stringify(require("../src/society/han-surname-rules.json")),
+              HAN_LINEAGE_STYLES: JSON.stringify(require("../src/society/han-lineage-styles.json")),
+              HAN_NAME_CONSTRAINTS: JSON.stringify(require("../src/society/han-name-constraints.json")),
+              STEPPE_PERSON_NAMES: JSON.stringify(require("../src/society/steppe-person-names.json")),
+              PHONO_PERSON_NAMES: JSON.stringify([
+                require("../src/society/maritime-person-names.json"),
+                require("../src/society/desert-person-names.json"),
+                require("../src/society/island-person-names.json"),
+                require("../src/society/roman-person-names.json"),
+                require("../src/society/germanic-person-names.json"),
+                require("../src/society/slavic-person-names.json"),
+                require("../src/society/celtic-person-names.json"),
+                require("../src/society/savanna-person-names.json"),
+                require("../src/society/cordillera-person-names.json"),
+                require("../src/society/east-hybrid-person-names.json")
+              ])
+            }
+          : {},
         outfile,
         charset: "utf8",
         logLevel: "warning",

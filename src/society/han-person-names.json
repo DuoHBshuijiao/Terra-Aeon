@@ -1,0 +1,62 @@
+{
+    "surnames": [
+        "裴pei2 陶tao2 桓huan2 邵shao4 郗xi1 岑cen2 郁yu4 余yu2 棠tang2 容rong2 祁qi2 融rong2",
+        "郇xun2 邰tai2 郜gao4 鄢yan1 邶bei4 郯tan2 郑zheng4 董dong3 沈shen3 江jiang1 温wen1 姚yao2",
+        "陆lu4 顾gu4 许xu3 贺he4 费fei4 范fan4 柳liu3 杜du4 石shi2 薛xue1 方fang1 苏su1",
+        "欧ou1阳yang2 司si1马ma3 上shang4官guan1 夏xia4侯hou2",
+        "谢xie4 崔cui1 卢lu2 萧xiao1 魏wei4 宋song4 程cheng2 袁yuan2 傅fu4 潘pan1 蔡cai4 曹cao2",
+        "韩han2 冯feng2 邓deng4 彭peng2 吕lv3 蒋jiang3 贾jia3 丁ding1 梁liang2 严yan2 秦qin2 楚chu3",
+        "林lin2 孟meng4 阮ruan3 邹zou1 尹yin3 韦wei2 钟zhong1 虞yu2 黎li2 颜yan2 纪ji4 舒shu1",
+        "陈chen2 周zhou1 吴wu2 孙sun1 朱zhu1 徐xu2 胡hu2 高gao1 郭guo1 何he2 罗luo2 马ma3",
+        "赵zhao4 钱qian2 李li3 王wang2 张zhang1 刘liu2 杨yang2 黄huang2 姜jiang1 戴dai4 汪wang1 殷yin1",
+        "夏xia4 莫mo4 孔kong3 康kang1 史shi3 汤tang1 卫wei4 霍huo4 晏yan4 卓zhuo2 窦dou4 荀xun2",
+        "屈qu1 谭tan2 施shi1 邢xing2 詹zhan1 乔qiao2",
+        "诸zhu1葛ge3 东dong1方fang1 皇huang2甫fu3 慕mu4容rong2 宇yu3文wen2 司si1徒tu2 独du2孤gu1 公gong1孙sun1 端duan1木mu4"
+    ],
+    "domainReadings": "白bai2 包bao1 鲍bao4 毕bi4 卞bian4 成cheng2 段duan4 樊fan2 封feng1 耿geng3 宫gong1 龚gong1 关guan1 管guan3 洪hong2 姬ji1 赖lai4 蓝lan2 郎lang2 雷lei2 连lian2 龙long2 穆mu4 倪ni2 邱qiu1 任ren2 唐tang2 万wan4 西xi1 叶ye4 易yi4 于yu2 曾zeng1 翟zhai2 祝zhu4 洛luo4 燕yan1 商shang1 曲qu1 项xiang4 路lu4 柴chai2 滕teng2 原yuan2 甘gan1 米mi3",
+    "houseReadings": "弦xian2 洄hui2 泠ling2 枳zhi3 蔚wei4 绥sui2 阆lang4 旻min2 夷yi2 茹ru2 皋gao1 雍yong1 邺ye4 庐lu2 应ying4 缙jin4 雒luo4 箕ji1 宿su4 绎yi4 宓mi4 虔qian2 冉ran3 俞yu2 夙su4 韶shao2 奚xi1 亘gen4 昙tan2 绛jiang4 迢tiao2 扶fu2 弋yi4 蒙meng2",
+    "groups": {
+        "virtue": "仁ren2 礼li3 信xin4 恭gong1 谦qian1 敬jing4 慎shen4 义yi4 正zheng4 和he2 敏min3 诚cheng2 忠zhong1 孝xiao4 廉lian2 洁jie2 宽kuan1 贞zhen1 厚hou4 笃du3 谨jin3 肃su4 端duan1 庄zhuang1 醇chun2 恕shu4 俭jian3 慈ci2 睦mu4 友you3 贤xian2 哲zhe2 恒heng2 恪ke4",
+        "letters": "文wen2 修xiu1 学xue2 章zhang1 简jian3 述shu4 思si1 书shu1 典dian3 识shi2 诗shi1 墨mo4 辞ci2 赋fu4 笺jian1 翰han4 儒ru2 策ce4 谱pu3 铭ming2 咏yong3 颂song4 经jing1 籍ji2 艺yi4 律lv4 论lun4 辨bian4 悟wu4 渊yuan1 藻zao3 斐fei3 砚yan4 衡heng2",
+        "land": "川chuan1 岳yue4 沅yuan2 洲zhou1 溪xi1 源yuan2 松song1 泉quan2 山shan1 林lin2 泽ze2 峰feng1 岚lan2 岫xiu4 岭ling3 崖ya2 岩yan2 涧jian4 汀ting1 渚zhu3 浦pu3 滨bin1 澜lan2 涛tao1 沧cang1 溟ming2 柏bai3 梧wu2 桐tong2 枫feng1 杉shan1 槐huai2 麓lu4 峦luan2 岱dai4 池chi2",
+        "jade": "珩heng2 璋zhang1 琬wan3 瑶yao2 璞pu2 珣xun2 瑾jin3 琼qiong2 珂ke1 瑜yu2 琳lin2 琅lang2 瑛ying1 璇xuan2 璐lu4 琪qi2 琛chen1 瑞rui4 珏jue2 琦qi2 璟jing3 珉min2 玖jiu3 琰yan3 琮cong2 璜huang2 璧bi4 玉yu4 珠zhu1 玳dai4 珝xu3 琯guan3",
+        "valor": "毅yi4 烈lie4 骁xiao1 雄xiong2 靖jing4 武wu3 勇yong3 刚gang1 威wei1 健jian4 锋feng1 锐rui4 勋xun1 彪biao1 虎hu3 豹bao4 骏jun4 骐qi2 驰chi2 韬tao1 略lve4 轩xuan1 昂ang2 豪hao2 杰jie2 悍han4 征zheng1 戍shu4 铠kai3 戈ge1 剑jian4 霆ting2",
+        "wish": "安an1 宁ning2 寿shou4 康kang1 顺shun4 福fu2 泰tai4 乐le4 平ping2 吉ji2 庆qing4 祥xiang2 禄lu4 祯zhen1 祺qi2 禧xi3 祐you4 欣xin1 愉yu2 悦yue4 畅chang4 达da2 盛sheng4 隆long2 荣rong2 华hua2 熙xi1 煦xu4 遂sui4 颐yi2 龄ling2 椿chun1 满man3 旺wang4",
+        "farm": "禾he2 丰feng1 稷ji4 耕geng1 穗sui4 桑sang1 麦mai4 田tian2 黍shu3 谷gu3 稼jia4 穑se4 粟su4 稻dao4 粱liang2 菽shu1 麻ma2 耘yun2 畴chou2 陇long3 阡qian1 陌mo4 畦qi2 圃pu3 园yuan2 仓cang1 廪lin3 稔ren3 穰rang2 农nong2",
+        "plain": "旦dan4 申shen1 由you2 丘qiu1 固gu4 尚shang4 涉she4 直zhi2 朴pu3 良liang2 实shi2 质zhi4 凡fan2 拙zhuo1 常chang2 久jiu3 稳wen3 确que4 勤qin2 劳lao2 寅yin2 辰chen2 午wu3 酉you3 庚geng1 辛xin1 丙bing3 戊wu4 癸gui3 壬ren2",
+        "grace": "仪yi2 兰lan2 芳fang1 静jing4 素su4 惠hui4 婉wan3 淑shu1 雅ya3 容rong2 清qing1 秀xiu4 娴xian2 柔rou2 韵yun4 慧hui4 芸yun2 芷zhi3 蕙hui4 梅mei2 莲lian2 荷he2 菊ju2 萱xuan1 薇wei1 蓉rong2 芙fu2 妍yan2 姿zi1 婷ting2 曼man4 姝shu1 婵chan2 凝ning2 皎jiao3 莹ying2"
+    },
+    "prefixes": {
+        "virtue": "怀huai2 秉bing3 允yun3 克ke4 崇chong2 尚shang4 敦dun1 履lv3 明ming2 奉feng4 慕mu4 希xi1 念nian4",
+        "letters": "博bo2 崇chong2 明ming2 子zi3 知zhi1 希xi1 慕mu4 延yan2 彦yan4 仲zhong4 叔shu1 广guang3 弘hong2",
+        "land": "长chang2 云yun2 青qing1 望wang4 苍cang1 碧bi4 远yuan3 寒han2 幽you1 临lin2 归gui1 栖qi1 凌ling2",
+        "jade": "怀huai2 佩pei4 如ru2 蕴yun4 含han2 琢zhuo2 润run4 映ying4 朗lang3 翠cui4 抱bao4 惜xi1",
+        "valor": "振zhen4 崇chong2 明ming2 扬yang2 凌ling2 镇zhen4 建jian4 耀yao4 铁tie3 定ding4 展zhan3 承cheng2",
+        "wish": "永yong3 延yan2 嘉jia1 长chang2 天tian1 广guang3 普pu3 鸿hong2 茂mao4 宏hong2 宝bao3 金jin1 益yi4",
+        "farm": "春chun1 秋qiu1 宜yi2 新xin1 东dong1 南nan2 晚wan3 晴qing2 雨yu3 润run4 岁sui4 早zao3",
+        "plain": "伯bo2 仲zhong4 叔shu1 季ji4 孟meng4 大da4 三san1 五wu3 七qi1 九jiu3 小xiao3 子zi3",
+        "grace": "令ling4 嘉jia1 怀huai2 若ruo4 宛wan3 惜xi1 映ying4 含han2 采cai3 慕mu4 轻qing1 晓xiao3 梦meng4"
+    },
+    "verses": [
+        "景jing3 承cheng2 守shou3 道dao4 维wei2 昭zhao1 世shi4 昌chang1",
+        "元yuan2 启qi3 宗zong1 德de2 绍shao4 志zhi4 存cun2 真zhen1",
+        "弘hong2 远yuan3 传chuan2 家jia1 敦dun1 本ben3 致zhi4 知zhi1",
+        "兴xing1 邦bang1 继ji4 善shan4 立li4 言yan2 允yun3 光guang1",
+        "开kai1 基ji1 树shu4 业ye4 培pei2 根gen1 永yong3 延yan2",
+        "克ke4 念nian4 先xian1 猷you2 秉bing3 节jie2 持chi2 躬gong1",
+        "明ming2 时shi2 济ji4 物wu4 宣xuan1 化hua4 育yu4 才cai2",
+        "齐qi2 治zhi4 垂chui2 范fan4 振zhen4 绪xu4 扬yang2 徽hui1",
+        "澄cheng2 心xin1 养yang3 性xing4 履lv3 坦tan3 怀huai2 虚xu1",
+        "仰yang3 止zhi3 崇chong2 望wang4 溯su4 统tong3 绵mian2 祚zuo4",
+        "嘉jia1 谋mou2 建jian4 绩ji4 焕huan4 彩cai3 呈cheng2 辉hui1",
+        "博bo2 古gu3 通tong1 今jin1 广guang3 益yi4 宏hong2 图tu2",
+        "奉feng4 公gong1 恤xu4 民min2 定ding4 鼎ding3 肇zhao4 休xiu1",
+        "希xi1 圣sheng4 慕mu4 彦yan4 显xian3 耀yao4 门men2 庭ting2"
+    ],
+    "avoid": [
+        "长长", "秋田", "博学", "明白", "春耕", "长寿", "家书", "邦交", "守信", "立正",
+        "明文", "广博", "文学", "文章", "文书", "书信", "和平", "安全", "诚实", "认真",
+        "春麦", "秋麦", "大田", "小田", "新农", "早稻", "晚稻", "树林", "开山", "长久",
+        "永久", "家常", "平常", "大实", "小实", "通达"
+    ]
+}

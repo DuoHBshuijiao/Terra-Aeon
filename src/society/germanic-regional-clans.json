@@ -1,0 +1,219 @@
+{
+    "spread": {"singleKeep": 47, "modifierKeep": 24, "reach": 62, "river": 1.31, "road": 1.42, "sea": 0.68, "rugged": 1.1, "dry": 1.2, "border": 0.28, "arrival": 1.3, "repeat": 1.42},
+    "id": "phono-germanic",
+    "familyTerm": "家族",
+    "houseTerm": "领主家族",
+    "regional": {
+        "districtCount": 4,
+        "cultureCount": 2,
+        "districtShare": 25,
+        "cultureShare": 9
+    },
+    "houses": {
+        "settlementYears": 55,
+        "seatYears": 25,
+        "legacyYears": 160,
+        "townWeight": 4,
+        "seatWeight": 4,
+        "share": {
+            "labor": 7,
+            "craft": 12,
+            "trade": 15,
+            "learned": 16,
+            "default": 13
+        }
+    },
+    "migration": {
+        "minimumPeople": 22,
+        "waveYears": 28,
+        "memoryYears": 165,
+        "fullSharePeople": 220,
+        "maxShare": 21,
+        "relayShare": 58,
+        "maxHops": 4
+    },
+    "districts": [
+        {
+            "roots": [
+                "alme",
+                "bade",
+                "berg",
+                "birk",
+                "bork",
+                "bren",
+                "brim",
+                "brin",
+                "dahl"
+            ],
+            "families": [
+                "巴勒德金",
+                "达吉格",
+                "阿斯克森",
+                "贝尔达勒",
+                "比尔卡尔德",
+                "布里姆内尔",
+                "博尔克森",
+                "贡费勒特"
+            ]
+        },
+        {
+            "roots": [
+                "eske",
+                "fald",
+                "falk",
+                "feld",
+                "flin",
+                "fod",
+                "fren",
+                "gard",
+                "grim"
+            ],
+            "families": [
+                "埃德伦格",
+                "福勒克森",
+                "法勒克松",
+                "加尔德金",
+                "夫雷纳尔德",
+                "格里姆达勒",
+                "费勒德内尔",
+                "芬费勒特"
+            ]
+        },
+        {
+            "roots": [
+                "grit",
+                "grun",
+                "hage",
+                "hald",
+                "harn",
+                "hoge",
+                "holm",
+                "holt",
+                "kald",
+                "kale"
+            ],
+            "families": [
+                "哈格达勒",
+                "卡勒德松",
+                "霍勒姆金",
+                "格鲁农格",
+                "诺尔德森",
+                "托尔格伦",
+                "维拉尔德",
+                "克然费勒特"
+            ]
+        },
+        {
+            "roots": [
+                "kalt",
+                "keld",
+                "klint",
+                "kran",
+                "land",
+                "lind",
+                "lund",
+                "malm",
+                "mark"
+            ],
+            "families": [
+                "马勒姆森",
+                "伦德林格",
+                "林德金",
+                "克拉尔德",
+                "罗德松",
+                "瓦勒格伦",
+                "孙德内尔",
+                "西格达勒"
+            ]
+        },
+        {
+            "roots": [
+                "mede",
+                "mer",
+                "morn",
+                "mose",
+                "nes",
+                "nord",
+                "pold",
+                "ragn",
+                "rige"
+            ],
+            "families": [
+                "莫尔宁格",
+                "然德内尔",
+                "内尔松",
+                "古纳尔德",
+                "诺尔德金",
+                "斯文达勒",
+                "塔尔恩森",
+                "赫勒姆格伦"
+            ]
+        },
+        {
+            "roots": [
+                "rude",
+                "skag",
+                "skar",
+                "sten",
+                "sund",
+                "tarn",
+                "tors",
+                "ulfe",
+                "vik",
+                "vorn"
+            ],
+            "families": [
+                "沃尔恩森",
+                "孙达尔德",
+                "托尔松",
+                "维伦格",
+                "斯卡尔内尔",
+                "多尔恩格伦",
+                "塔尔恩达勒",
+                "然德金"
+            ]
+        }
+    ],
+    "civilizations": [
+        [
+            "菲宁格",
+            "哈勒德森",
+            "夫伦松",
+            "埃勒德金",
+            "伦达尔德",
+            "法尔格伦",
+            "贡霍勒姆",
+            "达格达勒"
+        ],
+        [
+            "马尔金格",
+            "芬霍勒姆",
+            "瓦勒达勒",
+            "林德格伦",
+            "布然德森",
+            "贝尔恩金",
+            "西格蒙德",
+            "赫勒姆松"
+        ],
+        [
+            "罗德金",
+            "菲农格",
+            "费勒德森",
+            "内尔达勒",
+            "巴勒德松",
+            "多尔纳尔德",
+            "阿勒克内尔",
+            "莫尔恩格伦"
+        ],
+        [
+            "霍勒顿格",
+            "加尔德森",
+            "沃尔恩松",
+            "博尔格蒙德",
+            "比尔克达勒",
+            "卡勒德金",
+            "福勒克内尔",
+            "夫伦格伦"
+        ]
+    ]
+}

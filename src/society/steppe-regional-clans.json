@@ -1,0 +1,218 @@
+{
+    "spread": {"singleKeep": 74, "modifierKeep": 38, "reach": 92, "river": 1.26, "road": 1.18, "sea": 0.15, "rugged": 1.27, "dry": 0.48, "border": 0.44, "arrival": 1.45, "repeat": 1.6},
+    "id": "phono-steppe",
+    "familyTerm": "氏族",
+    "houseTerm": "部族大姓",
+    "regional": {
+        "districtCount": 4,
+        "cultureCount": 3,
+        "districtShare": 28,
+        "cultureShare": 16
+    },
+    "houses": {
+        "settlementYears": 35,
+        "seatYears": 18,
+        "legacyYears": 130,
+        "townWeight": 1,
+        "seatWeight": 4,
+        "share": {
+            "labor": 13,
+            "craft": 10,
+            "trade": 12,
+            "learned": 14,
+            "default": 12
+        }
+    },
+    "migration": {
+        "minimumPeople": 12,
+        "waveYears": 20,
+        "memoryYears": 175,
+        "fullSharePeople": 120,
+        "maxShare": 34,
+        "relayShare": 82,
+        "maxHops": 6
+    },
+    "districts": [
+        {
+            "roots": [
+                "altan",
+                "badur",
+                "balan",
+                "bara",
+                "bela",
+                "berk",
+                "bora",
+                "bula",
+                "dalan"
+            ],
+            "families": [
+                "伯伦勒尔",
+                "博兰坦",
+                "巴兰特昆",
+                "阿兰努勒",
+                "布勒噶达乌",
+                "克伦列克",
+                "特勒里特",
+                "色伦利格"
+            ]
+        },
+        {
+            "roots": [
+                "dasa",
+                "dena",
+                "dola",
+                "dura",
+                "gala",
+                "gola",
+                "guma",
+                "hada",
+                "hura"
+            ],
+            "families": [
+                "哈兰卢克",
+                "多林德伊",
+                "噶兰尔昆",
+                "都格卢勒",
+                "卡尔卢坦",
+                "奇达努特",
+                "曼古那尔",
+                "阔林利格"
+            ]
+        },
+        {
+            "roots": [
+                "kagan",
+                "kela",
+                "kema",
+                "kermen",
+                "kora",
+                "kosa",
+                "kuda",
+                "kula",
+                "kuru"
+            ],
+            "families": [
+                "坎噶鲁特",
+                "库曼昆",
+                "阔林格尔",
+                "克拉达乌",
+                "奥伊拉坦",
+                "乌兰布勒",
+                "卡尔卢克",
+                "梅尔奇滕"
+            ]
+        },
+        {
+            "roots": [
+                "lura",
+                "mara",
+                "mela",
+                "mora",
+                "mura",
+                "nara",
+                "nema",
+                "nula",
+                "nura"
+            ],
+            "families": [
+                "莫尔贡坦",
+                "那伊曼昆",
+                "曼古勒",
+                "梅尔奇特",
+                "毕勒格金",
+                "苏伦兰尔",
+                "塔尔卢克",
+                "图古尔卢格"
+            ]
+        },
+        {
+            "roots": [
+                "orgo",
+                "qara",
+                "qulan",
+                "rula",
+                "sar",
+                "seng",
+                "sira",
+                "sogo",
+                "suda"
+            ],
+            "families": [
+                "曲坦兰尔",
+                "萨卢尔坦",
+                "苏伦古特",
+                "奥鲁努勒",
+                "色伦利克",
+                "齐拉克达乌",
+                "诺甘卢格",
+                "库尔兰昆"
+            ]
+        },
+        {
+            "roots": [
+                "sula",
+                "tala",
+                "temu",
+                "teng",
+                "toga",
+                "tola",
+                "toma",
+                "tuga",
+                "turu",
+                "tusa"
+            ],
+            "families": [
+                "托尔古兰尔",
+                "塔鲁特",
+                "特勒列克",
+                "图马鲁勒",
+                "苏勒都坦",
+                "奇巴昆",
+                "伯伦德伊",
+                "巴林利格"
+            ]
+        }
+    ],
+    "civilizations": [
+        [
+            "乌拉那尔",
+            "萨勒坎昆",
+            "噶兰鲁勒",
+            "曲塔努特",
+            "阿兰坦",
+            "哈噶拉克",
+            "毕勒格德伊",
+            "多林利格"
+        ],
+        [
+            "博兰卢格",
+            "诺甘戈尔",
+            "那伊曼坦",
+            "布勒噶昆",
+            "坎噶鲁勒",
+            "莫尔戈努特",
+            "托尔古卢克",
+            "都格兰达乌"
+        ],
+        [
+            "齐拉昆",
+            "曼古特",
+            "托尔古勒",
+            "伯肯金",
+            "克拉卢克",
+            "哈噶尔坦",
+            "奥恩古尔",
+            "奇丹达乌"
+        ],
+        [
+            "诺噶努特",
+            "图古鲁勒",
+            "塔尔卢格",
+            "阔林列克",
+            "巴林滕",
+            "阿兰戈尔",
+            "库曼达乌",
+            "多伦昆"
+        ]
+    ]
+}

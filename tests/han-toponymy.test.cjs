@@ -50,11 +50,12 @@ test('山水专名分组构词，换通名不复用同一专名，大地图仍�
     }
 });
 
-test('架空古典须显式选择，原写实库和默认抽取顺序不变', () => {
+test('架空古典默认启用，旧版保留原写实库顺序', () => {
     assert.deepEqual(
-        g.NameGen.libraries({}).map((l) => l.id),
+        g.NameGen.libraries({ histV: 9 }).map((l) => l.id),
         original
     );
+    assert.deepEqual([...g.NameGen.builtinIds()], [han.id]);
     const [real] = g.NameGen.libraries({ cultureSelection: ['realistic-00'] });
     assert.equal(g.NameGen.drawer(new Set(), () => 0)(real, 'cities'), '洛阳');
     const [lib] = g.NameGen.libraries({ cultureSelection: [han.id] });
@@ -395,8 +396,8 @@ test('Toponymy 注册表正确收口 han-classical 的 optIn 与 allowed', () =>
     const provider = g.Toponymy.get('han-classical');
     assert.ok(provider, 'han-classical 应已注册');
     assert.equal(provider.mode, 'logographic');
-    assert.equal(g.Toponymy.isOptIn('han-classical'), true);
-    assert.equal(g.Toponymy.isOptIn('realistic-00'), false);
+    assert.equal(g.Toponymy.isOptIn('han-classical'), false);
+    assert.equal(g.Toponymy.isOptIn('realistic-00'), true);
     assert.equal(g.Toponymy.allowed('han-classical', '洛阳'), false);
     assert.equal(g.Toponymy.allowed('han-classical', '棠阳'), true);
     assert.equal(g.Toponymy.allowed('realistic-00', '洛阳'), true);

@@ -1,0 +1,219 @@
+{
+    "spread": {"singleKeep": 62, "modifierKeep": 23, "reach": 67, "river": 1.33, "road": 1.52, "sea": 0.49, "rugged": 1.31, "dry": 1, "border": 0.27, "arrival": 1.22, "repeat": 1.34},
+    "id": "east-hybrid",
+    "familyTerm": "家名",
+    "houseTerm": "旧家",
+    "regional": {
+        "districtCount": 4,
+        "cultureCount": 2,
+        "districtShare": 28,
+        "cultureShare": 10
+    },
+    "houses": {
+        "settlementYears": 65,
+        "seatYears": 25,
+        "legacyYears": 210,
+        "townWeight": 5,
+        "seatWeight": 4,
+        "share": {
+            "labor": 7,
+            "craft": 12,
+            "trade": 14,
+            "learned": 22,
+            "default": 14
+        }
+    },
+    "migration": {
+        "minimumPeople": 24,
+        "waveYears": 30,
+        "memoryYears": 175,
+        "fullSharePeople": 240,
+        "maxShare": 19,
+        "relayShare": 54,
+        "maxHops": 4
+    },
+    "districts": [
+        {
+            "roots": [
+                "hama",
+                "haru",
+                "hime",
+                "hira",
+                "hono",
+                "kaki",
+                "kame",
+                "kasa",
+                "kawa"
+            ],
+            "families": [
+                "金下",
+                "平野",
+                "滨原",
+                "穗峰",
+                "川木",
+                "笠本",
+                "星森",
+                "初川"
+            ]
+        },
+        {
+            "roots": [
+                "kene",
+                "kiri",
+                "kiso",
+                "koma",
+                "kono",
+                "kuro",
+                "mera",
+                "mika",
+                "mine"
+            ],
+            "families": [
+                "河坂",
+                "宫原",
+                "桑泽",
+                "桐崎",
+                "菊津",
+                "溪森",
+                "三田",
+                "熊松"
+            ]
+        },
+        {
+            "roots": [
+                "minu",
+                "mori",
+                "mura",
+                "naka",
+                "nara",
+                "nawa",
+                "nema",
+                "nima",
+                "nina",
+                "noma"
+            ],
+            "families": [
+                "村川",
+                "中松",
+                "西田",
+                "南井",
+                "森村",
+                "夏岛",
+                "宫下",
+                "三野"
+            ]
+        },
+        {
+            "roots": [
+                "numa",
+                "reki",
+                "ruri",
+                "saka",
+                "sato",
+                "sawa",
+                "seki",
+                "sena",
+                "siro"
+            ],
+            "families": [
+                "沼津",
+                "笹泽",
+                "潮下",
+                "樱山",
+                "岛松",
+                "下田",
+                "坂浦",
+                "白内"
+            ]
+        },
+        {
+            "roots": [
+                "somi",
+                "sora",
+                "suki",
+                "suna",
+                "taka",
+                "tama",
+                "tani",
+                "tera",
+                "toku"
+            ],
+            "families": [
+                "富崎",
+                "寺井",
+                "苏岛",
+                "泷口",
+                "玉内",
+                "竹山",
+                "高桥",
+                "鸟原"
+            ]
+        },
+        {
+            "roots": [
+                "tosa",
+                "turu",
+                "waka",
+                "wamo",
+                "yako",
+                "yomi",
+                "yori",
+                "yuma",
+                "yura",
+                "yuri"
+            ],
+            "families": [
+                "吉原",
+                "若坂",
+                "横桥",
+                "山谷",
+                "泉野",
+                "鹤川",
+                "鸟村",
+                "富下"
+            ]
+        }
+    ],
+    "civilizations": [
+        [
+            "林峰",
+            "岚下",
+            "池坂",
+            "松崎",
+            "岩川",
+            "上泽",
+            "今内",
+            "赤谷"
+        ],
+        [
+            "古下",
+            "石桥",
+            "奥田",
+            "青内",
+            "真川",
+            "栗岛",
+            "稻井",
+            "片峰"
+        ],
+        [
+            "浅岛",
+            "梅野",
+            "荒田",
+            "泽内",
+            "冈泽",
+            "北松",
+            "仓崎",
+            "深木"
+        ],
+        [
+            "小野",
+            "冲泽",
+            "有田",
+            "黑川",
+            "岚谷",
+            "寺冈",
+            "桑森",
+            "冈口"
+        ]
+    ]
+}

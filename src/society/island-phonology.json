@@ -1,0 +1,430 @@
+{
+    "id": "phono-island",
+    "label": "南洋开音节",
+    "society": {
+        "model": "realistic-08",
+        "family": "malay",
+        "given": [
+            "na",
+            "ri",
+            "lo",
+            "va",
+            "mi",
+            "sa"
+        ],
+        "houses": [
+            "lani",
+            "moa",
+            "nui",
+            "vaka"
+        ]
+    },
+    "category": "maritime",
+    "consonants": "mnlktprsv",
+    "codas": [],
+    "roots": [
+        {
+            "raw": "varu",
+            "cat": "water"
+        },
+        {
+            "raw": "mara",
+            "cat": "water"
+        },
+        {
+            "raw": "lona",
+            "cat": "water"
+        },
+        {
+            "raw": "salo",
+            "cat": "water"
+        },
+        {
+            "raw": "puna",
+            "cat": "water"
+        },
+        {
+            "raw": "nela",
+            "cat": "water"
+        },
+        {
+            "raw": "lila",
+            "cat": "water"
+        },
+        {
+            "raw": "rava",
+            "cat": "water"
+        },
+        {
+            "raw": "tali",
+            "cat": "coast"
+        },
+        {
+            "raw": "kora",
+            "cat": "coast"
+        },
+        {
+            "raw": "lova",
+            "cat": "coast"
+        },
+        {
+            "raw": "tava",
+            "cat": "coast"
+        },
+        {
+            "raw": "nalo",
+            "cat": "coast"
+        },
+        {
+            "raw": "pora",
+            "cat": "coast"
+        },
+        {
+            "raw": "vaka",
+            "cat": "coast"
+        },
+        {
+            "raw": "pilo",
+            "cat": "coast"
+        },
+        {
+            "raw": "kepa",
+            "cat": "hill"
+        },
+        {
+            "raw": "kila",
+            "cat": "hill"
+        },
+        {
+            "raw": "tupa",
+            "cat": "hill"
+        },
+        {
+            "raw": "mota",
+            "cat": "hill"
+        },
+        {
+            "raw": "sora",
+            "cat": "hill"
+        },
+        {
+            "raw": "tara",
+            "cat": "hill"
+        },
+        {
+            "raw": "rupi",
+            "cat": "hill"
+        },
+        {
+            "raw": "naki",
+            "cat": "hill"
+        },
+        {
+            "raw": "nupi",
+            "cat": "stone"
+        },
+        {
+            "raw": "raka",
+            "cat": "stone"
+        },
+        {
+            "raw": "kolo",
+            "cat": "stone"
+        },
+        {
+            "raw": "tumi",
+            "cat": "stone"
+        },
+        {
+            "raw": "kuna",
+            "cat": "stone"
+        },
+        {
+            "raw": "loka",
+            "cat": "stone"
+        },
+        {
+            "raw": "pato",
+            "cat": "stone"
+        },
+        {
+            "raw": "siku",
+            "cat": "stone"
+        },
+        {
+            "raw": "pami",
+            "cat": "wood"
+        },
+        {
+            "raw": "mela",
+            "cat": "wood"
+        },
+        {
+            "raw": "veta",
+            "cat": "wood"
+        },
+        {
+            "raw": "tola",
+            "cat": "wood"
+        },
+        {
+            "raw": "lati",
+            "cat": "wood"
+        },
+        {
+            "raw": "mori",
+            "cat": "wood"
+        },
+        {
+            "raw": "kero",
+            "cat": "wood"
+        },
+        {
+            "raw": "suni",
+            "cat": "wood"
+        },
+        {
+            "raw": "seka",
+            "cat": "plain"
+        },
+        {
+            "raw": "luka",
+            "cat": "plain"
+        },
+        {
+            "raw": "nara",
+            "cat": "plain"
+        },
+        {
+            "raw": "pala",
+            "cat": "plain"
+        },
+        {
+            "raw": "kava",
+            "cat": "plain"
+        },
+        {
+            "raw": "nona",
+            "cat": "plain"
+        },
+        {
+            "raw": "sapa",
+            "cat": "plain"
+        },
+        {
+            "raw": "milo",
+            "cat": "plain"
+        },
+        {
+            "raw": "manu",
+            "cat": "clan"
+        },
+        {
+            "raw": "siva",
+            "cat": "clan"
+        },
+        {
+            "raw": "rima",
+            "cat": "clan"
+        },
+        {
+            "raw": "mako",
+            "cat": "clan"
+        },
+        {
+            "raw": "peko",
+            "cat": "clan"
+        },
+        {
+            "raw": "neva",
+            "cat": "clan"
+        },
+        {
+            "raw": "turo",
+            "cat": "clan"
+        },
+        {
+            "raw": "vona",
+            "cat": "clan"
+        }
+    ],
+    "suffixes": {
+        "city": [
+            "ma",
+            "lo",
+            "na",
+            "ra",
+            "va",
+            "ta",
+            "ko",
+            "ni"
+        ],
+        "water": [
+            "na",
+            "ma",
+            "lo",
+            "ra"
+        ],
+        "coast": [
+            "va",
+            "ra",
+            "ko",
+            "na"
+        ],
+        "hill": [
+            "ta",
+            "ma",
+            "ko",
+            "ro"
+        ],
+        "plain": [
+            "na",
+            "la",
+            "va",
+            "ma"
+        ],
+        "wood": [
+            "lo",
+            "ma",
+            "ni",
+            "ra"
+        ],
+        "state": [
+            "na",
+            "va",
+            "ra",
+            "lo"
+        ],
+        "province": [
+            "ma",
+            "la",
+            "ko",
+            "ni"
+        ],
+        "river": [
+            "na",
+            "va",
+            "la",
+            "ma"
+        ],
+        "mountain": [
+            "ta",
+            "ka",
+            "ro",
+            "ma"
+        ],
+        "lake": [
+            "lo",
+            "na",
+            "va",
+            "ma"
+        ],
+        "sea": [
+            "va",
+            "mo",
+            "ra"
+        ]
+    },
+    "hybridSuffixes": [
+        "va",
+        "na",
+        "lo",
+        "ta"
+    ],
+    "cvMap": {
+        "ma": "马",
+        "me": "梅",
+        "mi": "米",
+        "mo": "莫",
+        "mu": "穆",
+        "na": "纳",
+        "ne": "内",
+        "ni": "尼",
+        "no": "诺",
+        "nu": "努",
+        "la": "拉",
+        "le": "莱",
+        "li": "利",
+        "lo": "洛",
+        "lu": "卢",
+        "ka": "卡",
+        "ke": "凯",
+        "ki": "基",
+        "ko": "科",
+        "ku": "库",
+        "ta": "塔",
+        "te": "特",
+        "ti": "蒂",
+        "to": "托",
+        "tu": "图",
+        "pa": "帕",
+        "pe": "佩",
+        "pi": "皮",
+        "po": "波",
+        "pu": "普",
+        "ra": "朗",
+        "re": "雷",
+        "ri": "瑞",
+        "ro": "罗",
+        "ru": "鲁",
+        "sa": "萨",
+        "se": "塞",
+        "si": "西",
+        "so": "索",
+        "su": "苏",
+        "va": "瓦",
+        "ve": "韦",
+        "vi": "维",
+        "vo": "沃",
+        "vu": "乌"
+    },
+    "codaMap": {},
+    "deny": [
+        "马尼",
+        "雅加",
+        "曼谷",
+        "巴厘",
+        "夏威",
+        "萨摩",
+        "汤加",
+        "斐济",
+        "爪哇",
+        "马来"
+    ],
+    "salt": 389,
+    "links": {
+        "sounds": {
+            "拉尼": "lani",
+            "努伊": "nui",
+            "莫阿": "moa",
+            "瓦卡": "vaka",
+            "湾": null,
+            "阿瓦": "ava",
+            "努库": "nuku",
+            "莫图": "motu",
+            "瓦莱": "vale",
+            "图穆": "tumu",
+            "普纳": "puna",
+            "马朗": "mara"
+        },
+        "near": [
+            "罗洛",
+            "鲁卢",
+            "莱来",
+            "蒂迪"
+        ],
+        "family": {
+            "homeShare": 58,
+            "preferredLength": 4,
+            "branches": [
+                "努库",
+                "莫图",
+                "瓦莱",
+                "图穆",
+                "普纳",
+                "马朗"
+            ]
+        }
+    },
+    "voicing": {}
+}

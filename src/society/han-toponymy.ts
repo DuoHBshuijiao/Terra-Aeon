@@ -231,7 +231,7 @@
         if (!cache.has(level)) cache.set(level, vocabulary(level));
         return cache.get(level);
     }
-    libs.push({ ...model, id, label: '汉语架空古典', mode: 'fantasy', ...variant('medium') });
+    libs.push({ ...model, id, label: '汉语架空古典', cat: 'agrarian', mode: 'fantasy', ...variant('medium') });
     interface Site {
         cell: number;
         name: string;
@@ -835,10 +835,18 @@
         }
         return undefined;
     }
+    // 姓氏冠名的通名仅供跨库查音，不改变既有地名候选池的排序与转写。
+    const dedicationSounds = new Map<string, string>([
+        ['家', 'jia1'],
+        ['庄', 'zhuang1'],
+        ['集', 'ji2'],
+        ['堡', 'bao3'],
+        ['氏', 'shi4']
+    ]);
     const api = {
+        reading: (glyph: string) => sounds.get(glyph) ?? dedicationSounds.get(glyph),
         id,
         mode: 'logographic' as const,
-        optIn: true,
         derive,
         allowed,
         variant,
@@ -853,7 +861,6 @@
     G.Toponymy?.register({
         id,
         mode: 'logographic',
-        optIn: true,
         allowed,
         soundCost,
         romanize,

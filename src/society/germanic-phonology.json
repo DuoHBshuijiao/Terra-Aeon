@@ -1,0 +1,570 @@
+{
+    "id": "phono-germanic",
+    "label": "北港硬塞音",
+    "society": {
+        "model": "realistic-01",
+        "family": "germanic",
+        "given": [
+            "rik",
+            "vin",
+            "mar",
+            "hard",
+            "ald",
+            "run"
+        ],
+        "houses": [
+            "ing",
+            "ung",
+            "sen",
+            "ard"
+        ]
+    },
+    "category": "agrarian",
+    "consonants": "ptkbdgmnrlsvfh",
+    "codas": [
+        "n",
+        "r",
+        "l",
+        "t",
+        "k",
+        "d",
+        "m",
+        "s",
+        "g",
+        "f"
+    ],
+    "roots": [
+        {
+            "raw": "brin",
+            "cat": "water"
+        },
+        {
+            "raw": "kald",
+            "cat": "water"
+        },
+        {
+            "raw": "tarn",
+            "cat": "water"
+        },
+        {
+            "raw": "bade",
+            "cat": "water"
+        },
+        {
+            "raw": "keld",
+            "cat": "water"
+        },
+        {
+            "raw": "mose",
+            "cat": "water"
+        },
+        {
+            "raw": "mer",
+            "cat": "water"
+        },
+        {
+            "raw": "fod",
+            "cat": "water"
+        },
+        {
+            "raw": "nord",
+            "cat": "coast"
+        },
+        {
+            "raw": "sund",
+            "cat": "coast"
+        },
+        {
+            "raw": "morn",
+            "cat": "coast"
+        },
+        {
+            "raw": "nes",
+            "cat": "coast"
+        },
+        {
+            "raw": "skag",
+            "cat": "coast"
+        },
+        {
+            "raw": "brim",
+            "cat": "coast"
+        },
+        {
+            "raw": "holm",
+            "cat": "coast"
+        },
+        {
+            "raw": "vik",
+            "cat": "coast"
+        },
+        {
+            "raw": "berg",
+            "cat": "hill"
+        },
+        {
+            "raw": "harn",
+            "cat": "hill"
+        },
+        {
+            "raw": "bren",
+            "cat": "hill"
+        },
+        {
+            "raw": "kran",
+            "cat": "hill"
+        },
+        {
+            "raw": "hoge",
+            "cat": "hill"
+        },
+        {
+            "raw": "rige",
+            "cat": "hill"
+        },
+        {
+            "raw": "kale",
+            "cat": "hill"
+        },
+        {
+            "raw": "tors",
+            "cat": "hill"
+        },
+        {
+            "raw": "sten",
+            "cat": "stone"
+        },
+        {
+            "raw": "skar",
+            "cat": "stone"
+        },
+        {
+            "raw": "bork",
+            "cat": "stone"
+        },
+        {
+            "raw": "grit",
+            "cat": "stone"
+        },
+        {
+            "raw": "flin",
+            "cat": "stone"
+        },
+        {
+            "raw": "malm",
+            "cat": "stone"
+        },
+        {
+            "raw": "kalt",
+            "cat": "stone"
+        },
+        {
+            "raw": "klint",
+            "cat": "stone"
+        },
+        {
+            "raw": "holt",
+            "cat": "wood"
+        },
+        {
+            "raw": "lind",
+            "cat": "wood"
+        },
+        {
+            "raw": "lund",
+            "cat": "wood"
+        },
+        {
+            "raw": "eske",
+            "cat": "wood"
+        },
+        {
+            "raw": "birk",
+            "cat": "wood"
+        },
+        {
+            "raw": "alme",
+            "cat": "wood"
+        },
+        {
+            "raw": "fren",
+            "cat": "wood"
+        },
+        {
+            "raw": "rude",
+            "cat": "wood"
+        },
+        {
+            "raw": "fald",
+            "cat": "plain"
+        },
+        {
+            "raw": "mark",
+            "cat": "plain"
+        },
+        {
+            "raw": "grun",
+            "cat": "plain"
+        },
+        {
+            "raw": "pold",
+            "cat": "plain"
+        },
+        {
+            "raw": "feld",
+            "cat": "plain"
+        },
+        {
+            "raw": "land",
+            "cat": "plain"
+        },
+        {
+            "raw": "mede",
+            "cat": "plain"
+        },
+        {
+            "raw": "hage",
+            "cat": "plain"
+        },
+        {
+            "raw": "falk",
+            "cat": "clan"
+        },
+        {
+            "raw": "vorn",
+            "cat": "clan"
+        },
+        {
+            "raw": "hald",
+            "cat": "clan"
+        },
+        {
+            "raw": "grim",
+            "cat": "clan"
+        },
+        {
+            "raw": "ulfe",
+            "cat": "clan"
+        },
+        {
+            "raw": "gard",
+            "cat": "clan"
+        },
+        {
+            "raw": "ragn",
+            "cat": "clan"
+        },
+        {
+            "raw": "dahl",
+            "cat": "clan"
+        }
+    ],
+    "suffixes": {
+        "city": [
+            "vik",
+            "ton",
+            "ham",
+            "burg",
+            "nes",
+            "bek",
+            "bi",
+            "mar"
+        ],
+        "water": [
+            "vik",
+            "bek",
+            "mer",
+            "run"
+        ],
+        "coast": [
+            "vik",
+            "ham",
+            "nes",
+            "nor"
+        ],
+        "hill": [
+            "berg",
+            "tor",
+            "kar",
+            "dal"
+        ],
+        "plain": [
+            "ton",
+            "fel",
+            "bi",
+            "mar"
+        ],
+        "wood": [
+            "holt",
+            "lin",
+            "lund",
+            "ham"
+        ],
+        "state": [
+            "land",
+            "rik",
+            "mar",
+            "ia"
+        ],
+        "province": [
+            "mar",
+            "ton",
+            "vik",
+            "burg"
+        ],
+        "river": [
+            "el",
+            "ar",
+            "bek",
+            "en"
+        ],
+        "mountain": [
+            "berg",
+            "kar",
+            "tin",
+            "tor"
+        ],
+        "lake": [
+            "se",
+            "mer",
+            "vik",
+            "na"
+        ],
+        "sea": [
+            "nor",
+            "mar",
+            "vik"
+        ]
+    },
+    "hybridSuffixes": [
+        "vik",
+        "ton",
+        "ham",
+        "burg"
+    ],
+    "cvMap": {
+        "pa": "帕",
+        "pe": "佩",
+        "pi": "皮",
+        "po": "波",
+        "pu": "普",
+        "ta": "塔",
+        "te": "特",
+        "ti": "提",
+        "to": "托",
+        "tu": "图",
+        "ka": "卡",
+        "ke": "克",
+        "ki": "基",
+        "ko": "科",
+        "ku": "库",
+        "ba": "巴",
+        "be": "贝",
+        "bi": "比",
+        "bo": "博",
+        "bu": "布",
+        "da": "达",
+        "de": "德",
+        "di": "迪",
+        "do": "多",
+        "du": "杜",
+        "ga": "加",
+        "ge": "格",
+        "gi": "吉",
+        "go": "戈",
+        "gu": "古",
+        "ma": "马",
+        "me": "梅",
+        "mi": "米",
+        "mo": "莫",
+        "mu": "穆",
+        "na": "纳",
+        "ne": "内",
+        "ni": "尼",
+        "no": "诺",
+        "nu": "努",
+        "ra": "拉",
+        "re": "雷",
+        "ri": "里",
+        "ro": "罗",
+        "ru": "鲁",
+        "la": "拉",
+        "le": "列",
+        "li": "利",
+        "lo": "洛",
+        "lu": "卢",
+        "sa": "萨",
+        "se": "塞",
+        "si": "西",
+        "so": "索",
+        "su": "苏",
+        "va": "瓦",
+        "ve": "韦",
+        "vi": "维",
+        "vo": "沃",
+        "vu": "乌",
+        "ha": "哈",
+        "he": "赫",
+        "hi": "希",
+        "ho": "霍",
+        "hu": "胡",
+        "fa": "法",
+        "fe": "费",
+        "fi": "菲",
+        "fo": "福",
+        "fu": "弗"
+    },
+    "cvnMap": {
+        "pan": "潘",
+        "tan": "坦",
+        "kan": "坎",
+        "ban": "班",
+        "dan": "丹",
+        "gan": "甘",
+        "man": "曼",
+        "nan": "南",
+        "ran": "然",
+        "lan": "兰",
+        "san": "桑",
+        "van": "凡",
+        "pen": "彭",
+        "ten": "滕",
+        "ken": "肯",
+        "ben": "本",
+        "den": "登",
+        "gen": "根",
+        "men": "门",
+        "nen": "涅",
+        "ren": "伦",
+        "len": "伦",
+        "sen": "森",
+        "ven": "文",
+        "pin": "平",
+        "tin": "廷",
+        "kin": "金",
+        "bin": "宾",
+        "din": "丁",
+        "gin": "吉",
+        "min": "明",
+        "nin": "宁",
+        "rin": "林",
+        "lin": "林",
+        "sin": "辛",
+        "vin": "温",
+        "pon": "蓬",
+        "ton": "顿",
+        "kon": "孔",
+        "bon": "邦",
+        "don": "顿",
+        "gon": "贡",
+        "mon": "蒙",
+        "non": "农",
+        "ron": "隆",
+        "lon": "龙",
+        "son": "松",
+        "von": "翁",
+        "pun": "蓬",
+        "tun": "顿",
+        "kun": "昆",
+        "bun": "本",
+        "dun": "敦",
+        "gun": "贡",
+        "mun": "蒙",
+        "nun": "农",
+        "run": "伦",
+        "lun": "伦",
+        "sun": "孙",
+        "vun": "文",
+        "han": "汉",
+        "hen": "亨",
+        "hin": "欣",
+        "hon": "洪",
+        "hun": "亨",
+        "fan": "范",
+        "fen": "芬",
+        "fin": "芬",
+        "fon": "丰",
+        "fun": "芬"
+    },
+    "codaMap": {
+        "n": "恩",
+        "r": "尔",
+        "l": "勒",
+        "t": "特",
+        "k": "克",
+        "d": "德",
+        "m": "姆",
+        "s": "斯",
+        "b": "布",
+        "g": "格",
+        "f": "夫",
+        "p": "普",
+        "h": "赫"
+    },
+    "deny": [
+        "柏林",
+        "汉堡",
+        "伦敦",
+        "慕尼",
+        "法拉",
+        "斯德",
+        "奥斯",
+        "哥本",
+        "雷克",
+        "卑尔",
+        "马尔",
+        "不来",
+        "科隆",
+        "莱比",
+        "法兰",
+        "纽伦",
+        "苏黎",
+        "伯尔",
+        "海德",
+        "波恩",
+        "德累",
+        "斯图",
+        "诺德"
+    ],
+    "salt": 523,
+    "links": {
+        "sounds": {
+            "冯": "von",
+            "堡": null,
+            "海姆": "haim",
+            "多夫": "dorf",
+            "森": "sen",
+            "林格": "ling",
+            "格伦": "gren",
+            "达勒": "dal",
+            "斯塔德": "stad",
+            "纳尔": "nar"
+        },
+        "near": [
+            "罗洛",
+            "鲁卢",
+            "格戈",
+            "克科",
+            "波博",
+            "弗夫",
+            "丰冯"
+        ],
+        "family": {
+            "homeShare": 64,
+            "preferredLength": 5,
+            "branches": [
+                "森",
+                "林格",
+                "格伦",
+                "达勒",
+                "斯塔德",
+                "纳尔"
+            ]
+        }
+    },
+    "voicing": {
+        "p": "b",
+        "t": "d",
+        "k": "g"
+    }
+}
