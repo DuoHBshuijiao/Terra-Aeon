@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 2,
+  "title": "星球推演桌面界面",
+  "extensions": {
+    "shadows": [{"name":"lift","value":"0 2px 5px #192f501c, 0 5px 16px #192f5014","purpose":"悬浮工具栏与详情抽屉"}],
+    "motion": [{"name":"drawer","value":"translate .2s ease-out, opacity .16s","purpose":"展开抽屉"}],
+    "breakpoints": [{"name":"compact","value":"820px"},{"name":"medium","value":"1060px"}]
+  },
+  "components": [
+    {"name":"进入地图","kind":"button","refersTo":"primary-button","html":"<button>进入地图</button>","css":"button{border:0;border-radius:28px;background:#175fb8;color:white;height:46px;min-width:164px;font-size:15px}"},
+    {"name":"工作区","kind":"nav","html":"<nav><button aria-pressed='true'>地图</button><button>历史</button><button>编辑</button></nav>","css":"nav{display:flex;gap:2px;background:white;padding:4px;border-radius:28px}button{border:0;border-radius:22px;height:40px;padding:0 16px;background:transparent;color:#425368}button[aria-pressed]{background:#d8e9ff;color:#175fb8}"},
+    {"name":"搜索","kind":"input","html":"<input type='search' placeholder='搜索地点'>","css":"input{padding:0 14px;height:40px;border:1px solid #c4cedb;background:#f3f6fb;border-radius:20px}"},
+    {"name":"地图工具","kind":"card","html":"<button>测距</button>","css":"button{border:none;background:#f3f6fb;color:#425368;border-radius:14px;min-height:72px;padding:8px;width:98px}"}
+  ],
+  "narrative":{"northStar":"地图铺满窗口，工具悬浮，详情按需展开。"}
+}
