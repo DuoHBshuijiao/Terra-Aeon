@@ -1,0 +1,71 @@
+{
+    "id": "phono-germanic",
+    "families": {
+        "army": 2.4,
+        "boat": 1.9,
+        "farm": 1.45
+    },
+    "careers": {
+        "knight": 2,
+        "merchant": 1.7,
+        "mercenary": 1.4
+    },
+    "labels": {
+        "poor": "林地雇农",
+        "farm": "林垦庄户",
+        "herd": "霜林猎户",
+        "boat": "长舟航户",
+        "craft": "林堡铁匠",
+        "shop": "河埠行商",
+        "rich": "远贸商豪",
+        "army": "战士之家",
+        "letters": "铭文记家",
+        "faith": "圣林祭户",
+        "house": "领主家族",
+        "noble": "誓盟王族"
+    },
+    "literacy": 0.92,
+    "mobility": 1.1,
+    "patron": "誓约伙伴",
+    "reading": "随记事人学写誓约，抄录旧时判例",
+    "training": "在集会上听长者诵说旧誓和先例",
+    "service": "在众人面前为失和的两家议定赔偿，以誓言作保",
+    "legacy": "邀亲属到场，按旧约分配家中积蓄",
+    "marriage": "双方在亲族面前立誓，互赠信物",
+    "labelRules": {
+        "shop": {
+            "needs": "water",
+            "fallback": "市集商户"
+        },
+        "craft": {
+            "needs": "city",
+            "fallback": "手艺人家"
+        },
+        "herd": {
+            "needs": "cold",
+            "fallback": "牧户"
+        },
+        "noble": {
+            "needs": "pedigree",
+            "fallback": "誓盟名门"
+        },
+        "boat": {
+            "needs": "water",
+            "fallback": "操舟之家"
+        }
+    },
+    "lesson": {
+        "kind": "martial",
+        "text": "在誓盟集会上结识老战士，跟着练习列盾和掩护同伴撤退",
+        "jobs": [
+            "army",
+            "craft"
+        ]
+    },
+    "trainingWeights": {
+        "martial": 2.6,
+        "craft": 1.8,
+        "speech": 1.35
+    },
+    "helpPreference": "bond"
+}

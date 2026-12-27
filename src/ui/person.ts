@@ -15,11 +15,11 @@ interface PersonScope {
 
 (function (G: PersonScope) {
     'use strict';
-    const esc = (s: any) => String(s ?? '').replace(/[&<>"']/g, (c: string) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' } as Record<string, string>)[c]);
+    const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, (c: string) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' } as Record<string, string>)[c]);
     let footAll = false, app: any, panel: any, selection: any = null, activeId: any = null, full = false, view: any = null, shownYear: any = null, shownMonth: any = null, journeyView: any = null, journeyRaf = 0, requestToken = 0, lastJourneyLabel = 0, scrubbing = false, filter = 'all', lastGroups: any = [], pendingDelete: any = null;
     const form = { path: '', temperament: '', name: '' };
     const $ = (id: string): any => document.getElementById(id), history = () => app.history || G.Timeline.data, cfg = () => G.Config.toCfg(app.state), records = () => app.people || [];
-    const monthKey = (time: any) => Math.floor(time * 12 + 1e-7), monthText = (time: any) => `第 ${Math.floor(time)} 年 ${monthKey(time) % 12 + 1} 月`;
+    const monthKey = (time: number) => Math.floor(time * 12 + 1e-7), monthText = (time: number) => `第 ${Math.floor(time)} 年 ${monthKey(time) % 12 + 1} 月`;
     const dateTime = (p: any, d: any) => d.year + ((d.day - 1) + (d.hour || 0) / p.calendar.hoursPerDay) / p.calendar.daysPerYear;
     const v3 = (p: any) => p.version === G.Life.VERSION;
     function init(a: any) {
@@ -44,7 +44,7 @@ interface PersonScope {
     const GLYPH: any = { birth: '生', death: '卒', partnership: '婚', child: '子', education: '学', aspiration: '志', occupation: '业', retirement: '老', migration: '行', return: '归', displacement: '徙', trial: '挫', illness: '病', hardship: '灾', foodPressure: '饥', war: '兵', service: '役', recovery: '愈', achievement: '成', legacy: '传', unfinished: '憾', ruleChange: '易', culture: '俗', religion: '信', office: '仕', battle: '战', mission: '使', deed: '事', trade: '商', revolt: '义', sight: '见', court: '朝', faith: '道', injury: '险', captivity: '囚' };
     const glyph = (e: any) => e.kind === 'migration' && e.result?.march ? '军' : GLYPH[e.kind] || '·';
     const cat = (e: any) => G.LifeText.categoryOf(e);
-    const ageAt = (p: any, t: any) => Math.max(0, Math.floor((t - dateTime(p, p.birth)) * (p.calendar.earthYearsPerYear || 1)));
+    const ageAt = (p: any, t: number) => Math.max(0, Math.floor((t - dateTime(p, p.birth)) * (p.calendar.earthYearsPerYear || 1)));
     function hide() { stopJourney(); journeyView = null; G.Timeline?.personBand?.(null); if (panel)
         panel.hidden = true; app?.map?.drawDynamic(); }
     function acceptVersion(p: any) {
@@ -67,11 +67,11 @@ interface PersonScope {
     const option = (v: any, t: any) => `<option value="${esc(v)}">${esc(t)}</option>`;
     // ---------- 生成表单 ----------
     function pathCards() {
-        const P = G.LifePaths.PATHS, groups = [...new Set(P.map((x: any) => x.group))];
-        const card = (id: any, icon: any, label: any, group: any) => `<button type="button" class="pf-path${form.path === id ? ' on' : ''}" data-path="${esc(id)}" data-group="${esc(group)}" aria-pressed="${form.path === id}"><i>${esc(icon)}</i><b>${esc(label)}</b></button>`;
-        return `<div class="pf-paths">${card('', '缘', '随缘', '随缘')}${groups.map(g => P.filter((x: any) => x.group === g).map((x: any) => card(x.id, x.icon, x.label, g)).join('')).join('')}</div>`;
+        const P: { id: string; icon: string; label: string; group: string }[] = G.LifePaths.PATHS, groups = [...new Set(P.map(x => x.group))];
+        const card = (id: string, icon: string, label: string, group: string) => `<button type="button" class="pf-path${form.path === id ? ' on' : ''}" data-path="${esc(id)}" data-group="${esc(group)}" aria-pressed="${form.path === id}"><i>${esc(icon)}</i><b>${esc(label)}</b></button>`;
+        return `<div class="pf-paths">${card('', '缘', '随缘', '随缘')}${groups.map(g => P.filter(x => x.group === g).map((x) => card(x.id, x.icon, x.label, g)).join('')).join('')}</div>`;
     }
-    const pathDesc = () => { const d = G.LifePaths.BY[form.path]; return d ? `<b>${esc(d.label)}</b>　${esc(d.blurb)}${d.ranks ? `<span class="pf-ranks">${d.ranks.map(esc).join(' → ')}${['official', 'general', 'envoy', 'physician', 'missionary', 'rebel'].includes(form.path) ? '<em>（以华夏官制为例；实际官称随效力之国的文化与政体而定）</em>' : ''}</span>` : ''}` : '<b>随缘</b>　按家境、信仰与天性自然选定一条路：劳作人家多从军、拓荒、云游，商贾人家多行商，文书人家多入仕游学。'; };
+    const pathDesc = () => { const d = G.LifePaths.BY[form.path]; return d ? `<b>${esc(d.label)}</b>　${esc(d.blurb)}${d.ranks ? `<span class="pf-ranks">${d.ranks.map(esc).join(' → ')}${['official', 'general', 'envoy', 'physician', 'missionary', 'rebel'].includes(form.path) ? '<em>（以华夏官制为例；实际官称随效力之国的文化与政体而定）</em>' : ''}</span>` : ''}` : '<b>随缘</b>　出身、禀赋和地方习俗影响最初的选择，往后也可能因时局或家事改行。'; };
     function open({ kind, id, year }: any) {
         const H = history();
         if (!H)
@@ -95,7 +95,7 @@ interface PersonScope {
       <label>生日<small>年内第几日</small><input id="personBirthDay" type="number" min="1" max="${Math.ceil(cal.daysPerYear)}" step="1" placeholder="随机"></label>
       <label>种族<select id="personSpecies"></select></label><label>性别<select id="personSex">${option('', '随机')}${['女', '男', '其他'].map(s => option(s, s)).join('')}</select></label>
       <label class="pf-wide">家庭文化<select id="personCulture"></select></label><label class="pf-wide">出生信仰<select id="personReligion"></select></label>
-      <label>家庭背景<select id="personClass">${option('', '随机')}${Object.entries(G.Life.CLASSES).map(([k, v]) => option(k, v)).join('')}</select></label>
+      <label>家庭出身<select id="personClass">${option('', '随当地环境')}${Object.entries(G.Life.BACKGROUNDS as Record<string, { label: string }>).map(([k,v]) => option(k,v.label)).join('')}</select></label>
       <label>初始家境<small>0～100</small><input id="personWealth" type="number" min="0" max="100" step="1" placeholder="随机"></label>
       ${kind === 'city' ? '<label class="pf-check pf-wide"><input id="personRural" type="checkbox"> 改为同地区乡村出生（城市未建或已毁时可选）</label>' : ''}</div></details>
       <p id="personEvidence" class="pf-evidence"></p><p id="personError" role="alert" class="pf-error"></p>
@@ -105,6 +105,7 @@ interface PersonScope {
         panel.querySelectorAll('[data-path]').forEach((b: any) => b.onclick = () => { form.path = b.dataset.path; panel.querySelectorAll('[data-path]').forEach((x: any) => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', x === b); }); $('personPathDesc').innerHTML = pathDesc(); });
         panel.querySelectorAll('[data-temper]').forEach((b: any) => b.onclick = () => { form.temperament = b.dataset.temper; panel.querySelectorAll('[data-temper]').forEach((x: any) => x.classList.toggle('on', x === b)); });
         $('personName').oninput = (e: any) => { form.name = e.target.value; };
+        let namePlace = '', nameTime = selection.year;
         $('personNameRoll').onclick = () => { try {
             const candidates = lastGroups.filter((g: any) => ['species','culture','religion'].every(k => {
                 const v = $('person' + k[0].toUpperCase() + k.slice(1)).value;
@@ -113,13 +114,13 @@ interface PersonScope {
             const group = candidates.reduce((best: any,g: any) => !best || g.population > best.population ? g : best, null);
             if (!group)
                 throw Error('当地还没有可用的人口记录。');
-            $('personName').value = form.name = G.Life.rollName(H, cfg(), group.culture, crypto.randomUUID(), $('personSex').value, group.region, selection.year, H.human.species[group.species].id);
+            $('personName').value = form.name = G.Life.rollName(H, cfg(), group.culture, crypto.randomUUID(), $('personSex').value, group.region, nameTime, H.human.species[group.species].id, G.Life.BACKGROUNDS[$('personClass').value]?.group || '', namePlace);
             $('personError').textContent = '';
         }
         catch (error: any) {
             $('personError').textContent = '起名失败：' + error.message;
         } };
-        const request = () => ({ mode: $('personMode').value, place: { kind, id }, year: selection.year, birthYear: Number($('personBirthYear').value), age: $('personAge').value === '' ? null : Number($('personAge').value), birthDay: $('personBirthDay').value || null, species: $('personSpecies').value, culture: $('personCulture').value, religion: $('personReligion').value, sex: $('personSex').value, familyClass: $('personClass').value, wealth: $('personWealth').value, rural: !!$('personRural')?.checked, name: $('personName').value.trim(), path: form.path, temperament: form.temperament });
+        const request = () => ({ mode: $('personMode').value, place: { kind, id }, year: selection.year, birthYear: Number($('personBirthYear').value), age: $('personAge').value === '' ? null : Number($('personAge').value), birthDay: $('personBirthDay').value || null, species: $('personSpecies').value, culture: $('personCulture').value, religion: $('personReligion').value, sex: $('personSex').value, background: $('personClass').value, familyClass: G.Life.BACKGROUNDS[$('personClass').value]?.group || '', wealth: $('personWealth').value, rural: !!$('personRural')?.checked, name: $('personName').value.trim(), path: form.path, temperament: form.temperament });
         function refresh() {
             const resident = $('personMode').value === 'resident';
             $('personAgeLabel').hidden = !resident;
@@ -129,6 +130,8 @@ interface PersonScope {
             try {
                 const r = request(), choices = G.Life.choices(H, cfg(), { ...r, species: null, culture: null, religion: null }), groups = choices.groups;
                 lastGroups = groups;
+                namePlace = choices.place.name;
+                nameTime = choices.birthTime;
                 for (const [field, node, name] of [['species', 'personSpecies', (id: any) => H.human.species[id].label], ['culture', 'personCulture', (id: any) => id === -1 ? '尚未形成文化' : H.human.species.find((s: any) => s.id === G.HistoryQuery.culture(H,id).species).label + ' · ' + G.HistoryQuery.culture(H,id).name], ['religion', 'personReligion', (id: any) => id >= 0 ? H.religions[id].name : '原始宗教']] as any[]) {
                 const eligible = groups.filter((g: any) => (field === 'species' || $('personSpecies').value === '' || g.species === Number($('personSpecies').value)) &&
                     (field !== 'religion' || $('personCulture').value === '' || g.culture === Number($('personCulture').value)));
@@ -141,6 +144,7 @@ interface PersonScope {
             }
             catch (error: any) {
                 lastGroups = [];
+                namePlace = '';
                 $('personError').textContent = error.message;
                 $('personEvidence').textContent = '请调整年份、地点或出生条件。';
                 for (const node of ['personSpecies', 'personCulture', 'personReligion'])
@@ -208,8 +212,30 @@ interface PersonScope {
             break;
         stop = t.to;
     } return stop; }
-    function meter(label: any, value: any, max: any, cls: any) { const v = Math.max(0, Math.min(100, value / max * 100)); return `<div class="pp-meter ${cls}"><span>${label}</span><i><s style="width:${v.toFixed(1)}%"></s></i><b>${Math.round(value)}</b></div>`; }
-    function chart(p: any, bt: any, et: any, nowT: any) {
+    function meter(label: string, value: number, max: number, cls: string) { const v = Math.max(0, Math.min(100, value / max * 100)); return `<div class="pp-meter ${cls}"><span>${label}</span><i><s style="width:${v.toFixed(1)}%"></s></i><b>${Math.round(value)}</b></div>`; }
+    interface ProfilePanel {
+        label: string; branch: string;
+        resources: { wealth: number; network: number; standing: number; study: number };
+    }
+    function profileHTML(profile: ProfilePanel | undefined, st: {
+        tier: number; skills: Record<string, number>; power: number; mood: number;
+    }, visible: { result: { quirk?: string; trait?: string; strata?: number[] } }[]) {
+        if (!profile || !st.skills) return '';
+        const home = profile.resources;
+        const details = visible.flatMap(e => e.result.quirk || e.result.trait || []);
+        const changes = visible.filter(e => e.result.strata).length;
+        const rows = Object.entries(G.Life.SKILLS).map(([k, name]) =>
+            meter(esc(name), st.skills[k], 100, 'm-f')).join('');
+        return `<details class="tf-sec pp-sec pp-fold" data-person-section="profile">
+            <summary>人物档案 · ${esc(G.Life.STRATA[st.tier])}</summary>
+            <p>${esc(profile.label)}${profile.branch ? ' · ' + esc(profile.branch) : ''} · 阶层变动 ${changes} 次</p>
+            <div class="pp-meters">${meter('权势', st.power, 100, 'm-w')}${meter('心境', st.mood, 100, 'm-h')}</div>
+            <p>当前能力</p><div class="pp-meters" style="grid-template-columns:repeat(2,minmax(0,1fr))">${rows}</div>
+            <p>出生家境</p><div class="pp-tags">${[['家产',home.wealth],['家学',home.study],['人脉',home.network],['门望',home.standing]].map(([k,v]) => `<span>${k} ${esc(v)}</span>`).join('')}</div>
+            ${details.length ? '<p>性情与习惯</p><div class="pp-tags">' + details.map(t => '<span>' + esc(t) + '</span>').join('') + '</div>' : ''}
+        </details>`;
+    }
+    function chart(p: any, bt: number, et: number, nowT: number) {
         const pts = p.events.filter((e: any) => e.result?.s).map((e: any) => [G.Life.eventTime(p, e), ...e.result.s]);
         if (pts.length < 3)
             return '';
@@ -242,9 +268,9 @@ interface PersonScope {
         const status = !born ? '尚未出生' : dead ? `${G.LifeText.dateText(p, p.events.at(-1).date)}去世` : `截至${monthText(limit)}仍在世${Math.floor(limit) === p.endYear ? '，后续未推演' : ''}`;
         const bio = G.LifeText.biography(p, { year, full: all }), kin = new Set(visible.filter((e: any) => e.kind === 'partnership' || e.kind === 'child').flatMap((e: any) => e.participants || [])), relations = p.relations.filter((r: any) => r.role === 'parent' ? born : kin.has(r.id));
         const bt = dateTime(p, p.birth), deathEv = p.events.find((e: any) => e.kind === 'death'), et = deathEv ? G.Life.eventTime(p, deathEv) : p.endYear + 11 / 12, nowT = Math.min(Math.max(year, bt), et), span = Math.max(1e-6, et - bt), pos = (t: any) => Math.max(0, Math.min(100, (t - bt) / span * 100));
-        const st = G.Life.summary(p, year, all), path = v3(p) && G.LifePaths.BY[p.story.path], epithet = st.epithet ? `<span class="pp-epithet">「${esc(st.epithet)}」</span>` : '';
-        const role = st.rankTitle || (st.goal && path ? path.occupation : null), stop = currentStop(p, limit + 1e-9), trip = journeyView && activeJourney();
-        const head = `<header class="tf-head pp-head"><p class="tf-eyebrow">${path ? `<em class="pp-path">${esc(path.icon)}</em>${esc(path.label)} · ` : '<i></i>'}${esc(p.speciesName)} · ${esc(p.sex)} · ${esc(G.Life.CLASSES[p.familyClass])}</p><h3 id="personTitle"><span>${esc(p.name)}</span><button class="pp-rename" id="personRename" title="修改姓名" aria-label="修改姓名"><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/></svg></button>${epithet}</h3><p class="tf-sub">${esc(status)}${role && born && !dead ? ` · ${esc(role)}${st.serving ? '（' + esc(st.serving) + '）' : ''}` : ''}</p></header>`;
+        const st = G.Life.summary(p, year, all), path = v3(p) && G.LifePaths.BY[st.role], epithet = st.epithet ? `<span class="pp-epithet">「${esc(st.epithet)}」</span>` : '';
+        const role = st.rankTitle || st.occupation || (st.goal && path ? path.occupation : null), stop = currentStop(p, limit + 1e-9), trip = journeyView && activeJourney();
+        const head = `<header class="tf-head pp-head"><p class="tf-eyebrow">${path ? `<em class="pp-path">${esc(path.icon)}</em>${esc(path.label)} · ` : '<i></i>'}${esc(p.speciesName)} · ${esc(p.sex)} · ${esc(p.profile?.label || G.Life.CLASSES[p.familyClass])}</p><h3 id="personTitle"><span>${esc(p.name)}</span><button class="pp-rename" id="personRename" title="修改姓名" aria-label="修改姓名"><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/></svg></button>${epithet}</h3>${born && p.birth.surnameSource && p.nameParts?.source !== 'custom' ? `<p class="tf-sub">家名「${esc(p.nameParts.surname)}」取自出生时的「${esc(p.birth.surnameSource)}」</p>` : ''}<p class="tf-sub">${esc(status)}${role && born && !dead ? ` · ${esc(role)}${st.serving ? '（' + esc(st.serving) + '）' : ''}` : ''}</p></header>`;
         const kpis = `<div class="tf-kpis pp-kpis"><div><small>生于</small><b>${p.birth.year}<em>年</em></b><span>${esc(p.birth.place.name)}</span></div><div><small>${dead ? '享年' : born ? '此时' : '—'}</small><b>${born ? ageAt(p, dead ? et : nowT) : '—'}<em>${born ? '岁' : ''}</em></b><span>${dead ? '第 ' + Math.floor(et) + ' 年去世' : born ? '仍在世' : '尚未出生'}</span></div><div><small>足迹</small><b>${st.cities?.size || 1}<em>城</em></b><span>${st.polities ? `${st.polities.size} 国 · ${Math.round(st.km).toLocaleString()} 公里` : `游历 ${st.journeys?.length || 0} 次`}</span></div></div>`;
         const lifebar = `<div class="pp-life" title="一生：点击圆点跳到该事件"><i class="pp-life-fill" style="width:${pos(nowT)}%"></i>${p.events.map((e: any) => { const t = G.Life.eventTime(p, e); return `<button class="pp-dot c-${cat(e)}${t > limit + 1e-9 ? ' later' : ''}" style="left:${pos(t)}%" data-person-event="${esc(e.id)}" title="${esc(G.LifeText.titleOf(e))} · 第 ${Math.floor(t)} 年"></button>`; }).join('')}<u style="left:${pos(nowT)}%"></u></div><div class="pp-life-axis"><span>${Math.floor(bt)}</span><span>${deathEv ? Math.floor(et) : Math.floor(et) + ' · 推演终点'}</span></div>`;
         const here = trip ? `在路上：${esc(trip.from.name)} → ${esc(trip.to.name)}` : esc(stop.name);
@@ -257,7 +283,13 @@ interface PersonScope {
         const shown = visible.filter((e: any) => filter === 'all' || cat(e) === filter);
         const chips = `<div class="pp-filter" role="tablist">${Object.entries(G.LifeText.CATEGORY_NAME).filter(([k]) => k === 'all' || counts[k]).map(([k, n]) => `<button role="tab" data-person-filter="${k}" class="c-${k}${filter === k ? ' on' : ''}" aria-selected="${filter === k}">${esc(n)}<em>${counts[k] || 0}</em></button>`).join('')}</div>`;
         const events = shown.map((e: any) => { const t = G.Life.eventTime(p, e), cur = monthKey(t) === shownMonth, text = G.LifeText.eventText(p, e), w = e.result?.world; return `<li class="c-${cat(e)}${cur ? ' cur' : ''}"><button class="pp-ev" data-person-event="${esc(e.id)}"><i>${glyph(e)}</i><span><b>${esc(G.LifeText.titleOf(e))}</b><small>第 ${e.date.year} 年 ${e.date.month} 月 · ${born ? ageAt(p, t) + ' 岁 · ' : ''}${esc(e.place.name)}</small></span></button><p>${esc(text)}</p>${w && !text.includes(w.text) ? `<blockquote class="pp-world"><em>时局</em>${esc(w.text)}</blockquote>` : ''}</li>`; }).join('');
-        render(p.name, `${kpis}${lifebar}${now}${storyHTML(p, year, all, st)}${footprintHTML(p, visible, st)}
+        const sketch: string = born ? G.LifeText.sketch(p, visible) : '';
+        const excerpt = sketch ? `<details class="tf-sec pp-sec pp-fold" data-person-section="sketch">
+            <summary>配角灵感 · ${all ? '一生选段' : '截至' + monthText(limit)}</summary>
+            <div class="person-biography" id="personSketchText">${esc(sketch)}</div>
+            <div class="tl-city-acts"><button type="button" id="personSketchCopy" aria-live="polite">复制人物小传</button></div>
+        </details>` : '';
+        render(p.name, `${kpis}${lifebar}${now}${excerpt}${born ? profileHTML(p.profile, st, visible) : ''}${storyHTML(p, year, all, st)}${footprintHTML(p, visible, st)}
       ${journeyHTML(p, limit)}
       <section class="tf-sec pp-sec" data-person-section="events"><h4><span>人生年表</span><small>${visible.length} / ${p.events.length} · 点击定位</small></h4>${chips}<ol class="pp-events">${events || '<li class="none">此类暂无经历</li>'}</ol>${!all && visible.length < p.events.length ? '<p class="tf-none">之后的经历随时间轴展开，或点下方“完整人生”。</p>' : ''}</section>
       ${born ? `<details class="tf-sec pp-sec pp-fold" data-person-section="family"><summary>家人</summary><p>成年 ${p.biology.maturity}、衰老 ${p.biology.oldAge} 生理年，按世界年长换算。</p><ul class="pp-kin">${relations.map((r: any) => `<li><i>${esc(({ parent: '亲', partner: '偶', child: '子', friend: '友', mentor: '师' } as Record<string, string>)[r.role])}</i><b>${esc(r.name)}</b><small>${esc(({ parent: '家长', partner: '伴侣', child: '孩子', friend: '朋友', mentor: '师长' } as Record<string, string>)[r.role])}${r.ageAtBirth != null ? ' · 人物出生时约 ' + r.ageAtBirth + ' 岁' : r.birthYear != null ? ' · 第 ' + r.birthYear + ' 年出生' : ''}</small></li>`).join('') || '<li class="none">暂无记录</li>'}</ul></details>` : ''}
@@ -267,6 +299,18 @@ interface PersonScope {
         G.Timeline.personBand?.({ from: bt, to: et, name: p.name, marks: p.events.map((e: any) => G.Life.eventTime(p, e)) });
         $('personFull').onclick = () => show(id, { year, full: !all });
         $('personList').onclick = list;
+        if (sketch) {
+            const button = $('personSketchCopy');
+            button.onclick = async () => {
+                try {
+                    await navigator.clipboard.writeText(sketch);
+                    button.textContent = '已复制小传';
+                } catch {
+                    window.getSelection()?.selectAllChildren($('personSketchText'));
+                    button.textContent = '请按 Ctrl+C 复制';
+                }
+            };
+        }
         $('personCopy').onclick = async () => { try {
             await navigator.clipboard.writeText(bio);
             $('personCopy').textContent = '已复制';
@@ -364,8 +408,8 @@ interface PersonScope {
         const state = ({ growing: '成长中', pursuing: '仍在路上', fulfilled: '功成名就', unfinished: '壮志未竟' } as Record<string, string>)[st.status];
         if (!v3(p))
             return `<section class="pp-story s-${st.status}"><header><b>${esc(st.title)}</b><span>${state}</span></header><p>${esc(st.goal)}</p><div class="pp-tags"><span>${esc(st.temperament)}</span><span>游历 ${st.journeys.length}</span><span>成果 ${st.achievements.length}</span><span>转折 ${st.costs.length}</span></div>${(st.works || []).map((w: any) => `<p class="pp-work">留下${esc(w.form)}<b>《${esc(w.title)}》</b></p>`).join('')}</section>`;
-        const path = G.LifePaths.BY[p.story.path], ranks = st.ladder || path.ranks;
-        const ladder = ranks && st.rank >= 0 && (st.ladder || st.role === p.story.path) ? `<ol class="pp-ladder">${ranks.map((r: any, i: any) => `<li class="${i < st.rank ? 'past' : i === st.rank ? 'on' : ''}">${esc(r)}</li>`).join('')}</ol>` : '';
+        const path = G.LifePaths.BY[st.role], ranks = st.ladder || path.ranks;
+        const ladder = ranks && st.rank >= 0 && (st.ladder || st.role === st.path) ? `<ol class="pp-ladder">${ranks.map((r: any, i: any) => `<li class="${i < st.rank ? 'past' : i === st.rank ? 'on' : ''}">${esc(r)}</li>`).join('')}</ol>` : '';
         return `<section class="pp-story s-${st.status}"><header><b>${esc(st.title)}</b><span>${state}</span></header><p>${esc(st.goal)}</p>${ladder}<div class="pp-tags"><span>${esc(st.temperament)}</span><span>远行 ${st.journeys.length}</span><span>功业 ${st.achievements.length}</span><span>挫折 ${st.costs.length}</span></div>${(st.works || []).map((w: any) => `<p class="pp-work">${esc(w.form)}<b>《${esc(w.title)}》</b></p>`).join('')}</section>`;
     }
     function footprintHTML(p: any, visible: any, st: any) {
@@ -445,7 +489,7 @@ interface PersonScope {
         reveal();
         G.Timeline.personBand?.(null);
         const items = records().map((p: any) => {
-            const ok = p.version === G.Life.VERSION || p.version === G.Life.LEGACY_VERSION, d = ok && p.events.find((e: any) => e.kind === 'death'), path = p.version === G.Life.VERSION && G.LifePaths.BY[p.story.path], ep = path && G.LifePaths.epithetOf(p.story.path, p.state?.fame || 0);
+            const ok = p.version === G.Life.VERSION || p.version === G.Life.LEGACY_VERSION, d = ok && p.events.find((e: any) => e.kind === 'death'), path = p.version === G.Life.VERSION && G.LifePaths.BY[p.story.role || p.story.path], ep = path && G.LifePaths.epithetOf(p.story.role || p.story.path, p.state?.fame || 0);
             return `<li><button data-person-record="${esc(p.id)}"><i class="${path ? 'g-' + esc(path.group) : ''}">${esc(path ? path.icon : p.name.slice(0, 1))}</i><span><b>${esc(p.name)}${ep ? ` <em>「${esc(ep)}」</em>` : ''}</b><small>${ok ? `${p.birth.year}–${d ? d.date.year : '?'} · ${path ? esc(path.label) + ' · ' : ''}${esc(p.birth.place.name)}${p.footprint ? ` · ${p.footprint.cities.length} 城` : ''}` : '旧版人物 · 当前版本无法打开'}</small></span></button><button class="pp-del${pendingDelete === p.id ? ' armed' : ''}" data-person-delete="${esc(p.id)}" title="${pendingDelete === p.id ? '再点一次确认删除' : '删除这个人物'}" aria-label="删除">${pendingDelete === p.id ? '确认删除' : '<svg viewBox="0 0 24 24"><path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12"/></svg>'}</button></li>`;
         }).join('');
         render('已保存人物', records().length ? `<p class="tf-none pp-count">${records().length} 位人物 · 点选查看一生</p><ul class="person-list">${items}</ul>` : '<p class="tf-none">在历史地图上点一座当年存在的城市或一个省份，就能在那里生成人物：选好方向，看他随时局走遍天下。</p>');

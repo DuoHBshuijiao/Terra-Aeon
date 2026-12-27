@@ -1,0 +1,86 @@
+{
+    "id": "phono-maritime",
+    "families": {
+        "boat": 2.4,
+        "shop": 1.9,
+        "rich": 1.45
+    },
+    "careers": {
+        "merchant": 2,
+        "envoy": 1.7,
+        "explorer": 1.4
+    },
+    "labels": {
+        "poor": "港埠散工",
+        "farm": "滨海庄户",
+        "herd": "岬角牧户",
+        "boat": "远航船户",
+        "craft": "船坞造匠",
+        "shop": "栈房商户",
+        "rich": "行商世家",
+        "army": "护航卫户",
+        "letters": "算学书家",
+        "faith": "海坛祭家",
+        "house": "商会名门",
+        "noble": "港邦世勋"
+    },
+    "literacy": 1.12,
+    "mobility": 1.08,
+    "patron": "商行合伙人",
+    "reading": "在商铺里抄写货单，学会核对异地的度量",
+    "training": "跟着货商练习称量、辨认货物成色",
+    "service": "召集相熟的商户，共同担保了一批赊购的货物",
+    "legacy": "与亲眷合股经营，留下明细账以备年终分红",
+    "marriage": "婚前两家便谈妥各自的出资和账目",
+    "labelRules": {
+        "craft": {
+            "needs": "port",
+            "fallback": "手艺人家"
+        },
+        "poor": {
+            "needs": "port",
+            "fallback": "乡间帮工"
+        },
+        "farm": {
+            "needs": "port",
+            "fallback": "耕作人家"
+        },
+        "herd": {
+            "needs": "port hill",
+            "fallback": "牧户"
+        },
+        "army": {
+            "needs": "port",
+            "fallback": "护卫之家"
+        },
+        "faith": {
+            "needs": "port",
+            "fallback": "祭礼之家"
+        },
+        "noble": {
+            "needs": "pedigree",
+            "fallback": "商埠名门"
+        },
+        "boat": {
+            "needs": "port",
+            "fallback": "舟户"
+        }
+    },
+    "lesson": {
+        "kind": "navigation",
+        "text": "在码头替人守夜，跟老舵手学会了看水纹、避暗礁",
+        "jobs": [
+            "boat",
+            "shop"
+        ],
+        "needs": [
+            "water"
+        ]
+    },
+    "trainingWeights": {
+        "navigation": 2.6,
+        "accounts": 1.8,
+        "literacy": 1.35
+    },
+    "helpPreference": "broker"
+}

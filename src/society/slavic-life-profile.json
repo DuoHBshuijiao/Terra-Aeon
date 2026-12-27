@@ -1,0 +1,71 @@
+{
+    "id": "phono-slavic",
+    "families": {
+        "farm": 2.4,
+        "army": 1.9,
+        "craft": 1.45
+    },
+    "careers": {
+        "general": 2,
+        "artisan": 1.7,
+        "knight": 1.4
+    },
+    "labels": {
+        "poor": "村社短工",
+        "farm": "原野垦户",
+        "herd": "林原猎户",
+        "boat": "河道舟户",
+        "craft": "木堡工匠",
+        "shop": "河镇商贩",
+        "rich": "河贸富商",
+        "army": "侍从之家",
+        "letters": "乡社书吏",
+        "faith": "丰年祭家",
+        "house": "乡庄大族",
+        "noble": "封邑贵胄"
+    },
+    "literacy": 0.94,
+    "mobility": 1.02,
+    "patron": "村社长者",
+    "reading": "学着抄录地界文书和各户应付的份额",
+    "training": "跟长辈轮值守夜，学习安排共同劳作",
+    "service": "调集邻里轮流看守各家的仓房",
+    "legacy": "同家人商定留出一份公用的储备",
+    "marriage": "邻里帮着修整住处，亲族送来日用器具",
+    "labelRules": {
+        "shop": {
+            "needs": "water",
+            "fallback": "市集商户"
+        },
+        "rich": {
+            "needs": "water",
+            "fallback": "富商之家"
+        },
+        "craft": {
+            "needs": "city",
+            "fallback": "手艺人家"
+        },
+        "noble": {
+            "needs": "pedigree",
+            "fallback": "乡庄贵户"
+        },
+        "boat": {
+            "needs": "river",
+            "fallback": "舟户"
+        }
+    },
+    "lesson": {
+        "kind": "farming",
+        "text": "轮到自家管公田时，跟老农学会了选种和轮作",
+        "jobs": [
+            "farm",
+            "poor"
+        ]
+    },
+    "trainingWeights": {
+        "farming": 2.6,
+        "craft": 1.8,
+        "martial": 1.35
+    },
+    "helpPreference": "tools"
+}

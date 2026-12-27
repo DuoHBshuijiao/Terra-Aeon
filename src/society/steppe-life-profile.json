@@ -1,0 +1,67 @@
+{
+    "id": "phono-steppe",
+    "families": {
+        "herd": 2.4,
+        "army": 1.9,
+        "noble": 1.45
+    },
+    "careers": {
+        "general": 2,
+        "mercenary": 1.7,
+        "explorer": 1.4
+    },
+    "labels": {
+        "poor": "散帐牧佣",
+        "farm": "河谷垦户",
+        "herd": "牧群主人",
+        "boat": "渡河舟户",
+        "craft": "革器匠户",
+        "shop": "草市货商",
+        "rich": "长道大商",
+        "army": "控弦战户",
+        "letters": "记事世家",
+        "faith": "穹天祭户",
+        "house": "部族贵胄",
+        "noble": "王帐勋贵"
+    },
+    "literacy": 0.81,
+    "mobility": 1.22,
+    "patron": "结义伙伴",
+    "reading": "向来往的记事人学认契记和通行文字",
+    "training": "跟着长辈辨认风向，记下沿途的水源",
+    "service": "在几家争执不下时，替众人议定了轮流取水的次序",
+    "legacy": "把家中分得的牲畜交给亲眷合养",
+    "marriage": "两家互赠礼物，约定远行时照看彼此的亲属",
+    "labelRules": {
+        "farm": {
+            "needs": "water",
+            "fallback": "耕作人家"
+        },
+        "noble": {
+            "needs": "pedigree",
+            "fallback": "部族名门"
+        },
+        "boat": {
+            "needs": "river",
+            "fallback": "行舟人家"
+        },
+        "house": {
+            "needs": "clan",
+            "fallback": "地方大户"
+        }
+    },
+    "lesson": {
+        "kind": "herding",
+        "text": "跟着牧人轮值夜哨，学会了从蹄印和草茬辨认离群的牲畜",
+        "jobs": [
+            "herd",
+            "army"
+        ]
+    },
+    "trainingWeights": {
+        "herding": 2.6,
+        "martial": 1.8,
+        "craft": 1.35
+    },
+    "helpPreference": "tools"
+}

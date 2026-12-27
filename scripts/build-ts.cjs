@@ -351,7 +351,7 @@ async function main() {
       await esbuild.build({
         entryPoints: [src],
         // 词库保留为可独立编辑的 JSON，构建时内联，页面与 Worker 无需异步读文件。
-        format: ["src/society/anthroponymy.ts", "src/society/historical-names.ts", "src/society/phono-toponymy.ts"].includes(src) ? "iife" : undefined,
+        format: ["src/society/life.ts", "src/society/anthroponymy.ts", "src/society/historical-names.ts", "src/society/phono-toponymy.ts"].includes(src) ? "iife" : undefined,
         define: src === "src/society/phono-toponymy.ts"
           ? {
               PHONO_PROFILES: JSON.stringify(
@@ -363,6 +363,24 @@ async function main() {
                     return profile;
                   })
               )
+            }
+          : src === "src/society/life.ts"
+          ? {
+              LIFE_BOOKS: JSON.stringify({
+                families: require("../src/society/life-families.json"),
+                episodes: require("../src/society/life-episodes.json"),
+                outcomes: require("../src/society/life-outcomes.json"),
+                traits: require("../src/society/personality-traits.json"),
+                quirks: require("../src/society/personality-quirks.json"),
+                contexts: require("../src/society/personality-contexts.json"),
+                obsessions: require("../src/society/personality-obsessions.json"),
+                cultures: Object.keys(require("../src/society/historical-name-rules.json")).map((id) => {
+                  const stem = id.replace(/^phono-/, "").replace("han-classical", "han");
+                  const profile = require("../src/society/" + stem + "-life-profile.json");
+                  if (profile.id !== id) throw new Error("人生文化档案 ID 不一致 " + id);
+                  return profile;
+                })
+              })
             }
           : src === "src/society/historical-names.ts"
           ? {

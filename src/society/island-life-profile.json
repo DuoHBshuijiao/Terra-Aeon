@@ -1,0 +1,98 @@
+{
+    "id": "phono-island",
+    "families": {
+        "boat": 2.4,
+        "house": 1.9,
+        "farm": 1.45
+    },
+    "careers": {
+        "explorer": 2,
+        "merchant": 1.7,
+        "bard": 1.4
+    },
+    "labels": {
+        "poor": "礁岸帮工",
+        "farm": "岛坡园农",
+        "herd": "崖地畜户",
+        "boat": "舟师之家",
+        "craft": "织帆匠户",
+        "shop": "岛市易商",
+        "rich": "跨海大商",
+        "army": "护岛勇户",
+        "letters": "星歌传家",
+        "faith": "潮汐祭家",
+        "house": "岛社望族",
+        "noble": "大岛领族"
+    },
+    "literacy": 0.9,
+    "mobility": 1.02,
+    "patron": "航路师傅",
+    "reading": "把口传的谱系和季候歌逐句记下",
+    "training": "跟着老人看星辨向，背诵亲族来历",
+    "service": "邀请各支亲族出力，为失去住处的几户人家搭屋",
+    "legacy": "将分得的物资留给大家庭共同使用",
+    "marriage": "两家的亲属一同备办宴席，唱起各自的祖歌",
+    "labelRules": {
+        "poor": {
+            "needs": "port",
+            "fallback": "乡间帮工"
+        },
+        "farm": {
+            "needs": "port",
+            "fallback": "耕作人家"
+        },
+        "herd": {
+            "needs": "port hill",
+            "fallback": "牧户"
+        },
+        "craft": {
+            "needs": "port",
+            "fallback": "手艺人家"
+        },
+        "shop": {
+            "needs": "port",
+            "fallback": "市集商户"
+        },
+        "rich": {
+            "needs": "port",
+            "fallback": "富商之家"
+        },
+        "army": {
+            "needs": "port",
+            "fallback": "护卫之家"
+        },
+        "house": {
+            "needs": "port",
+            "fallback": "亲族大户"
+        },
+        "faith": {
+            "needs": "port",
+            "fallback": "祭礼之家"
+        },
+        "noble": {
+            "needs": "pedigree",
+            "fallback": "族中长老之家"
+        },
+        "boat": {
+            "needs": "port",
+            "fallback": "舟户"
+        }
+    },
+    "lesson": {
+        "kind": "navigation",
+        "text": "跟着领航人反复背诵星路歌，直到能在夜里凭星位辨清航向",
+        "jobs": [
+            "boat",
+            "faith"
+        ],
+        "needs": [
+            "water"
+        ]
+    },
+    "trainingWeights": {
+        "navigation": 2.6,
+        "craft": 1.8,
+        "farming": 1.35
+    },
+    "helpPreference": "roof"
+}

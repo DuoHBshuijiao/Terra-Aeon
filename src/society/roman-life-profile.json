@@ -1,0 +1,87 @@
+{
+    "id": "phono-roman",
+    "families": {
+        "army": 2.4,
+        "noble": 1.9,
+        "letters": 1.45
+    },
+    "careers": {
+        "official": 2,
+        "general": 1.7,
+        "envoy": 1.4
+    },
+    "labels": {
+        "poor": "城邦佣户",
+        "farm": "城郊庄农",
+        "herd": "丘陵牧户",
+        "boat": "内海航户",
+        "craft": "石建匠户",
+        "shop": "广场商户",
+        "rich": "税商大族",
+        "army": "军团世家",
+        "letters": "律辩学门",
+        "faith": "神殿祭族",
+        "house": "元老家族",
+        "noble": "执政勋族"
+    },
+    "literacy": 1.16,
+    "mobility": 1.19,
+    "patron": "庇护人",
+    "reading": "在教师门下研读律令，练习公开陈词",
+    "training": "随长辈旁听争讼，熟悉担保的规矩",
+    "service": "受托替邻人陈述争端，说服双方接受仲裁",
+    "legacy": "请见证人核定家产份额，拨款照应旧日门客",
+    "marriage": "双方请亲友见证，立下关于财物的约定",
+    "labelRules": {
+        "poor": {
+            "needs": "city",
+            "fallback": "乡间帮工"
+        },
+        "farm": {
+            "needs": "city",
+            "fallback": "耕作人家"
+        },
+        "shop": {
+            "needs": "city",
+            "fallback": "市集商户"
+        },
+        "rich": {
+            "needs": "state",
+            "fallback": "富商之家"
+        },
+        "army": {
+            "needs": "state",
+            "fallback": "护卫之家"
+        },
+        "house": {
+            "needs": "state",
+            "fallback": "地方大户"
+        },
+        "noble": {
+            "needs": "pedigree",
+            "fallback": "城邦名门"
+        },
+        "boat": {
+            "needs": "port",
+            "fallback": "舟工之家"
+        },
+        "herd": {
+            "needs": "hill",
+            "fallback": "牧户"
+        }
+    },
+    "lesson": {
+        "kind": "speech",
+        "text": "在仲裁席外旁听了许多场争讼，学会了逐条陈述证词、追问疑点",
+        "jobs": [
+            "letters",
+            "noble"
+        ]
+    },
+    "trainingWeights": {
+        "speech": 2.6,
+        "literacy": 1.8,
+        "accounts": 1.35
+    },
+    "helpPreference": "writing"
+}

@@ -1,0 +1,83 @@
+{
+    "id": "phono-desert",
+    "families": {
+        "shop": 2.4,
+        "faith": 1.9,
+        "rich": 1.45
+    },
+    "careers": {
+        "merchant": 2,
+        "missionary": 1.7,
+        "pilgrim": 1.4
+    },
+    "labels": {
+        "poor": "沙井杂役",
+        "farm": "绿洲渠农",
+        "herd": "沙原牧户",
+        "boat": "盐湖渡户",
+        "craft": "绿洲匠户",
+        "shop": "驿市货商",
+        "rich": "商队巨贾",
+        "army": "沙堡卫户",
+        "letters": "契书学户",
+        "faith": "经学之家",
+        "house": "绿洲大族",
+        "noble": "绿洲封君"
+    },
+    "literacy": 1.08,
+    "mobility": 1.08,
+    "patron": "商队领队",
+    "reading": "随经师诵读古训，练习抄写契约",
+    "training": "听长辈讲解商队沿路互助的规矩",
+    "service": "为过路商队作保，替几户人家赎回了抵押物",
+    "legacy": "当着亲族的面清点家产，留下一份接济远亲",
+    "marriage": "邀请双方亲族见证婚约，议定婚资",
+    "labelRules": {
+        "poor": {
+            "needs": "dry water",
+            "fallback": "乡间帮工"
+        },
+        "farm": {
+            "needs": "dry water",
+            "fallback": "耕作人家"
+        },
+        "craft": {
+            "needs": "dry water",
+            "fallback": "手艺人家"
+        },
+        "army": {
+            "needs": "dry state",
+            "fallback": "护卫之家"
+        },
+        "noble": {
+            "needs": "pedigree",
+            "fallback": "商旅望门"
+        },
+        "boat": {
+            "needs": "saltLake",
+            "fallback": "舟楫人家"
+        },
+        "herd": {
+            "needs": "dry",
+            "fallback": "牧户"
+        },
+        "house": {
+            "needs": "dry water",
+            "fallback": "地方大户"
+        }
+    },
+    "lesson": {
+        "kind": "accounts",
+        "text": "跟随商队的账房练习心算，能把几种不同的斤两折成同一个价钱",
+        "jobs": [
+            "rich",
+            "shop"
+        ]
+    },
+    "trainingWeights": {
+        "accounts": 2.6,
+        "literacy": 1.8,
+        "medicine": 1.35
+    },
+    "helpPreference": "bond"
+}

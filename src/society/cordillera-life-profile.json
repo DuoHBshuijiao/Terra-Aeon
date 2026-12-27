@@ -1,0 +1,87 @@
+{
+    "id": "phono-cordillera",
+    "families": {
+        "farm": 2.4,
+        "craft": 1.9,
+        "house": 1.45
+    },
+    "careers": {
+        "artisan": 2,
+        "official": 1.7,
+        "explorer": 1.4
+    },
+    "labels": {
+        "poor": "山道帮工",
+        "farm": "梯田农家",
+        "herd": "雪岭牧户",
+        "boat": "山湖渡户",
+        "craft": "巧匠之家",
+        "shop": "云岭货商",
+        "rich": "山道商豪",
+        "army": "关隘武户",
+        "letters": "仓册记家",
+        "faith": "日坛祭家",
+        "house": "社群首领之家",
+        "noble": "云岭王族"
+    },
+    "literacy": 0.93,
+    "mobility": 1.12,
+    "patron": "互助亲族",
+    "reading": "跟记事人核对仓储标记，学写各户的名册",
+    "training": "跟长者学习分派劳作、清点公用储备",
+    "service": "带人轮流修缮公用仓房，逐户核清工日",
+    "legacy": "把分得的一部分物资交给亲族轮换取用",
+    "marriage": "两家商定今后在忙季轮流出人帮工",
+    "labelRules": {
+        "house": {
+            "needs": "clan",
+            "fallback": "社群大户"
+        },
+        "army": {
+            "needs": "highland state",
+            "fallback": "护卫之家"
+        },
+        "noble": {
+            "needs": "pedigree",
+            "fallback": "社群名门"
+        },
+        "boat": {
+            "needs": "mountainLake",
+            "fallback": "渡船人家"
+        },
+        "poor": {
+            "needs": "highland",
+            "fallback": "乡间帮工"
+        },
+        "farm": {
+            "needs": "highland",
+            "fallback": "耕作人家"
+        },
+        "herd": {
+            "needs": "highland cold",
+            "fallback": "牧户"
+        },
+        "shop": {
+            "needs": "highland",
+            "fallback": "市集商户"
+        },
+        "rich": {
+            "needs": "highland",
+            "fallback": "富商之家"
+        }
+    },
+    "lesson": {
+        "kind": "farming",
+        "text": "跟着轮值的长者丈量田埂，学会了分水、护土和错时下种",
+        "jobs": [
+            "farm",
+            "house"
+        ]
+    },
+    "trainingWeights": {
+        "farming": 2.6,
+        "accounts": 1.8,
+        "craft": 1.35
+    },
+    "helpPreference": "labor"
+}

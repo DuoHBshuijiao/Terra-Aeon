@@ -1,0 +1,71 @@
+{
+    "id": "han-classical",
+    "families": {
+        "farm": 2.4,
+        "letters": 1.9,
+        "house": 1.45
+    },
+    "careers": {
+        "official": 2,
+        "scholar": 1.7,
+        "physician": 1.4
+    },
+    "labels": {
+        "poor": "佃作人家",
+        "farm": "耕读农户",
+        "herd": "山泽猎户",
+        "boat": "津渡船户",
+        "craft": "百工坊户",
+        "shop": "坊市铺户",
+        "rich": "豪商大贾",
+        "army": "边戍将门",
+        "letters": "族学子弟",
+        "faith": "祠礼人家",
+        "house": "郡望之家",
+        "noble": "公卿世族"
+    },
+    "literacy": 1.18,
+    "mobility": 1.1,
+    "patron": "同门",
+    "reading": "亲族凑钱延请先生，教孩子识字断句",
+    "training": "随长者在祠堂外听人评说乡事",
+    "service": "经同乡引见，替几户人家调停了一场田界纠纷",
+    "legacy": "从族中议定的份额里，分出一笔钱供晚辈读书",
+    "marriage": "婚事由两家的长辈出面商议，婚后两家常相互照应",
+    "labelRules": {
+        "house": {
+            "needs": "clan",
+            "fallback": "乡中大户"
+        },
+        "army": {
+            "needs": "state",
+            "fallback": "护卫之家"
+        },
+        "noble": {
+            "needs": "pedigree",
+            "fallback": "乡绅之家"
+        },
+        "boat": {
+            "needs": "water",
+            "fallback": "乡里舟户"
+        },
+        "herd": {
+            "needs": "highland",
+            "fallback": "牧户"
+        }
+    },
+    "lesson": {
+        "kind": "literacy",
+        "text": "替同族抄录契书，遇到生字便去请教师长，后来也能独自起草文书",
+        "jobs": [
+            "letters",
+            "farm"
+        ]
+    },
+    "trainingWeights": {
+        "literacy": 2.6,
+        "accounts": 1.8,
+        "medicine": 1.35
+    },
+    "helpPreference": "writing"
+}

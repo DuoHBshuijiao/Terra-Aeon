@@ -1,6 +1,7 @@
 /* 人物人生（第 3 版）：有方向、会走动的传奇人生。
  * 人物只在固定的世界历史中行动——随本国出征、随朝廷迁都、投奔起义、出使列国、云游、行商、传道……
  * 本模块从不改写世界人口、战争和随机数；所有“时局”都读自已推演完成的历史。 */
+declare const LIFE_BOOKS: unknown;
 (function (G: any) {
     'use strict';
     interface LifeCity {
@@ -60,6 +61,7 @@
         forces?: Record<string, { mobilized: number; travelDays?: number; deaths?: Record<string, number>; groups?: unknown[] }>;
     }
     interface LifeWorldEvent {
+        dk?: string;
         id?: unknown;
         kind: string;
         time: number;
@@ -109,6 +111,203 @@
     const VERSION = 3, LEGACY_VERSION = 2, Q = () => G.HistoryQuery, LP = () => G.LifePaths, clone = <T>(x: T): T => JSON.parse(JSON.stringify(x));
     const CLASSES: Record<string, string> = { labor: '劳作家庭', craft: '工匠家庭', trade: '商贾家庭', learned: '文书家庭' };
     const OCCUPATIONS: Record<string, string> = { gatherer: '采集者', farmer: '农人', herder: '牧人', laborer: '雇工', artisan: '工匠', merchant: '商贩', scribe: '文书', caregiver: '照料者' };
+    // 人生数据在构建时内联。单次推演只保留抽中的词条，不缓存世界或人物。
+    type Skill = 'body' | 'valor' | 'wit' | 'learning' | 'strategy' | 'social' | 'manage' | 'charm';
+    type Axis = 'ambition' | 'risk' | 'mercy' | 'loyalty' | 'openness' | 'restraint' | 'trust' | 'sensitivity';
+    type Scene = 'kin' | 'deal' | 'career' | 'study' | 'travel' | 'crisis';
+    type Scores = Record<Skill, number>;
+    type Disposition = Record<Axis, number>;
+    interface Household {
+        id: string; group: string; label: string; weight: number; tier: number;
+        resources: { wealth: number; study: number; network: number; standing: number };
+        job: string; skill: Skill; lesson: string;
+    }
+    interface Episode {
+        text: string; kind?: string; jobs?: string[]; needs?: string[];
+        help?: string; from?: string; fact?: string;
+    }
+    interface Outcome {
+        title: string; stake: number; gain: number; loss: number; ok: string; bad: string; no: string;
+    }
+    interface Environment {
+        P?: { W: number; H: number; elev?: ArrayLike<number> };
+        K?: { cW: number; cH: number; T0?: ArrayLike<number>[]; Ps?: ArrayLike<number>[] };
+        Cl?: { Ts?: ArrayLike<number>[] | null; Ps?: ArrayLike<number>[] | null };
+    }
+    const lessons: Record<string, [Skill, Skill]> = {
+        literacy: ['learning','wit'], accounts: ['manage','wit'], craft: ['wit','manage'],
+        medicine: ['learning','wit'], navigation: ['body','wit'], farming: ['manage','body'],
+        herding: ['body','manage'], martial: ['valor','body'], speech: ['social','charm']
+    };
+    // 只读取当前地点的季节常值。气候适宜不代表发生过旱灾或饥荒。
+    function surroundings(env: Environment | undefined, loc: LifeSimulateOpts['place'], city: LifeCity | undefined,
+        time: number, governed: boolean) {
+        const tags = new Set<string>();
+        if (governed) tags.add('state');
+        if (city) tags.add('city');
+        if (city?.type === 'river-city') tags.add('river').add('water');
+        if (city?.type === 'port' || city?.type === 'island-port') tags.add('port').add('water');
+        const month = G.HistoryDate.month(time);
+        if (month >= 11) tags.add('yearEnd');
+        const grid = env?.P, cl = env?.Cl, k = env?.K;
+        if (!grid || !Number.isFinite(loc.x + loc.y) || loc.y < 0 || loc.y >= grid.H) return tags;
+        // 水文阶段结束后 Cl 的季节栅格可能已释放，优先读常驻的 K，不为人物重建全图。
+        const x = (loc.x % grid.W + grid.W) % grid.W;
+        const i = Math.floor(loc.y) * grid.W + Math.floor(x);
+        const j = k ? Math.floor(loc.y * k.cH / grid.H) * k.cW + Math.floor(x * k.cW / grid.W) : -1;
+        const temperature = (s: number) => k?.T0?.[s]?.[j] ?? cl?.Ts?.[s]?.[i];
+        const rainfall = (s: number) => k?.Ps?.[s]?.[j] ?? cl?.Ps?.[s]?.[i];
+        const q = Math.floor(month % 12 / 3), south = loc.y >= grid.H / 2;
+        const season = (q + (south ? 2 : 0)) % 4;
+        const t = temperature(south ? 1 : 3), warm = temperature(south ? 3 : 1);
+        const elev = grid.elev?.[i] || 0;
+        if (elev >= 900) tags.add('highland');
+        if (elev > 200 && elev < 900) tags.add('hill');
+        const annual = [0,1,2,3].reduce((sum,s) => sum + (rainfall(s) ?? NaN), 0);
+        if (annual < 350) tags.add('dry');
+        if (t !== undefined && warm !== undefined && warm - t >= 5) {
+            tags.add(['winter','spring','summer','autumn'][season]);
+            if (season === 3 || season === 0) tags.add('harvest');
+            if (t - .0065 * Math.max(0, grid.elev?.[i] || 0) < 5) tags.add('cold');
+        }
+        const rain = rainfall((q + 3) % 4);
+        if (rain !== undefined) {
+            if (rain > 120) tags.add('rain');
+            if ((rainfall(q) ?? 0) > Math.max(240, rain * 2)) tags.add('beforeRain');
+        }
+        return tags;
+    }
+    interface LifeCulture {
+        id: string; families: Record<string, number>; careers: Record<string, number>; labels: Record<string, string>;
+        literacy: number; mobility: number; patron: string; reading: string; training: string;
+        service: string; legacy: string; marriage: string;
+        labelRules?: Record<string, { needs: string; fallback: string }>;
+        trainingWeights?: Record<string, number>; lesson?: Episode; helpPreference?: string;
+    }
+    interface Detail { label: string; text: string }
+    interface Bias extends Detail { scene: Scene; axis: Axis; offset: number }
+    interface Wish { requires?: string[]; label: string; metric: string; target: number; path: string; wish: string; fulfilled: string }
+    const books = LIFE_BOOKS as {
+        episodes: Record<'kin' | 'deal' | 'localGood' | 'localBad' | 'relief' | 'training' | 'service', Episode[]>;
+        outcomes: Record<string, Outcome>;
+        families: Household[]; traits: Bias[]; contexts: Bias[]; quirks: Detail[]; obsessions: Wish[]; cultures: LifeCulture[];
+    };
+    const ordinary: LifeCulture = {
+        id: 'common', families: {}, careers: {}, labels: {}, literacy: 1, mobility: 1, patron: '故交',
+        reading: '跟着乡里的先生读书、练字', training: '从长者那里学来许多谋生的经验',
+        service: '帮邻里修整住处，照应孤老', legacy: '与家人商定家中积蓄的用途', marriage: '两家亲友前来道贺'
+    };
+    const BACKGROUNDS = Object.fromEntries(books.families.map(f => [f.id, { label: f.label, group: f.group }]));
+    const STRATA = ['流离失所', '贫困生计', '普通平民', '安定之家', '地方精英', '上层名流', '执政显贵', '最高统治者'];
+    const SKILLS: Record<Skill, string> = { body: '体魄', valor: '武勇', wit: '才智', learning: '学识', strategy: '谋略', social: '交际', manage: '经营', charm: '魅力' };
+    const careers: Record<string, [Skill, Skill, Axis]> = {
+        local: ['manage', 'body', 'loyalty'], official: ['learning', 'strategy', 'ambition'],
+        general: ['valor', 'strategy', 'ambition'], envoy: ['social', 'strategy', 'openness'],
+        wanderer: ['body', 'social', 'openness'], knight: ['valor', 'body', 'mercy'],
+        mercenary: ['valor', 'body', 'risk'], rebel: ['charm', 'strategy', 'risk'],
+        merchant: ['manage', 'social', 'risk'], explorer: ['body', 'wit', 'openness'],
+        missionary: ['charm', 'social', 'loyalty'], pilgrim: ['body', 'learning', 'restraint'],
+        scholar: ['learning', 'wit', 'openness'], physician: ['wit', 'learning', 'mercy'],
+        artisan: ['wit', 'manage', 'restraint'], bard: ['charm', 'social', 'openness']
+    };
+    const bounded = (x: number, low = 0, high = 100) => Math.min(high, Math.max(low, Math.round(x)));
+    function sample<T>(list: T[], count: number, rnd: () => number): T[] {
+        const indices = new Set<number>();
+        // 只抽少数条目，词库增长不增加单人的扫描量。
+        for (let i = Math.max(0, list.length - count); i < list.length; i++) {
+            const k = Math.floor(rnd() * (i + 1));
+            indices.add(indices.has(k) ? i : k);
+        }
+        return Array.from(indices, i => list[i]);
+    }
+    function household(input: { background?: string; familyClass?: string; wealth?: string | number }, culture: LifeCulture,
+        site: { city: LifeCity | undefined; water: boolean; capital: boolean; pastoral: boolean; war: boolean }, rnd: () => number) {
+        const specified = input.background && books.families.find(f => f.id === input.background);
+        if (input.background && (!specified || input.familyClass && specified.group !== input.familyClass))
+            throw Error('家庭出身与背景不符。');
+        const trade = site.city?.type === 'market' || site.water;
+        const urban = site.capital || ['metropolis', 'city'].includes(site.city?.tier || '');
+        const weights: Record<string, number> = {
+            poor: site.war ? 1.8 : 1, farm: site.city ? .55 : 1.6, herd: site.pastoral ? 3 : site.city ? .25 : 1,
+            boat: site.water ? 4 : 0, shop: trade ? 2.3 : site.city ? 1 : .3, rich: trade ? 2.4 : urban ? 1.5 : .35,
+            army: site.war ? 3.2 : 1, noble: site.capital ? 4 : urban ? 1 : .12,
+            letters: urban ? 2.2 : .8, craft: site.city ? 1.6 : .65, house: site.capital ? 1.7 : 1
+        };
+        return specified || draw(books.families.filter(f => !input.familyClass || f.group === input.familyClass), rnd,
+            f => f.weight * (weights[f.id] ?? 1) * (culture.families[f.id] ?? 1));
+    }
+    function character(seed: string, culture: LifeCulture, base: Household, wealth: number, preset: string, origin?: ClanOrigin) {
+        const stream = (key: string) => random(seed + '/profile/' + key);
+        const genes = stream('potential'), personality = stream('personality'), home = stream('resources');
+        const roll = (r: () => number) => bounded(50 + (r() + r() + r() - 1.5) * 38, 1);
+        const spread = (value: number) => bounded(value + (home() - .5) * 36);
+        const prominent = origin?.kind === '望族', migrant = origin?.kind === '迁入';
+        const resources = { wealth, study: spread(base.resources.study), network: spread(base.resources.network),
+            standing: spread(base.resources.standing) };
+        if (prominent) {
+            resources.standing = bounded(resources.standing + 16);
+            resources.network = bounded(resources.network + 9);
+        }
+        const branch = prominent ? (wealth < 35 ? '家道中落的旁支' : base.tier >= 4 ? '望族本支' : '望族旁支')
+            : migrant ? '迁居支系' : origin?.kind === '地方' ? '本地常姓' : '';
+        const potential = {} as Scores, skills = {} as Scores;
+        for (const k of Object.keys(SKILLS) as Skill[]) {
+            potential[k] = bounded(24 + roll(genes) * .85, 1);
+            skills[k] = Math.round(potential[k] * (k === 'learning' ? .05 : .28));
+        }
+        const axes: Disposition = { ambition: roll(personality), risk: roll(personality), mercy: roll(personality),
+            loyalty: roll(personality), openness: roll(personality), restraint: roll(personality),
+            trust: roll(personality), sensitivity: roll(personality) };
+        if (preset === 'curious') axes.openness = bounded(axes.openness + 25);
+        if (preset === 'careful') { axes.risk = bounded(axes.risk - 24); axes.loyalty = bounded(axes.loyalty + 16); }
+        if (preset === 'bold') axes.risk = bounded(axes.risk + 29);
+        if (preset === 'adaptable') axes.restraint = bounded(axes.restraint + 16);
+        const traits = stream('traits'), quirks = stream('quirks'), contexts = stream('contexts'), wishes = stream('wishes');
+        const tier = bounded(base.tier + (wealth < 20 && base.tier > 1 ? -1 : wealth > 74 && base.tier < 4 ? 1 : 0), 1, 5);
+        return { culture: culture.id, background: base.id, label: culture.labels[base.id] || base.label, branch,
+            resources, tier, potential, skills, axes,
+            traits: sample(books.traits, 2 + Math.floor(traits() * 4), traits),
+            quirks: sample(books.quirks, 1 + Math.floor(quirks() * 4), quirks),
+            contexts: sample(books.contexts, 1 + Math.floor(contexts() * 3), contexts),
+            obsessions: sample(books.obsessions, wishes() < .56 ? 0 : wishes() < .85 ? 1 : 2, wishes) };
+    }
+    type Profile = ReturnType<typeof character>;
+    function tendency(profile: Profile, scene: Scene, axis: Axis): number {
+        let value = profile.axes[axis];
+        for (const list of [profile.traits, profile.contexts])
+            for (const b of list) if (b.scene === scene && b.axis === axis) value += b.offset;
+        return bounded(value, 3, 97);
+    }
+    function vocation(profile: Profile, culture: LifeCulture, base: Household, religion: number, polity: boolean,
+        war: boolean, rnd: () => number): string {
+        const weights: Record<string, number> = LP().CLASS_WEIGHT[base.group];
+        return draw(Object.keys(careers), rnd, path => {
+            const [a,b,axis] = careers[path];
+            if (religion < 0 && ['missionary','pilgrim'].includes(path)) return 0;
+            const court = ['official','envoy','general'].includes(path);
+            const access = court ? (polity ? .5 + (profile.resources.network + profile.resources.study) / 155 : .15) : 1;
+            const fit = (profile.potential[a] + profile.potential[b] + tendency(profile,'career',axis)) / 180;
+            const incentive = profile.obsessions.some(o => o.path === path) ? 3 : 1;
+            const military = war && ['mercenary','general','rebel'].includes(path) ? 2 : 1;
+            return (path === 'local' ? 5 : weights[path] || .38) * access * incentive * military * fit * fit *
+                (culture.careers[path] || 1) * (a === base.skill ? 1.5 : 1);
+        });
+    }
+    function storyScore(events: { kind: string; result: { world?: unknown; decision?: string; turning?: boolean; echo?: boolean } }[]): number {
+        let score = 0, trips = 0, decisions = 0;
+        const seen = new Set<string>();
+        for (const { kind, result } of events) {
+            if (result.echo) score += 2;
+            if (result.turning) score += 2;
+            if (result.decision && decisions++ < 3) score++;
+            if (kind === 'migration' && ++trips > 10) score -= .05;
+            if (seen.has(kind)) continue;
+            seen.add(kind);
+            if (result.world) score++;
+            if (['office','trade','battle','deed','partnership','child','migration','service','revolt','mission','legacy','sight'].includes(kind)) score++;
+        }
+        return score;
+    }
     const NAV_MAX = 64;
     function hash(s: string): number { let n = 2166136261; for (const c of String(s)) {
         n ^= c.charCodeAt(0);
@@ -121,7 +320,7 @@
         if (pick <= 0)
             return x;
     } return list[list.length - 1]; }
-    function calendar(cfg: any) { if (!(cfg.yearDays > 0 && cfg.day > 0))
+    function calendar(cfg: { yearDays: number; day: number }) { if (!(cfg.yearDays > 0 && cfg.day > 0))
         throw Error('缺少世界年长和日长。'); return { daysPerYear: cfg.yearDays, hoursPerDay: cfg.day, earthYearsPerYear: cfg.yearDays * cfg.day / (365.25 * 24), ageUnit: '365.25个24小时日' }; }
     function eventTime(p: any,e: any): number { return e.date.year + (e.date.day - 1 + e.date.hour / p.calendar.hoursPerDay) / p.calendar.daysPerYear; }
     function dateAt(time: number,cal: any,precision: string= 'day') {
@@ -132,31 +331,47 @@
         const date = G.Navigation.dateAfter({ year, day: 1, hour: 0 }, within, cal);
         return { ...date, month: G.HistoryDate.month(time), precision };
     }
-    function definition(h: any,cfg: any,id: any) { const c = Q().culture(h, id); if (!c)
-        return null; const lib = [...(cfg.customLibraries || []), ...(G.CULTURE_LIBRARIES || [])].find((l: any) => l.id === c.libId); if (!lib)
+    function definition(h: object, cfg: NameGenConfig, id: number) { const c = Q().culture(h, id); if (!c)
+        return null; const lib = [...(cfg.customLibraries || []), ...(G.CULTURE_LIBRARIES || [])].find((l: CultureLibraryInput) => l.id === c.libId); if (!lib)
         throw Error('缺少出生文化库快照：' + c.libId); return clone(lib); }
-    function nameOf(lib: any,rnd: () => number,surname?: any) { if (!lib)
-        return { given: '无名', surname: '', full: '无名居民', source: '出生群体尚无文化人名库，未套用其他文化姓名' }; const n = G.CultureExt.personName(lib, rnd, { surname }), family = G.CultureExt.ext(lib).family; return { ...n, full: ['sinitic', 'japanese', 'korean'].includes(family) ? n.surname + n.given : n.given + '·' + n.surname, source: lib.id }; }
+    function nameOf(lib: CultureLibraryInput | null, rnd: () => number, surname?: string): {
+        given: string; surname: string; full: string; source: string;
+    } {
+        if (!lib)
+            return { given: '无名', surname: '', full: '无名居民', source: '出生群体尚无文化人名库，未套用其他文化姓名' };
+        const n = G.CultureExt.personName(lib, rnd, { surname });
+        return { ...n, full: G.CultureExt.fullName(G.CultureExt.ext(lib).family, n), source: lib.id };
+    }
     // 自定义姓名：只做长度与字符检查，按常见写法推断姓氏，供亲属起名
-    function customName(raw: any) {
+    function customName(raw: unknown): GeneratedPersonName | null {
         const full = String(raw || '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 24);
         if (!full)
             return null;
         const parts = full.split(/[·・\s]+/).filter(Boolean);
-        let surname: any = '', given = full;
+        let surname = '', given = full;
         if (parts.length > 1) {
-            surname = parts.at(-1);
+            surname = parts[parts.length - 1];
             given = parts.slice(0, -1).join('·');
         }
         else if (/^[\u4e00-\u9fff]{2,4}$/.test(full)) {
             const two = ['欧阳', '司马', '上官', '诸葛', '东方', '皇甫', '令狐', '慕容', '长孙', '宇文', '司徒', '夏侯', '独孤', '公孙', '尉迟', '端木'];
-            surname = two.find((s: any) => full.startsWith(s) && full.length > 2) || full[0];
+            const engine: PersonNameEngine | undefined = G.Anthroponymy;
+            const firstTwo = full.slice(0, 2);
+            surname = full.length > 2 && (two.includes(firstTwo) || engine?.isHanCompound(firstTwo)) ? firstTwo : full[0];
             given = full.slice(surname.length);
         }
         return { given, surname, full, source: 'custom' };
     }
+    interface LifeNameHistory extends ClanHistory {
+        cultLog: ClanLog;
+        FW?: number;
+        W: number;
+        cx: ArrayLike<number>;
+        cy: ArrayLike<number>;
+        civs?: { species: string; start?: number; hx: number; hy: number }[];
+    }
     // 尚未形成文明的居民只借用同一种族的姓名库。
-    function borrowedLib(h: any,cfg: any,region: any,t: number,speciesId: any) {
+    function borrowedLib(h: LifeNameHistory, cfg: NameGenConfig, region: number, t: number, speciesId?: string): CultureLibraryInput | null {
         const local = Q().logAt(h.cultLog, region, t);
         if (Q().culture(h, local)?.species === speciesId) {
             const l = definition(h, cfg, local);
@@ -165,15 +380,69 @@
         }
         let best = null, bd = Infinity;
         const W = h.FW || h.W * 2;
-        (h.civs || []).forEach((c: any,i: any) => { if (c.species !== speciesId || c.start == null)
-            return; let dx = Math.abs(c.hx - h.cx[region]); dx = Math.min(dx, W - dx); const d = dx * dx + (c.hy - h.cy[region]) ** 2; if (d < bd) {
-            bd = d;
-            best = i;
-        } });
+        (h.civs || []).forEach((c, i) => {
+            if (c.species !== speciesId || c.start == null) return;
+            let dx = Math.abs(c.hx - h.cx[region]);
+            dx = Math.min(dx, W - dx);
+            const d = dx * dx + (c.hy - h.cy[region]) ** 2;
+            if (d < bd) {
+                bd = d;
+                best = i;
+            }
+        });
         return best != null ? definition(h, cfg, best) : null;
     }
-    function rollName(h: any,cfg: any,culture: any,seed: any,sex: any,region: any,t: number,speciesId: any) { const lib = definition(h, cfg, Number(culture)) || (region != null ? borrowedLib(h, cfg, region, t, speciesId) : null); return nameOf(lib, random(String(seed) + ':name:' + (sex || ''))).full; }
-    const birthYearOf = (request: any) => request.mode === 'resident' ? Math.floor(request.year) - request.age : request.birthYear ?? Math.floor(request.year);
+    type FamilyConfig = NameGenConfig & { seed?: number };
+    function familyAt(h: LifeNameHistory, cfg: FamilyConfig, lib: CultureLibraryInput | null, culture: number,
+        region: number, time: number, seed: string, background: string, home: string) {
+        const links: HistoricalNamesApi | undefined = G.HistoricalNames;
+        const histV = cfg.histV ?? 0;
+        const direct = links?.domain(lib, histV, seed, home);
+        const clan = !direct ? links?.clan(lib, histV, h, {
+            world: cfg.seed ?? 0, culture, region, time, seed, background
+        }) : undefined;
+        return { surname: direct ?? clan?.origin.surname, direct, clan };
+    }
+    function clanText(origin: ClanOrigin, id: string): string {
+        const links: HistoricalNamesApi | undefined = G.HistoricalNames;
+        const terms = links?.clanTerms(id);
+        const family = terms ? '「' + origin.surname + '」' : origin.surname + '氏';
+        if (origin.kind === '文明') return family + '是本文明常见的' + (terms?.familyTerm ?? '姓氏') + '。';
+        if (origin.kind === '地方') return family + '在本地较为常见。';
+        if (origin.kind === '望族') return '据当地沿革推定，家族出自' + origin.source + (terms?.houseTerm ?? '望族') + family + '。';
+        const last = origin.route[origin.route.length - 1];
+        const stops = origin.route.flatMap((step) => step.via ? [step.via] : []);
+        const via = stops.length ? '，途经' + stops.join('、') : origin.route.length > 1 ? '，几经迁徙' : '';
+        return '据迁民记录推定，家族源于' + origin.source + family + via + '，于第' + last.year + '年迁入本地。';
+    }
+    // 对没有确切出生城名的亲属，只使用当时当地的姓氏分布，不把相遇地写成其籍贯。
+    function localKin(h: LifeNameHistory, cfg: FamilyConfig, lib: CultureLibraryInput | null, culture: number,
+        region: number, time: number, seed: string) {
+        if (!lib || time < 0 || !(cfg.histV && cfg.histV >= 12)) return {};
+        const { clan } = familyAt(h, cfg, lib, culture, region, time, seed, '', '');
+        return clan ? { surname: clan.origin.surname, lineage: clan.lineage, generation: clan.generation } : {};
+    }
+    function rollName(h: LifeNameHistory, cfg: FamilyConfig, culture: number, seed: string | number, sex: string,
+        region?: number, t = 0, speciesId?: string, background = '', birthplace = ''): string {
+        const lib = definition(h, cfg, Number(culture)) || (region != null ? borrowedLib(h, cfg, region, t, speciesId) : null);
+        const engine: PersonNameEngine | undefined = G.Anthroponymy;
+        const histV = cfg.histV ?? 0;
+        const lineage = histV >= 12 && engine?.accepts(lib, histV) ? seed + '/family/0' : '';
+        const nameSeed = lineage || String(seed);
+        const { surname, clan } = familyAt(h, cfg, lib, culture, region ?? 0, t, nameSeed, background, birthplace.replace(/乡间$/, ''));
+        const personal = { histV, seed: nameSeed, sex, background,
+            ...(lineage && { lineage: clan?.lineage ?? lineage, generation: clan?.generation ?? 0 }),
+            ...(surname ? { surname } : {}) };
+        const first = engine?.draw(lib, personal);
+        if (!first) return nameOf(lib, random(String(seed) + ':name:' + (sex || ''))).full;
+        if (lineage && engine?.usesFather(lib, histV)) {
+            const father = engine.draw(lib, { histV, background, seed: nameSeed + '/parent/0',
+                surname: first.surname, ancestors: [first.given], sex: '男' });
+            if (father) return engine.draw(lib, { ...personal, fatherGiven: father.given })?.full ?? first.full;
+        }
+        return first.full;
+    }
+    const birthYearOf = (request: { mode?: string; year: number; age: number; birthYear?: number }) => request.mode === 'resident' ? Math.floor(request.year) - request.age : request.birthYear ?? Math.floor(request.year);
     function chooseBirthday(h: any,req: any,cal: any) {
         if (req.birthDay !== null && req.birthDay !== undefined && req.birthDay !== '')
             return;
@@ -257,7 +526,7 @@
     const polityName = (h: any,pid: any,t: number) => pid >= 0 ? (Q().polity(h, pid, t)?.name || h.polities?.[pid]?.short || '某国') : '部族地带';
     const religionName = (h: any,f: any) => f >= 0 ? h.religions[f]?.name || '某教' : '原始宗教';
     const alivePolity = (h: any,pid: any,t: number) => { const p = h.polities?.[pid]; return !!p && t >= p.born && (p.died == null || t < p.died); };
-    function generate(h: any,cfg: any,request: any,navigate: any) {
+    function generate(h: any,cfg: any,request: any,navigate: any,env?: Environment) {
         if (!request.id || !request.seed || !request.worldKey)
             throw Error('人物需要固定编号、世界绑定与独立种子。');
         if (typeof navigate !== 'function')
@@ -266,7 +535,7 @@
         let opts;
         if (!['birth', 'resident'].includes(req.mode))
             throw Error('人物入口无效。');
-        if (req.path && !LP().BY[req.path])
+        if (req.path && !Object.hasOwn(LP().BY, req.path))
             throw Error('人生方向无效。');
         if (req.temperament && !LP().TEMPERAMENTS.some((t: any) => t.id === req.temperament))
             throw Error('性情选项无效。');
@@ -305,60 +574,123 @@
                 throw Error('所选年龄已达到当地候选种族的寿命上限。');
         }
         const limit = req.mode === 'resident' ? 12 : 3;
-        let best = null;
+        let best = null, navigationCalls = 0;
         for (let attempt = 0; attempt < limit; attempt++) {
-            const result = simulate(h, cfg, req, opts, attempt, navigate);
-            const selectedEnd = (G.HistoryDate.index(req.year) + 1) / 12, residence = result.trajectory.filter((t: any) => { const e = result.events.find((e: any) => e.id === t.eventId); return eventTime(result, e) < selectedEnd; }).at(-1)?.to, atAnchor = residence && opts.anchor.regions.includes(residence.region) && (req.place.kind !== 'city' || req.rural || residence.kind === 'city' && residence.id === req.place.id);
+            const result = simulate(h, cfg, req, opts, attempt, navigate, env);
+            navigationCalls += result.story.navigationCalls;
             if (req.mode === 'resident') {
+                const selectedEnd = (G.HistoryDate.index(req.year) + 1) / 12, residence = result.trajectory.filter((t: any) => { const e = result.events.find((e: any) => e.id === t.eventId); return eventTime(result, e) < selectedEnd; }).at(-1)?.to, atAnchor = residence && opts.anchor.regions.includes(residence.region) && (req.place.kind !== 'city' || req.rural || residence.kind === 'city' && residence.id === req.place.id);
                 if ((result.death === null || eventTime(result, { date: result.death }) >= selectedEnd) && atAnchor) {
+                    result.selection.navigationCalls = navigationCalls;
                     result.conditioning = '筛选在所选月末仍在当地生活的本地居民；此前经历是条件推演，远行从所选月份之后开始。';
                     return result;
                 }
                 continue;
             }
-            // 出生入口：优先选一生走得更远的样本，避免早夭或困守一地
-            const score = result.story.journeys.length + (result.death && result.story.journeys.length < 3 ? -5 : 0);
+            // 只在生平过于单薄时重选。留下来照料家业与远行同样能成篇。
+            const score = storyScore(result.events);
             if (!best || score > best.score)
                 best = { result, score };
-            if (result.story.journeys.length >= 4)
+            if (score >= 4)
                 break;
         }
-        if (best)
+        if (best) {
+            best.result.selection.navigationCalls = navigationCalls;
             return best.result;
+        }
         throw Error('这个年龄与地点条件下没有找到存活样本。请降低年龄或调整出生日期。');
     }
-    function simulate(h: any,cfg: any,req: any,opts: LifeSimulateOpts,attempt: number,navigate: any) {
+    function simulate(h: any,cfg: any,req: any,opts: LifeSimulateOpts,attempt: number,navigate: any,env?: Environment) {
         const rnd = random(req.seed + ':life:' + attempt), { cal, birthYear, population } = opts, idx = worldIndex(h), group = draw(opts.groups, rnd), species = h.human.species[group.species];
         G.HumanRules.validateLibrary(species, 'species');
-        const biology = species.life, lib = definition(h, cfg, group.culture) || borrowedLib(h, cfg, group.region, opts.birthTime, species.id), custom = customName(req.name), personName = custom || nameOf(lib, rnd);
+        const biology = species.life, lib = definition(h, cfg, group.culture) || borrowedLib(h, cfg, group.region, opts.birthTime, species.id), custom = customName(req.name);
+        // 保留旧抽取（含亲属重抽）的随机步进，名字变化不影响生平事件。
+        const originalName = custom || nameOf(lib, rnd);
         const day = Number(req.birthDay);
         if (!Number.isInteger(day) || day < 1 || day > Math.ceil(cal.daysPerYear))
             throw Error(`生日须在世界年的第 1～${Math.ceil(cal.daysPerYear)} 日之间。`);
-        const familyClass = req.familyClass || draw([{ id: 'labor', population: 60 }, { id: 'craft', population: 18 }, { id: 'trade', population: 13 }, { id: 'learned', population: 9 }], rnd).id;
-        if (!CLASSES[familyClass])
+        if (req.familyClass && !Object.hasOwn(CLASSES, req.familyClass))
             throw Error('家庭背景无效。');
+        const culture = books.cultures.find(c => c.id === (group.culture === -1 ? '' : lib?.id)) || ordinary;
+        const start = opts.birthTime, city: LifeCity | undefined = opts.place.kind === 'city' ? h.cities[opts.place.id] : undefined;
+        const owner = Q().logAt(h.own, group.region, start, 'owner');
+        const war = Q().effects(h, group.region, start, start).some((e: LifeWarEffect) => e.kind === 'war');
+        const water = (c?: LifeCity) => !!c?.type?.match(/port|river/);
+        const site = { city, war, water: water(city) || (!city && idx.cityByRegion.get(group.region)?.some(id =>
+                water(h.cities[id]) && Q().exists(h.cities[id], start))) === true,
+            capital: !!city && owner >= 0 && capitalOf(h, owner, start) === opts.place.id, pastoral: h.pasture?.[group.region] > .35 };
+        const seed = String(req.seed), householdRnd = random(seed + '/household');
+        const base = household(req, culture, site, householdRnd), familyClass = base.group;
         const sex = req.sex || (['女', '男'][Math.floor(rnd() * 2)]);
         if (!['女', '男', '其他'].includes(sex))
             throw Error('性别选项无效。');
-        const wealth0 = req.wealth == null || req.wealth === '' ? (({ labor: 25, craft: 45, trade: 60, learned: 55 } as Record<string, number>)[familyClass] + Math.round(rnd() * 20 - 10)) : Number(req.wealth);
+        const wealth0 = req.wealth == null || req.wealth === '' ? bounded(base.resources.wealth + householdRnd() * 26 - 13) : Number(req.wealth);
         if (!Number.isFinite(wealth0) || wealth0 < 0 || wealth0 > 100)
             throw Error('初始家境须在 0～100 之间。');
-        const pathId = req.path || LP().pick(familyClass, rnd, group.religion), PATH = LP().BY[pathId];
-        const temper = LP().TEMPERAMENTS.find((t: any) => t.id === req.temperament) || LP().TEMPERAMENTS[Math.floor(rnd() * 4)];
+        const temper = LP().TEMPERAMENTS.find((t: { id: string }) => t.id === req.temperament) || LP().TEMPERAMENTS[Math.floor(random(seed + '/temper')() * 4)];
         const TA = sex === '女' ? '她' : sex === '男' ? '他' : '其';
         let place = opts.place;
         if (place.kind === 'province') {
-            const cities = h.cities.map((c: any,id: any) => ({ c, id })).filter((x: any) => x.c.r === group.region && Q().exists(x.c, opts.birthTime));
+            const cities = h.cities.map((c: { r: number }, id: number) => ({ c, id })).filter((x: { c: { r: number } }) => x.c.r === group.region && Q().exists(x.c, opts.birthTime));
             place = cities.length && rnd() < .35 ? Q().location(h, { kind: 'city', id: cities[Math.floor(rnd() * cities.length)].id }, opts.birthTime) : Q().location(h, { kind: 'rural', id: group.region }, opts.birthTime);
         }
-        const record: any = { version: VERSION, id: req.id, seed: req.seed, worldKey: req.worldKey, request: clone(req), calendar: cal, name: personName.full, nameParts: personName, species: group.species, speciesId: species.id, speciesName: species.label, biology: clone(biology), sex,
-            birth: { year: birthYear, day, place: placeRef(place), culture: group.culture, religion: group.religion, cultureName: Q().culture(h, group.culture)?.name || '尚未形成文化', religionName: religionName(h, group.religion) },
+        const engine: PersonNameEngine | undefined = G.Anthroponymy;
+        // 同一出生条件下，重选旅程只改变经历。旧版与自定义人名继续沿用原来的候选种子。
+        const fixedFamily = (cfg.histV ?? 0) >= 12 && engine?.accepts(lib, cfg.histV);
+        const lineage = req.seed + '/family/' + (fixedFamily ? 0 : attempt);
+        const baseName = { histV: cfg.histV ?? 0, background: familyClass };
+        const home = String(place.name).replace(/乡间$/, '');
+        const family = custom ? undefined : familyAt(h, cfg, lib, group.culture, group.region, opts.birthTime, lineage, familyClass, home);
+        const familyLine = family?.clan?.lineage ?? lineage;
+        const generation = family?.clan?.generation ?? 0;
+        const personal = { ...baseName, seed: lineage, sex, lineage: familyLine, generation,
+            ...(family?.surname ? { surname: family.surname } : {}) };
+        let branchName: string | undefined;
+        const tradition = engine?.tradition(lib, baseName.histV);
+        if (custom && tradition) {
+            const parts = custom.full.split(/[·・\s]+/).filter(Boolean);
+            if (tradition.family === 'latin' && parts.length === 3) {
+                custom.given = parts[0];
+                custom.surname = parts[1];
+                branchName = parts[2];
+            } else if (tradition.family === 'japanese' && parts.length === 1 && custom.full.length === 4) {
+                custom.surname = custom.full.slice(0, 2);
+                custom.given = custom.full.slice(2);
+            } else if (tradition.usesFather && parts.length === 3) custom.given = parts[0];
+        }
+        const first = custom ?? engine?.draw(lib, personal) ?? originalName;
+        // 有父名的文化把第一位推定家长视为父亲。沿用下方亲属的种子，原随机流仍按原顺序推进。
+        const father = engine?.usesFather(lib, baseName.histV) && !custom ? engine?.draw(lib, {
+            ...baseName, seed: lineage + '/parent/0', surname: first.surname, ancestors: [first.given], sex: '男'
+        }) : undefined;
+        const personName = father ? engine?.draw(lib, { ...personal, fatherGiven: father.given }) ?? first : first;
+        let spouseName: GeneratedPersonName | undefined;
+        const surnameSource = family?.direct && personName.surname === family.direct ? home : '';
+        const origin = family?.clan && personName.surname === family.surname ? family.clan.origin : undefined;
+        const clanBirth = origin && (lib?.id === 'han-classical' ? { hanClan: origin } : { phonoClan: origin });
+        const usedNames = new Set([personName.full]);
+        const taboo = [personName.given];
+        // 普通双名首字也可能恰好是谱字。自动姓名按家系重算，只有手填姓名需要显式定位。
+        const autoHan = !custom && baseName.histV >= 12 && lib?.id === 'han-classical';
+        const anchor = !autoHan && personName.given.length === 2 ? personName.given[0] : '';
+        const profile = character(seed, culture, base, wealth0, temper.id, origin);
+        const rule = culture.labelRules?.[base.id];
+        if (rule) {
+            const conditions = surroundings(env, place, place.kind === 'city' ? h.cities[place.id] : undefined, start, owner >= 0);
+            if (origin?.kind === '望族') conditions.add('clan');
+            // 姓氏、阶层或君主制本身均不能证明王室血缘。缺少细地形证据也使用中性称谓。
+            if (!rule.needs.split(' ').every(key => conditions.has(key))) profile.label = base.id === 'noble' && owner < 0 ? '地方大户' : rule.fallback;
+        }
+        const pathId: string = req.path || vocation(profile, culture, base, group.religion, owner >= 0, war, random(seed + '/path'));
+        let PATH = LP().BY[pathId];
+        const record: any = { profile, version: VERSION, id: req.id, seed: req.seed, worldKey: req.worldKey, request: clone(req), calendar: cal, name: personName.full, nameParts: personName, species: group.species, speciesId: species.id, speciesName: species.label, biology: clone(biology), sex,
+            birth: { year: birthYear, day, place: placeRef(place), ...(surnameSource && { surnameSource }), ...clanBirth, culture: group.culture, religion: group.religion, cultureName: Q().culture(h, group.culture)?.name || '尚未形成文化', religionName: religionName(h, group.religion) },
             provenance: { sampleYear: population.year, calculatedThroughYear: population.calculatedThroughYear, region: group.region, populationSource: population.source, identity: '当地联合人口组', details: '出身取自当地人口记录；之后的人生按所选方向在固定历史中推演：出征、迁都、政变、起义、疫病与改宗都读自世界编年史，人物不改写世界事件。' },
             familyClass, initialWealth: wealth0, events: [], relations: [], trajectory: [], death: null, endYear: h.E, aliveAtEnd: true,
             selection: { kind: 'legendary', survivalThroughYear: Math.min(h.E, Math.max(req.mode === 'resident' ? Math.floor(req.year) : 0, birthYear + Math.floor(Math.min(biology.maturity + 18, biology.oldAge) / cal.earthYearsPerYear))), rule: '在种族寿命内，条件选取度过早年日常死亡风险的个人；战场、瘟疫与刑狱仍可终止人生' },
             story: { path: pathId, role: pathId, title: PATH.title, goal: PATH.goal, temperament: temper.label, disposition: temper.id, status: 'growing', fame: 0, rank: -1, journeys: [], works: [], navigationCalls: 0 } };
         const p = record;
-        let clock = opts.birthTime, health = 90 + rnd() * 10, wealth = wealth0, fame = 0, rank = -1, role = pathId, serving = -1, servedSince: any = null, education = 'none', occupation = null, married = false, children = 0, retired = false, nextAction = Infinity, minister = false, rebelName: any = null, lastStay = clock;
+        let clock = opts.birthTime, health = 90 + rnd() * 10, wealth = wealth0, fame = 0, rank = -1, role = pathId, serving = -1, servedSince: any = null, education = 'none', occupation: string | null = null, married = false, children = 0, retired = false, nextAction = Infinity, minister = false, rebelName: string | null = null, lastStay = clock;
         let currentCulture = group.culture, currentReligion = group.religion, lastOwner = place.owner, lastRegionFaith = Q().logAt(h.relLog, place.region, clock), service: any = null, navCalls = 0;
         const landings = (id: any) => { const c = h.cities[id]; let dx = h.cx[c.r] - c.x; if (dx > W / 2)
             dx -= W; if (dx < -W / 2)
@@ -411,9 +743,71 @@
         const rankName = () => LP().rankTitle(rankPath(), rank, officeCtx()) || PATH.occupation;
         const rankLadder = () => LP().ladderOf?.(rankPath(), officeCtx()) || null;
         const here = (t: number) => Q().location(h, { kind: place.kind, id: place.id }, Math.min(t, h.E + 1 - 1e-6));
-        const cityName = (id: any,t: number) => Q().location(h, { kind: 'city', id }, Math.min(t, h.E + 1 - 1e-6)).name;
-        const regionName = (r: any,t: number) => { const cs = (idx.cityByRegion.get(r) || []).filter((i: any) => Q().exists(h.cities[i], t)); return cs.length ? cityName(cs[0], t) + '一带' : Q().location(h, { kind: 'rural', id: r }, Math.min(t, h.E + 1 - 1e-6)).name; };
+        const cityName = (id: number,t: number) => Q().location(h, { kind: 'city', id }, Math.min(t, h.E + 1 - 1e-6)).name;
+        const regionName = (r: number,t: number) => { const cs = (idx.cityByRegion.get(r) || []).filter((i: any) => Q().exists(h.cities[i], t)); return cs.length ? cityName(cs[0], t) + '一带' : Q().location(h, { kind: 'rural', id: r }, Math.min(t, h.E + 1 - 1e-6)).name; };
         const end = () => h.E + 1 - 1e-6;
+        // 独立决策流。口头禅、癖好及其措辞不会推进导航、亲属、死亡的随机序列。
+        const choice = random(seed + '/decision/' + attempt), detail = random(seed + '/detail');
+        const facts = new Map<string, string>(), favors = new Map<string, string>();
+        const ports = new Set<number>(), missions = new Set<number>();
+        let lastFavor = -Infinity, recruits = 0, firstChildAt = Infinity, lastIllness = -Infinity;
+        const episodes = books.episodes, goodYears = episodes.localGood.slice(), leanYears = episodes.localBad.slice();
+        const crises = new Set<string>();
+        const skills = { ...profile.skills }, resources = profile.resources;
+        const biases = [...profile.traits, ...profile.contexts];
+        const live = { ...profile, axes: { ...profile.axes } };
+        const lean = (scene: Scene, axis: Axis) => tendency(live, scene, axis);
+        const delta = (k: Skill) => (skills[k] - 50) / 220;
+        let tier = profile.tier, mood = 55, power = 0, lastRole = role, lastShift = -Infinity, practice = 0;
+        let repaid = false, lost = false, fell = false, shifted = false, levy = false;
+        const chances = new Set<string>();
+        let lastCrisis = -Infinity, nextReview = biology.maturity + 3 + choice() * 5, completed = 0;
+        const fulfilled = new Set<string>();
+        const adjust = (k: Skill, amount: number) => skills[k] = bounded(skills[k] + amount, 1, profile.potential[k]);
+        const decide = (value: number, surprise = .12) => choice() < surprise ? choice() < .5 : choice() * 100 < bounded(value);
+        const job = () => role === 'local' ? base.job : LP().BY[role].occupation;
+        const progress = (kind: string, time: number, event: { gain?: number; won?: boolean; setback?: boolean; stage?: string }) => {
+            const reversal = ['captivity','hardship','illness','injury','displacement','war'].includes(kind) || (event.gain ?? 0) < 0 || event.won === false || !!event.setback;
+            const win = ['office','deed','mission','battle','trade','sight','revolt','faith'].includes(kind) && !reversal && event.stage !== 'muster';
+            const age = ageAt(time), grown = age >= biology.maturity;
+            if (reversal) {
+                mood = bounded(mood - 5 - profile.axes.sensitivity / 7);
+                if (grown) {
+                    live.axes.risk = bounded(live.axes.risk - 2);
+                    live.axes.restraint = bounded(live.axes.restraint + 1);
+                }
+            } else if (kind === 'partnership' || kind === 'child') mood = bounded(mood + 11);
+            else if (win) mood = bounded(mood + 3);
+            const practiced = grown && win && ++practice % 3 === 0;
+            if (practiced) {
+                const [a,b] = careers[role];
+                adjust(role === 'local' ? base.skill : a, 3);
+                adjust(b, 2);
+            }
+            const authority = serving >= 0 && ['general','official','envoy'].includes(role);
+            const mobilized = role === 'rebel' && serving >= 0 && rebelName && recruits > 0;
+            const command = authority ? 13 * (rank + 1) : mobilized ? Math.min(62, 18 + 10 * rank + 13 * recruits) : 0;
+            power = grown && !retired ? bounded(command + Math.min(14,fame) + resources.network / 10) : 0;
+            const oldTier = tier;
+            // 第七级仅留给历史统治者。失所可立即跌落，其余变动逐级、间隔至少三生理年。
+            if (kind === 'displacement') tier = 0;
+            else if (grown && age - lastShift >= 3 && (reversal || win || kind === 'retirement' || kind === 'occupation')) {
+                const income = wealth * .68 + resources.standing * .17 + Math.min(18,fame) * 1.8;
+                const target = power >= 82 ? 6 : power >= 59 || income >= 91 ? 5 : power >= 36 || income >= 63 ? 4 :
+                    income >= 35 ? 3 : income >= 16 ? 2 : 1;
+                if (tier < target && !reversal && (win || tier === 0)) tier++;
+                else if (tier > target && (reversal || kind === 'retirement' || lastRole !== role)) tier--;
+            }
+            const change = oldTier !== tier, turning = lastRole !== role;
+            if (change) { lastShift = age; fell ||= tier < oldTier; }
+            lastRole = role;
+            return {
+                social: [tier,power,mood],
+                ...(practiced || kind === 'education' || kind === 'occupation' ? { skills: { ...skills } } : {}),
+                ...(change ? { strata: [oldTier,tier] } : {}),
+                ...(turning ? { turning: true, role, occupation: job() } : {})
+            };
+        };
         function add(kind: string,time: number,data: any= {},precision: string= 'day') {
             time = Math.min(end(), Math.max(time, clock));
             const date = dateAt(time, cal, precision), loc = here(time);
@@ -422,23 +816,30 @@
                 if (L)
                     data = { ...data, ladder: L, ladderRole: rankPath() };
             }
-            const e = { id: p.id + ':event:' + p.events.length, date, year: date.year, kind, place: placeRef(loc), participants: [p.id], cause: { rule: 'life-v3:' + kind }, result: { ...data, s: [Math.round(fame), Math.round(wealth), Math.round(health), rank] } };
+            const update = progress(kind, time, data);
+            if (update.strata && data.text)
+                data = { ...data, text: data.text + '（' + STRATA[update.strata[0]] + ' → ' + STRATA[tier] + '）' };
+            const e = { id: p.id + ':event:' + p.events.length, date, year: date.year, kind, place: placeRef(loc), participants: [p.id], cause: { rule: 'life-v3:' + kind }, result: { ...data, ...update, s: [Math.round(fame), Math.round(wealth), Math.round(health), rank] } };
             p.events.push(e);
+            recordFacts(kind, e.id, time, data);
             clock = eventTime(p, e);
             return e;
         }
         const note = (kind: string,time: number,title: string,text: string,extra: any= {}) => { if ((kind === 'deed' || kind === 'sight' || kind === 'faith') && wealth < 40)
             wealth += 1 + rnd() * 3; return add(kind, time, { title, text, ...extra }, extra.world ? 'month' : 'day'); };
-        const fails = new Map(), quiet = (title: any,text: any) => { const n = (fails.get(title) || 0) + 1; fails.set(title, n); return [1, 3, 7, 15].includes(n) ? note('trial', clock, title, n > 1 ? text.replace(/。$/, '') + `（已是第 ${n} 次）。` : text) : null; };
+        const fails = new Map<string, number>(), quiet = (title: string,text: string) => { const n = (fails.get(title) || 0) + 1; fails.set(title, n); return [1, 3, 7, 15].includes(n) ? note('trial', clock, title, n > 1 ? text.replace(/。$/, '') + `（已是第 ${n} 次）。` : text) : null; };
         const worldRef = (e: any) => e ? { text: e.text, year: e.year, month: e.month, kind: e.kind } : null;
-        function serve(pid: any,t: number,_why?: string) { if (pid === serving)
+        function serve(pid: number,t: number,_why?: string) { if (pid === serving)
             return; serving = pid; servedSince = t; if (pid >= 0) {
             const n = polityName(h, pid, t);
             if (!served.has(pid))
                 served.set(pid, { name: n, from: t });
         } }
-        function setRole(r: any,newRank: any) { role = r; rank = newRank; p.story.role = r; }
-        const topRank = () => Math.max(0, (LP().BY[role]?.ranks || [0]).length - 1), promote = (n: any= 1) => { const before = rank; rank = Math.min(topRank(), Math.max(0, rank + n)); return rank > before; }, F = () => Math.min(fame, 20);
+        function setRole(r: string, newRank: number) {
+            role = r; rank = newRank; p.story.role = r;
+            PATH = LP().BY[r]; occupation = r === 'local' ? base.job : PATH.occupation;
+        }
+        const topRank = () => Math.max(0, (LP().BY[role]?.ranks || [0]).length - 1), promote = (n: number = 1) => { const before = rank; rank = Math.min(topRank(), Math.max(0, rank + n)); return rank > before; }, F = () => Math.min(fame, 20);
         function remember() { p.story.fame = Math.round(fame); p.story.rank = rank; }
         // ---------- 出行 ----------
         function departure(t: number) { return G.Navigation.dateAfter({ year: Math.floor(t), day: 1, hour: 0 }, (t - Math.floor(t)) * cal.daysPerYear, cal); }
@@ -479,7 +880,6 @@
                     if (navCalls >= NAV_MAX)
                         break;
                     navCalls++;
-                    p.story.navigationCalls = navCalls;
                     let nav = null;
                     try {
                         nav = navigate(placeRef(place), c.id, t0, m, maxDays, speed, serving);
@@ -557,7 +957,7 @@
         }
         function roadHazard(j: any) {
             const risk = (j.routeKind === 'offroad' ? .16 : j.routeKind === 'mixed' ? .1 : .05) + (j.km > 1500 ? .05 : 0) + (j.seaKm > 0 ? .05 : 0);
-            if (!chance(risk))
+            if (!chance(risk * (.7 + lean('travel','risk') / 170 - delta('body'))))
                 return;
             const sea = j.seaKm > 0 && chance(.5), kind = sea ? '海上风浪' : pick(['山贼', '风雪', '迷路', '洪水', '渡口翻船', '疫气']);
             const loss = Math.round(4 + rnd() * 8), hurt = Math.round(3 + rnd() * 9);
@@ -720,14 +1120,14 @@
             const won = (c.status === 'won') === (side === 'attacker'), deaths: any = Object.values(force.deaths || {}).reduce((a: any,b: any) => a + b, 0), ratio = deaths / Math.max(1, force.mobilized);
             const tactic = c.tactics?.[0], tText = tactic ? `${tactic.side === side ? '我军' : '敌军'}${tactic.label}${tactic.side === side ? '奏效' : '，我军阵线一度动摇'}` : '两军正面交锋';
             const lethal = ratio * (rank >= 4 ? .18 : .4) * (temper.id === 'bold' ? 1.3 : temper.id === 'careful' ? .7 : 1);
-            if (chance(lethal)) {
+            if (chance(lethal * (1 - delta('valor') - delta('strategy')))) {
                 die(c.resultTime, `战死于${regionName(c.target, c.resultTime)}`, 'battle', { campaignId: c.id, world: { text: `${myName}与${foeName}之战`, year: Math.floor(c.resultTime), month: G.HistoryDate.month(c.resultTime), kind: 'campaign' } });
                 return true;
             }
             let promo = false;
             if (won) {
                 fame += 1.5 + Math.max(0, rank) * .4 + (deaths > 800 ? 1 : 0);
-                if (rank < 0 || chance(.5)) {
+                if (rank < 0 || chance(.5 + delta('valor') + delta('strategy') / 2)) {
                     promo = promote();
                 }
                 wealth = Math.min(100, wealth + (role === 'mercenary' ? 14 : 5));
@@ -794,7 +1194,7 @@
                     if (rank >= 1 && chance(.45 + (rank >= 4 ? .15 : 0))) {
                         rank = Math.max(0, rank - 2);
                         fame = Math.max(0, fame - 1);
-                        note('court', e.time, '政局剧变', `${e.text}。${TA}被视为旧朝之人，罢去官职。`, { world: w });
+                        note('court', e.time, '政局剧变', `${e.text}。${TA}被视为旧朝之人，罢去官职。`, { world: w, setback: true });
                         exile(e.time, '罢官后离开都城');
                     }
                     else {
@@ -804,7 +1204,7 @@
                     }
                 }
                 else if ((k === 'annex' || k === 'fromState' || k === 'vassalAnnex') && e.q === serving) {
-                    if (chance(.5) && e.p >= 0 && alivePolity(h, e.p, e.time)) {
+                    if (decide(52 + (50 - profile.axes.loyalty) * .65 + (profile.axes.ambition - 50) * .3, .22) && e.p >= 0 && alivePolity(h, e.p, e.time)) {
                         serve(e.p, e.time);
                         rank = Math.max(0, rank - 1);
                         note('court', e.time, '故国覆亡', `${e.text}。故国已亡，${TA}忍辱出仕新主${polityName(h, e.p, e.time)}，降为${rankName()}。`, { world: w, serving: polityName(h, serving, e.time) });
@@ -917,13 +1317,13 @@
             if (p.story.status === 'fulfilled' || p.story.status === 'unfinished')
                 return;
             const fp = p._footprint, cityN = [...fp.cities].filter((x: any) => x >= 0).length, polN = fp.polities.size;
-            const summary = `一生行程约 ${Math.round(fp.km).toLocaleString()} 公里，足迹遍及 ${cityN} 座城、${polN} 个国家${served.size ? '，历仕' + [...served.values()].map((x: any) => x.name).slice(0, 4).join('、') : ''}`;
+            const summary = role === 'local' && !fp.km ? '一生扎根于' + place.name + '，靠' + base.job + '的营生维持家计' : `一生行程约 ${Math.round(fp.km).toLocaleString()} 公里，足迹遍及 ${cityN} 座城、${polN} 个国家${served.size ? '，历仕' + [...served.values()].map((x: any) => x.name).slice(0, 4).join('、') : ''}`;
             const work = legacyWork();
             if (fame >= 5 || works.length) {
                 if (work)
                     works.push(work);
                 p.story.status = 'fulfilled';
-                add('legacy', t, { title: '身后之名', text: `${summary}。${work ? `留下${work.form}《${work.title}》。` : ''}${LP().epithetOf(pathId, fame) ? `后人称${TA}为“${LP().epithetOf(pathId, fame)}”。` : ''}${preachLegacy(t)}`, work, works: works.slice(), summary });
+                add('legacy', t, { title: '身后之名', text: `${summary}。${work ? `留下${work.form}《${work.title}》。` : ''}${LP().epithetOf(role, fame) ? `后人称${TA}为“${LP().epithetOf(role, fame)}”。` : ''}${preachLegacy(t)}`, work, works: works.slice(), summary });
             }
             else {
                 p.story.status = 'unfinished';
@@ -932,18 +1332,203 @@
         }
         function preachLegacy(t: number) { const won = preached.filter((x: any) => Q().logAt(h.relLog, x.r, t) === x.f && x.before !== x.f); return won.length ? `${TA}曾宣讲过的${won.slice(0, 3).map((x: any) => x.name).join('、')}，后来都改奉了${religionName(h, won[0].f)}。` : ''; }
         function legacyWork() {
-            if (!['official', 'general', 'envoy', 'wanderer', 'merchant', 'explorer', 'missionary', 'pilgrim', 'scholar', 'physician', 'bard', 'artisan', 'knight', 'mercenary', 'rebel'].includes(pathId))
+            if (!['official', 'general', 'envoy', 'wanderer', 'merchant', 'explorer', 'missionary', 'pilgrim', 'scholar', 'physician', 'bard', 'artisan', 'knight', 'mercenary', 'rebel'].includes(role))
                 return null;
             const far = [...p._footprint.cities].filter((x: any) => x >= 0).map((i: any) => ({ i, d: dist(p.birth.place, h.cities[i]) })).sort((a: any,b: any) => b.d - a.d)[0], farName = far ? cityName(far.i, clock) : p.birth.place.name;
             const lit = education === 'literate';
-            const T = ({ official: ['奏议', lit ? '手录成册' : '门生整理'], general: ['兵略', lit ? '手录成册' : '部将追记'], envoy: ['使' + farName + '录', '手录成册'], wanderer: [farName + '游记', lit ? '手录成册' : '口述成书'], merchant: ['商路图志', '账簿与路图'], explorer: ['远方山川图', '手绘地图'], missionary: ['传道书', '信众传抄'], pilgrim: ['朝圣记', lit ? '手录成册' : '口述成书'], scholar: ['论', lit ? '手录成册' : '弟子笔记'], physician: ['方', '手录成册'], bard: ['诗集', '众人传唱'], artisan: ['营造法式', '图样与口诀'], knight: ['剑侠传', '坊间传说'], mercenary: ['战记', '老兵口述'], rebel: ['檄文集', '民间传抄'] } as Record<string, [string, string]>)[pathId];
+            const T = ({ official: ['奏议', lit ? '手录成册' : '门生整理'], general: ['兵略', lit ? '手录成册' : '部将追记'], envoy: ['使' + farName + '录', '手录成册'], wanderer: [farName + '游记', lit ? '手录成册' : '口述成书'], merchant: ['商路图志', '账簿与路图'], explorer: ['远方山川图', '手绘地图'], missionary: ['传道书', '信众传抄'], pilgrim: ['朝圣记', lit ? '手录成册' : '口述成书'], scholar: ['论', lit ? '手录成册' : '弟子笔记'], physician: ['方', '手录成册'], bard: ['诗集', '众人传唱'], artisan: ['营造法式', '图样与口诀'], knight: ['剑侠传', '坊间传说'], mercenary: ['战记', '老兵口述'], rebel: ['檄文集', '民间传抄'] } as Record<string, [string, string]>)[role];
             if (!T || fame < 3)
                 return null;
-            const head = ({ official: p.birth.place.name.replace(/乡间$/, ''), general: '', scholar: pick(['天人', '治道', '名实', '性命', '万物']), physician: pick(['千金', '济世', '伤寒', '救急']), bard: pick(['行吟', '天涯', '长歌', '客路']) } as Record<string, string>)[pathId] || '';
+            const head = ({ official: p.birth.place.name.replace(/乡间$/, ''), general: '', scholar: pick(['天人', '治道', '名实', '性命', '万物']), physician: pick(['千金', '济世', '伤寒', '救急']), bard: pick(['行吟', '天涯', '长歌', '客路']) } as Record<string, string>)[role] || '';
             return { title: head + T[0], form: T[1] };
         }
         // ---------- 各方向的一次行动 ----------
+        function crisis(t: number, label: string, famine = false) {
+            const age = ageAt(t);
+            if (age < biology.maturity || retired || age - lastCrisis < 8 || wealth < 6) return;
+            lastCrisis = age;
+            const help = decide(lean('crisis','mercy') + (lean('crisis','risk') - 50) * .25 + (mood - 50) * .2, .28);
+            if (help) {
+                wealth -= 5; fame += 1;
+                if (choice() * 100 > lean('crisis','restraint') + 25) health = Math.max(5, health - 6);
+            }
+            const key = label + Number(help);
+            const detail = crises.has(key) ? (help ? '又从口粮里省出一些，送给了断炊的人家' : '和上回一样，大门始终没有打开')
+                : (help ? '拿出存粮分给附近几户人家，自家也过了一阵紧日子' : '有人登门求助，几番敲门也没等到回应');
+            crises.add(key);
+            note('achievement', t, help ? '分粮济急' : '紧闭门户', label + '，' + detail + '。',
+                { decision: 'crisis', help, helpKind: help ? famine ? 'famine' : 'rations' : undefined });
+        }
+        // 只保留每种经历的事件编号。回报、夙愿和小传可回指原事件，不复制人物网。
+        function recordFacts(kind: string, id: string, time: number, e: {
+            helpKind?: string; fact?: string; saved?: number; stage?: string; poem?: string;
+            ok?: boolean; gain?: number; converts?: number; education?: string;
+        }) {
+            const mark = (key: string) => facts.set(key, id);
+            if (e.fact) mark(e.fact);
+            if (e.fact === 'repaid') facts.delete('debt');
+            if (e.helpKind) {
+                favors.set(e.helpKind, id);
+                lastFavor = ageAt(time);
+                if (e.helpKind !== 'kin') mark('community');
+                if (e.helpKind === 'teaching' || e.helpKind === 'artisan') mark('mentor');
+            }
+            if (kind === 'child') firstChildAt = Math.min(firstChildAt, time);
+            if (e.fact === 'sickFamily') lastIllness = time;
+            if (e.saved && e.saved > 0) mark('medical');
+            if (e.poem) mark('poem');
+            if (kind === 'mission' && e.ok) mark('diplomacy');
+            if (e.converts) {
+                mark('preach'); mark('devotion');
+                if (place.region !== group.region) missions.add(place.region);
+                if (missions.size >= 2) mark('missions');
+            }
+            if (e.fact === 'holy') mark('devotion');
+            if (kind === 'trade' && (e.gain || 0) > 0 && place.kind === 'city' && water(h.cities[place.id])) {
+                ports.add(place.id);
+                if (ports.size >= 2) mark('ports');
+            }
+            if (kind === 'office' && role === 'official' && serving >= 0 && rank >= 0) mark('office');
+            if (kind === 'battle') {
+                mark('military');
+                if (e.stage !== 'muster') { mark('battle'); mark('danger'); }
+            }
+            if (kind === 'migration' && p.story.journeys.length >= 2) mark('travel');
+            if (power >= 55 && serving >= 0) mark('command');
+            if (e.fact === 'recruit') mark('rally');
+        }
+        function optionsFor(rows: Episode[]) {
+            const cityNow = place.kind === 'city' ? h.cities[place.id] : undefined;
+            const state = Q().logAt(h.own, place.region, clock, 'owner') >= 0;
+            const tags = surroundings(env, place, cityNow, clock, state);
+            if (education === 'literate') tags.add('literate');
+            if (ageAt(clock) - ageAt(firstChildAt) >= biology.maturity * .6) tags.add('grownChild');
+            if (ageAt(clock) - ageAt(lastIllness) <= 1) tags.add('sickFamily');
+            if (facts.has('debt')) tags.add('debt');
+            if (rows === goodYears || rows === leanYears) {
+                const disasters = recentWorld(place.region, clock - 1, clock, ['disaster','plague','sack']);
+                if (!disasters.length) tags.add('calm');
+                for (const event of disasters) if (event.dk) tags.add(event.dk);
+            }
+            const jobId = role === 'local' ? base.id : role;
+            return rows.filter(row => (!row.jobs || row.jobs.includes(jobId)) &&
+                (!row.needs || row.needs.every(key => tags.has(key))) && (!row.from || favors.has(row.from)));
+        }
+        function selectEpisode(rows: Episode[]) {
+            const options = optionsFor(rows);
+            return draw(options, detail, row => row === culture.lesson ? 14 :
+                row.from || (row.help && row.help === culture.helpPreference) ? 5 :
+                row.kind && culture.trainingWeights?.[row.kind] || 1);
+        }
+        function resolveWishes() {
+            if (completed >= profile.obsessions.length) return;
+            const metrics: Record<string, number> = { ...skills, fame, wealth, power, journeys: p.story.journeys.length,
+                service: Number(facts.has('community') || facts.has('medical')) };
+            for (const goal of profile.obsessions) {
+                if (fulfilled.has(goal.label) || !(metrics[goal.metric] >= goal.target)) continue;
+                if (goal.requires?.some(key => !facts.has(key))) continue;
+                if (goal.requires?.includes('rally') && !(role === 'rebel' && rebelName && serving >= 0)) continue;
+                if (goal.requires?.includes('office') && !(role === 'official' && serving >= 0)) continue;
+                mood = bounded(mood + 12);
+                fulfilled.add(goal.label); completed++;
+                const sourceId = goal.requires?.length ? facts.get(goal.requires[0]) : undefined;
+                note('achievement', clock, '夙愿得偿', goal.fulfilled + '。', { echo: true, wish: goal.label, sourceId });
+            }
+        }
+        function turningPoint(age: number) {
+            if (age < nextReview) return;
+            nextReview = age + 6 + choice() * 5;
+            const pool = ['kin','deal','service'];
+            if (wealth > 10 && age >= biology.maturity + 18) pool.push('legacy');
+            if (education === 'practical' && wealth >= 4 && lean('study','openness') + skills.wit > 85) pool.push('study');
+            if (favors.size && age - lastFavor >= 2 && !repaid && (fell || wealth < 30)) pool.push('relief');
+            const options = pool.filter(key => !chances.has(key));
+            const scene = options.length && choice() < .79 ? draw(options, choice, key =>
+                key === 'relief' ? 5 : key === 'study' && role === 'scholar' || key === 'deal' && role === 'merchant' ||
+                key === 'service' && role === 'local' ? 3 : 1) : '';
+            if (scene) chances.add(scene);
+            if (scene === 'relief') {
+                repaid = true; wealth = bounded(wealth + 7); mood = bounded(mood + 8);
+                const row = selectEpisode(episodes.relief);
+                const sourceId = row.from ? favors.get(row.from) : favors.values().next().value;
+                note('achievement', clock, '故人相助', row.text + '。', { decision: scene, echo: true, sourceId });
+            } else if (scene === 'study') {
+                const row = selectEpisode(culture.lesson ? [...episodes.training, culture.lesson] : episodes.training);
+                const training = row.kind!, [a,b] = lessons[training];
+                wealth -= 4;
+                if (training === 'literacy') education = 'literate';
+                adjust(a, 12 + skills.wit / 5); adjust(b, 5);
+                note('education',clock,'半途求学',row.text + '。', { education, decision: scene, training,
+                    fact: training === 'craft' ? 'craft' : undefined });
+            } else if (scene === 'kin' || scene === 'deal') {
+                const kin = scene === 'kin', row = selectEpisode(episodes[scene]), kind = row.kind!;
+                const terms = books.outcomes[kind], trust = lean(scene,'trust');
+                const willing = kin ? .42 * trust + .38 * lean('kin','mercy') + .2 * lean('kin','loyalty')
+                    : trust + (50 - lean('deal','restraint')) * .3 + (mood - 50) * .15;
+                const support = wealth >= terms.stake && decide(willing, kin ? .19 : .12);
+                const success = support && (kind === 'loan' ? choice() * 100 >= trust * .55 :
+                    decide(kin ? (skills.social + resources.network) / 2 + 18 :
+                        (skills.manage + skills.social) / 2 + (lost ? 8 : 0), .16));
+                const gain = support ? success ? terms.gain : -terms.loss : 0;
+                wealth = bounded(wealth + gain);
+                if (kin && support) {
+                    if (success) fame += .6;
+                    if (kind === 'loan' && !success) {
+                        lost = true; live.axes.trust = bounded(live.axes.trust - 6);
+                    }
+                }
+                const prefix = kin && profile.branch === '迁居支系' ? '原乡有事，' : !kin && lost ? '吃过借钱的亏之后，' : '';
+                const ending = !support ? terms.no : success ? terms.ok : terms.bad;
+                note('achievement',clock,terms.title,prefix + row.text + '，' + ending + '。', {
+                    decision: scene, transaction: kind, support, success, gain, setback: support && !success,
+                    echo: !kin && lost, sourceId: !kin && lost ? facts.get('loanLoss') : undefined,
+                    fact: kind === 'loan' && support && !success ? 'loanLoss' : undefined, helpKind: kin && success ? (kind === 'referral' ? 'youth' : 'kin') : undefined
+                });
+            } else if (scene === 'service') {
+                const serveLocal = decide((skills.charm + lean('kin','mercy') + resources.network) / 3 + (tier >= 4 ? 12 : 0));
+                const row = !serveLocal ? undefined : detail() < .62 ? { text: culture.service, help: 'community' } :
+                    selectEpisode(episodes.service);
+                if (row) fame += 2;
+                note('achievement', clock, '邻里相托', row ? row.text + '。' : '有人请托调解邻里争执，担心牵累家人，婉言推辞了。',
+                    { decision: scene, helpKind: row?.help });
+            } else if (scene === 'legacy') {
+                wealth -= 4;
+                note('achievement', clock, '分理家业', culture.legacy + '。', { decision: 'legacy' });
+            }
+            // 用户指定的方向保留原有转折。随缘人物另有一次主动改业机会。
+            if (req.path || shifted || serving >= 0 || minister || rebelName || retired || age > biology.oldAge - 5) return;
+            const stress = wealth < 22 || mood < 35 || fell;
+            const opportunity = (resources.network + skills.social + lean('career','ambition') + tier * 6) / 4;
+            const odds = (stress ? 26 : 6) + (lean('career','openness') - lean('career','loyalty')) * .2 +
+                (50 - lean('career','restraint')) * .1 + opportunity * .13 + (levy ? 24 : 0);
+            if (!decide(odds * culture.mobility, .06)) return;
+            const state = Q().logAt(h.own, place.region, clock, 'owner') >= 0;
+            const target = levy && state ? 'general' : stress && role !== 'local' ? 'local' :
+                education === 'literate' && opportunity >= 50 && state ? 'official' :
+                wealth >= 35 && skills.manage >= 38 ? 'merchant' : 'artisan';
+            if (target === role) return;
+            const previous = job();
+            setRole(target, -1); shifted = true;
+            const trigger = levy && state ? '退伍后还惦记着行伍生涯' : stress ? '近来生计与心境多有波折' : '经' + culture.patron + '引荐';
+            note('occupation', clock, '另谋出路', trigger + '，告别了原先的' + previous + '生涯，' +
+                ({general: '决意投军', official: '转而寻求入仕的机会', merchant: '开始筹钱做买卖', artisan: '改学手艺', local: '决定在当地安顿谋生'})[target] + '。', { decision: 'career', previous });
+        }
         const ACT: Record<string, () => unknown> = {
+            local() {
+                const good = decide((skills[base.skill] + skills.manage + mood) / 3 + 8);
+                const gain = good ? 4 + Math.round(skills.manage / 16) : -Math.min(Math.round(wealth), 6);
+                const pool = good ? goodYears : leanYears;
+                if (!pool.length) return;
+                const eligible = optionsFor(pool);
+                if (!eligible.length) return;
+                const episode = eligible[Math.floor(detail() * eligible.length)];
+                pool.splice(pool.indexOf(episode), 1);
+                wealth = bounded(wealth + gain);
+                if (good) fame += 1;
+                return note(good ? 'deed' : 'hardship',clock, good ? '家业渐稳' : '生计艰难',
+                    '在' + place.name + '以' + base.job + '为业，' + episode.text + '。',
+                    { gain, fact: episode.fact, helpKind: episode.help, echo: good && practice === 0 });
+            },
             official() {
                 if (serving < 0 || !alivePolity(h, serving, clock)) {
                     if (findLord(clock) < 0)
@@ -963,7 +1548,7 @@
                     if (!(place.kind === 'city' && place.id === cap) && !toCapital(`赴${pol()}都城应选，盼一举成名。`, '赴京应选'))
                         return quiet('行程受阻', `想去${pol()}都城应选，却找不到能走通的路，只得在当地做幕僚积攒资历。`);
                     const pass = .5 + (education === 'literate' ? .25 : 0) + (familyClass === 'learned' ? .1 : 0) + F() * .02 + tries * .12;
-                    if (chance(pass)) {
+                    if (chance(clamp(pass + delta('learning') + (resources.network - 50) / 420, .08, .98))) {
                         rank = 0;
                         fame += 1;
                         return note('office', clock, '入仕', `通过${pol()}的选拔，授${rankName()}，自此踏入仕途。`, { serving: pol(), rankTitle: rankName() });
@@ -977,7 +1562,7 @@
                     const deeds = ['主持修订律令', '奏请减免赋税', '整顿吏治、罢黜贪官', '调度粮饷、充实边防', '举荐寒门人才'];
                     return note('office', clock, '辅政', `以${rankName()}身份辅佐${r ? r.name : '国君'}，${pick(deeds)}。`, { rankTitle: rankName() });
                 }
-                const roll = rnd() + F() * .015 + (temper.id === 'careful' ? .05 : 0);
+                const roll = rnd() + delta('strategy') + power / 1200 + F() * .015 + (temper.id === 'careful' ? .05 : 0);
                 const cs = polityCities(serving, clock, ['metropolis', 'city', 'town']), cap = capitalOf(h, serving, clock);
                 if (roll > .62 && rank < 6) {
                     promote();
@@ -1001,7 +1586,7 @@
                     const why = pick(['因直言进谏触怒权贵', '受同僚弹劾', '卷入朋党之争', '所辖之地出了大案']);
                     if (far.length && travel(far.map((i: any) => ({ id: i, w: 1 + dist(place, h.cities[i]) / 30 })), (c: any) => `${why}，被贬为${rankName()}，远赴${cityName(c.id, clock)}。`, { title: '贬谪', state: true, extra: { rankTitle: rankName() } }))
                         return;
-                    return note('office', clock, '贬谪', `${why}，降为${rankName()}。`, { rankTitle: rankName() });
+                    return note('office', clock, '贬谪', `${why}，降为${rankName()}。`, { rankTitle: rankName(), setback: true });
                 }
                 // 政绩：读取当地近况
                 const r = place.region, near = recentWorld(r, clock - 3, clock, ['disaster', 'plague', 'revolt', 'sack', 'ruin']);
@@ -1018,10 +1603,10 @@
                 fame += 1;
                 wealth = Math.min(100, wealth + 3);
                 if (cs.length > 1 && chance(.45)) {
-                    note('office', clock, '政绩', `在${place.name}任上${deed}，颇得民心。`, { rankTitle: rankName() });
+                    note('office', clock, '政绩', `在${place.name}任上${deed}，颇得民心。`, { fact: 'administration', rankTitle: rankName() });
                     return travel(cs.map((i: any) => ({ id: i, w: (TIER[h.cities[i].tier] || 1) * band(dist(place, h.cities[i]), 30) * (seenCity(i) ? .5 : 1.5) })), (c: any) => `任满调往${cityName(c.id, clock)}，仍任${rankName()}。`, { title: '调任', state: true, extra: { rankTitle: rankName() } });
                 }
-                return note('office', clock, '政绩', `在${place.name}任上${deed}，颇得民心。`, { rankTitle: rankName() });
+                return note('office', clock, '政绩', `在${place.name}任上${deed}，颇得民心。`, { fact: 'administration', rankTitle: rankName() });
             },
             general() {
                 if (serving < 0 || !alivePolity(h, serving, clock)) {
@@ -1100,7 +1685,7 @@
                 if (!trip)
                     return quiet('使路断绝', `欲出使邻国，道路不通，只得暂返。`);
                 const host = Q().logAt(h.own, place.region, clock, 'owner'), hostName = polityName(h, host, clock), r = rulerOf(h, host, clock), atWar = war(host);
-                const roll = rnd() + F() * .02 + (temper.id === 'adaptable' ? .08 : 0);
+                const roll = rnd() + delta('social') + delta('charm') / 2 + F() * .02 + (temper.id === 'adaptable' ? .08 : 0);
                 if (roll < .12) {
                     const yrs = 1 + Math.floor(rnd() * 3);
                     fame += 1;
@@ -1118,7 +1703,7 @@
             wanderer() {
                 const trip = travel(cities((i: any,c: any,d: any) => (TIER[c.tier] || 1) * (c.type === 'ancient' ? 2 : 1) * (c.type?.includes('port') ? 1.3 : 1) * band(d, 85) * (seenCity(i) ? .15 : 3) * (p._footprint.polities.has(Q().logAt(h.own, c.r, clock, 'owner')) ? 1 : 2.2)), pick(['听说那里风物迥异，想亲眼去看看', '追着一条从未走过的路', '想看看世界另一头的人如何生活', '跟着商队一路向远方']), { title: '云游' });
                 if (!trip)
-                    return quiet('行路受阻', '欲远行而道路不通，在当地暂住，帮人写信抄书换些盘缠。');
+                    return quiet('行路受阻', education === 'literate' ? '欲远行而道路不通，在当地暂住，帮人写信抄书换些盘缠。' : '道路不通，暂替人做工换些盘缠。');
                 return sight(trip, '游历');
             },
             knight() {
@@ -1157,7 +1742,7 @@
                 }
                 if (chance(.03 + (temper.id === 'bold' ? .03 : 0)) && ageAt(clock) > biology.maturity + 6)
                     return die(clock, `在${place.name}与人恶斗，伤重不治`, 'duel');
-                return note('deed', clock, title, text, { world: worldRef(s?.e) });
+                return note('deed', clock, title, text, { world: worldRef(s?.e), fact: 'danger' });
             },
             mercenary() {
                 const near = yearsOf(idx.campByYear, clock + .02, clock + 1.3).filter((c: any) => c.startTime > clock + .02 && c.startTime < clock + 1.3 && dist(place, { x: h.cx[c.source], y: h.cy[c.source] }) < 140);
@@ -1213,7 +1798,8 @@
                     const own = polityCities(serving, clock, ['metropolis', 'city', 'town']);
                     if (own.length && travel(own.map((i: any) => ({ id: i, w: band(dist(place, h.cities[i]), 25) })), `随${rebelName}转战各地。`, { title: '转战' }))
                         return;
-                    return note('revolt', clock, '招兵买马', `在${place.name}为${rebelName}招募流民、筹集粮草${up ? '，升为' + rankName() : ''}。`, { rankTitle: rankName() });
+                    recruits++;
+                    return note('revolt', clock, '招兵买马', `在${place.name}为${rebelName}招募流民、筹集粮草${up ? '，升为' + rankName() : ''}。`, { fact: 'recruit', rankTitle: rankName() });
                 }
                 const rev = yearsOf(idx.byYear, clock - 1.5, clock).filter((e: { kind: string; time: number; p: number; r: number }) => ['revolt', 'steppeRevolt', 'revolution'].includes(e.kind) && e.time >= clock - 1.5 && e.time <= clock && e.p >= 0 && alivePolity(h, e.p, clock + .01) && dist(place, { x: h.cx[e.r], y: h.cy[e.r] }) < 160);
                 if (rev.length) {
@@ -1224,6 +1810,7 @@
                     if (!alivePolity(h, e.p, clock))
                         return quiet('来迟一步', `赶到时义军已经星散。`);
                     serve(e.p, clock);
+                    recruits = 0;
                     rebelName = (e.text.match(/爆发(.+?)（/) || e.text.match(/(\S+?起义军)/) || [])[1] || '义军';
                     if (served.has(e.p))
                         served.get(e.p)!.name = rebelName;
@@ -1244,9 +1831,9 @@
                 if (!trip)
                     return quiet('商路断绝', '商路不通，只能在本地小本经营。');
                 const d = trip.journey.km, tier = TIER[h.cities[place.id]?.tier] || 1, war = warNow(place.region), plague = recentWorld(place.region, clock - 2, clock, ['plague']).length;
-                let gain = Math.round((3 + d / 300) * Math.sqrt(tier) * (.5 + rnd() * 1.1));
+                let gain = Math.round((3 + d / 300) * Math.sqrt(tier) * (.5 + rnd() * 1.1 + delta('manage')));
                 let text;
-                if (war && chance(.45)) {
+                if (war && chance(.45 - delta('strategy'))) {
                     gain = -Math.round(8 + rnd() * 12);
                     text = `${place.name}兵荒马乱，货物被乱军征用，血本无归`;
                 }
@@ -1335,7 +1922,7 @@
                 if (f !== mine && chance(.12 + (temper.id === 'adaptable' ? .12 : 0))) {
                     return convert(f, clock, `在${r.name}的圣地苦修多日，心有所悟，改奉${r.name}。`);
                 }
-                return note('sight', clock, f === mine ? '朝圣' : '访圣', f === mine ? `跪拜于${holyName(r)}前，瞻仰${r.relic || '圣物'}，苦修 ${Math.round(10 + rnd() * 60)} 日。` : `在${r.name}的圣地与${r.clergy?.priest || '僧侣'}长谈，记下他们的教义与仪轨。`);
+                return note('sight', clock, f === mine ? '朝圣' : '访圣', f === mine ? `跪拜于${holyName(r)}前，瞻仰${r.relic || '圣物'}，苦修 ${Math.round(10 + rnd() * 60)} 日。` : `在${r.name}的圣地与${r.clergy?.priest || '僧侣'}长谈，记下他们的教义与仪轨。`, { fact: f === mine ? 'holy' : 'devotion' });
             },
             scholar() {
                 const caps = new Set();
@@ -1343,7 +1930,7 @@
                     caps.add(x.cap);
                 const trip = travel(cities((i: any,c: any,d: any) => (caps.has(i) ? 3 : 1) * (TIER[c.tier] || 1) * band(d, 55) * (seenCity(i) ? .4 : 1.8)), (c: any) => caps.has(c.id) ? `负笈前往${cityName(c.id, clock)}，那里聚集着天下的学者。` : '听说那里有位隐居的名师，前去求教。', { title: '游学' });
                 if (!trip)
-                    return quiet('闭门著述', '道路不通，便闭门读书著述。');
+                    return quiet('闭门著述', education === 'literate' ? '道路不通，便闭门读书著述。' : '道路不通，便留在家中整理口传的学问。');
                 const at = place.id, isCap = caps.has(at), pid = Q().logAt(h.own, place.region, clock, 'owner');
                 if (fame >= 7 && isCap && pid >= 0 && chance(.45) && ageAt(clock) < biology.oldAge) {
                     serve(pid, clock);
@@ -1355,7 +1942,7 @@
                 fame += title === '著述' ? 2 : 1.2;
                 if (title === '著述' && chance(.5))
                     works.push({ title: pick(['天人', '名实', '治乱', '万物', '性命', '礼乐', '山海']) + pick(['论', '考', '通义', '新说']), form: education === 'literate' ? '手录成册' : '弟子笔记' });
-                return note('deed', clock, title, ({ 拜师: `在${place.name}拜一位名宿为师，执弟子礼三年。`, 论辩: `在${place.name}与各派学者公开论辩，${chance(.6) ? '辩倒对手，声名大噪' : '虽未取胜，却令众人折服'}。`, 讲学: `在${place.name}开坛讲学，四方学子慕名而来。`, 著述: `在${place.name}寓所著书，${works.length ? '写成《' + works[works.length - 1].title + '》' : '积稿盈箱'}。` } as Record<string, string>)[title], { scholar: true });
+                return note('deed', clock, title, ({ 拜师: `在${place.name}拜一位名宿为师，执弟子礼三年。`, 论辩: `在${place.name}与各派学者公开论辩，${chance(.6) ? '辩倒对手，声名大噪' : '虽未取胜，却令众人折服'}。`, 讲学: `在${place.name}开坛讲学，四方学子慕名而来。`, 著述: `在${place.name}寓所著书，${works.length ? '写成《' + works[works.length - 1].title + '》' : '积稿盈箱'}。` } as Record<string, string>)[title], { scholar: true, fact: title === '著述' ? 'written' : title === '讲学' ? 'mentor' : undefined });
             },
             physician() {
                 const spots = troubleSpots(clock - 2.5, clock, ['plague', 'disaster']).concat(yearsOf(idx.warByYear, clock - 1.5, clock).filter((e: any) => e.startYear <= clock).flatMap((e: any) => (e.exposure || []).filter((x: any) => x.combat).map((x: any) => ({ r: x.region, war: e, x: h.cx[x.region], y: h.cy[x.region] }))));
@@ -1393,6 +1980,10 @@
                 return note('deed', clock, plague ? '抗疫' : s ? '救治伤兵' : '行医', plague ? `在${place.name}疫区设药棚，救治约 ${n} 名病患。` : s ? `在${place.name}救治战后伤者约 ${n} 人。` : `在${place.name}行医，诊治 ${n} 人。`, { world: worldRef(s?.e), saved: n });
             },
             artisan() {
+                if (facts.has('craft') && !facts.has('workshop') && wealth >= 36 && skills.manage >= 58 && fame >= 3) {
+                    wealth -= 12;
+                    return note('deed', clock, '开设作坊', '在' + place.name + '租下屋舍，置办工具，带着两名学徒接活。', { fact: 'workshop' });
+                }
                 const forts = yearsOf(idx.fortsByYear, clock - .5, clock + 1.5).filter((f: LifeFort) => f.year >= clock - .5), caps = yearsOf(idx.byYear, clock - 3, clock).filter((e: LifeWorldEvent): e is LifeWorldEvent & { city: number } => e.kind === 'capital' && e.city != null && e.time <= clock);
                 const cands = [];
                 for (const f of forts) {
@@ -1427,7 +2018,7 @@
                 wealth = Math.min(100, wealth + 4);
                 if (fame >= 4 && chance(.5))
                     promote();
-                return note('deed', clock, title, text, { world: worldRef(c.cap) });
+                return note('deed', clock, title, text, { world: worldRef(c.cap), fact: 'craft' });
             },
             bard() {
                 const caps = new Set();
@@ -1503,6 +2094,7 @@
                         break;
                     }
                     health -= 10 + rnd() * 15;
+                    levy = true;
                     note('return', at, '退伍', `战役结束，${TA}被遣散回乡。`, { world: f.world });
                     continue;
                 }
@@ -1521,7 +2113,7 @@
                     if (f.faith !== lastRegionFaith) {
                         lastRegionFaith = f.faith;
                         const rel = religionName(h, f.faith);
-                        if (f.faith !== currentReligion && f.faith >= 0 && !['missionary', 'pilgrim'].includes(role) && chance(.4)) {
+                        if (f.faith !== currentReligion && f.faith >= 0 && !['missionary', 'pilgrim'].includes(role) && decide(40 + (live.axes.openness - live.axes.loyalty) * .35)) {
                             convert(f.faith, at, `${place.name}一带改奉${rel}，${TA}也随众改宗。`, worldRef(ev) || { text: place.name + '一带改奉' + rel, year: Math.floor(at), month: G.HistoryDate.month(at), kind: 'faith' });
                         }
                         else if (chance(.5))
@@ -1541,6 +2133,7 @@
                 const e: any = f.e;
                 if (f.type === 'civilian') {
                     wealth = Math.max(0, wealth - e.severity * 20);
+                    crisis(at, '战事正紧');
                     note('war', at, '战火波及', `战火烧到${place.name}，${TA}家中财物损失惨重。`, { worldEvent: e.id, world: { text: '战火波及' + place.name, year: Math.floor(at), month: G.HistoryDate.month(at), kind: 'war' } });
                     continue;
                 }
@@ -1576,26 +2169,38 @@
                         note('war', at, '战事消息', `${wtext.text}，${place.name}征粮征夫，人心惶惶。`, { worldEvent: e.id, world: wtext });
                 }
                 else if (e.kind === 'plague') {
-                    if (role === 'physician') {
+                    crisis(at, '疫病流行');
+                    if (role === 'physician' && ageAt(at) >= biology.maturity) {
                         fame += 1.5;
                         note('deed', at, '抗疫', `${e.text || '当地疫病流行'}，${TA}就地设棚施药。`, { world: { text: e.text || '疫病', year: Math.floor(at), month: G.HistoryDate.month(at), kind: 'plague' } });
                     }
-                    else if (rnd() < .35) {
+                    else if (rnd() < .35 - delta('body')) {
                         health -= 18 + rnd() * 20;
                         note('illness', at, '染疫', `${e.text || '当地疫病流行'}，${TA}也染上了疫病。`, { worldEvent: e.id, world: { text: e.text || '疫病', year: Math.floor(at), month: G.HistoryDate.month(at), kind: 'plague' } });
                     }
                 }
                 else if (e.kind === 'disaster') {
                     wealth = Math.max(0, wealth - 12);
+                    crisis(at, '灾后缺粮', recentWorld(place.region, at - .001, at, ['disaster']).some(d => d.dk === 'famine'));
                     note('hardship', at, '天灾', `${e.text || '当地遭灾'}，${TA}的生计受到重创。`, { worldEvent: e.id, world: { text: e.text || '天灾', year: Math.floor(at), month: G.HistoryDate.month(at), kind: 'disaster' } });
                 }
             }
         }
         // ---------- 一生 ----------
         const parentAge = biology.maturity + Math.min(15, (biology.oldAge - biology.maturity) * .25) + rnd() * Math.min(15, (biology.oldAge - biology.maturity) * .2);
-        for (let i = 0; i < 2; i++)
-            p.relations.push({ id: p.id + ':parent:' + i, role: 'parent', name: nameOf(lib, rnd, i === 0 ? personName.surname || undefined : undefined).full, ageAtBirth: +parentAge.toFixed(1), ageUnit: cal.ageUnit, inferred: true });
-        const birth = add('birth', opts.birthTime, { title: '出生', text: `生于${place.name}的${CLASSES[familyClass]}。${custom ? '' : '姓名取自出生家庭文化。'}`, familyClass, resources: wealth0, parents: p.relations.map((x: any) => x.id) });
+        for (let i = 0; i < 2; i++) {
+            const original = nameOf(lib, rnd, i === 0 ? originalName.surname || undefined : undefined);
+            const parent = (i === 0 ? father : undefined) ?? engine?.draw(lib, {
+                ...baseName, seed: lineage + '/parent/' + i, used: usedNames, ancestors: taboo,
+                ...(tradition?.usesFather ? { sex: i === 0 ? '男' : '女' } : {}),
+                ...(i === 0 && personName.surname ? { surname: personName.surname, lineage: familyLine, anchor, branchName, generation: generation - 1 }
+                    : localKin(h, cfg, lib, group.culture, group.region, opts.birthTime - parentAge / cal.earthYearsPerYear, lineage + '/parent/' + i))
+            }) ?? original;
+            usedNames.add(parent.full);
+            taboo.push(parent.given);
+            p.relations.push({ id: p.id + ':parent:' + i, role: 'parent', name: parent.full, ageAtBirth: +parentAge.toFixed(1), ageUnit: cal.ageUnit, inferred: true });
+        }
+        const birth = add('birth', opts.birthTime, { title: '出生', text: `生于${place.name}的${profile.label}${profile.branch ? '，属' + profile.branch : ''}。${custom ? '' : origin ? clanText(origin, personName.source) : surnameSource ? '家名「' + personName.surname + '」取自当时的地名「' + surnameSource + '」。' : '姓名取自出生家庭文化。'}`, familyClass, resources: wealth0, parents: p.relations.map((x: { id: string }) => x.id) });
         birth.date = { year: birthYear, day, hour: 0, month: G.HistoryDate.month(birthYear + (day - 1) / cal.daysPerYear), precision: 'day' };
         birth.year = birthYear;
         clock = eventTime(p, birth);
@@ -1615,32 +2220,66 @@
                 continue;
             const age = ageAt(Math.max(clock, year)), prevAge = ageAt(year);
             if (age >= biology.maturity * .4 && education === 'none') {
-                education = rnd() < (familyClass === 'learned' ? .9 : familyClass === 'trade' ? .65 : familyClass === 'craft' ? .4 : .2) || ['official', 'scholar', 'envoy'].includes(pathId) && rnd() < .6 ? 'literate' : 'practical';
-                note('education', Math.max(clock, year + rnd() * .5), '学习', education === 'literate' ? `在${place.name}读书识字，${['official', 'scholar', 'envoy'].includes(pathId) ? '尤好经史' : '兼习算学'}。` : `在${place.name}跟随家人学习谋生的本事。`, { education });
-                note('aspiration', clock, '立志', `性情${temper.label}，少年时便立下志向——${PATH.label}：${PATH.goal}。`, { path: pathId, title: PATH.title, goal: PATH.goal, temperament: temper.label, archetype: pathId });
+                const access = (resources.study * .62 + wealth * .18 + resources.network * .12 + lean('study','openness') * .25) *
+                    culture.literacy + (['official','scholar','envoy'].includes(pathId) ? 16 : 0);
+                education = decide(access, .08) ? 'literate' : 'practical';
+                for (const k of Object.keys(SKILLS) as Skill[])
+                    adjust(k, profile.potential[k] * (k === 'learning' ? education === 'literate' ? .52 : .13 : .24));
+                adjust(base.skill, 7);
+                adjust('wit', lean('study','restraint') / 9);
+                note('education', Math.max(clock, year + rnd() * .5), '学习', '在' + place.name + '，' + (education === 'literate' ? culture.reading : base.lesson + '，' + culture.training) + '。' + profile.quirks[0].text + '。', { education, quirk: profile.quirks[0].label });
+                note('aspiration', clock, '立志', `性情${temper.label}，少年时便立下志向——${PATH.label}，${PATH.goal}。${profile.obsessions.length ? '心里还惦记着' + profile.obsessions.map(o => o.wish).join('，也想') + '。' : ''}`, { path: pathId, title: PATH.title, goal: PATH.goal, temperament: temper.label, archetype: pathId });
                 p.story.status = 'pursuing';
             }
             if (nextAction === Infinity && age >= biology.maturity) {
                 nextAction = Math.max(clock, matureAt);
                 if (!occupation) {
-                    occupation = PATH.occupation;
+                    occupation = job();
+                    for (const k of Object.keys(SKILLS) as Skill[])
+                        adjust(k, profile.potential[k] * (k === 'learning' ? .14 : .19));
+                    adjust(base.skill, 5); adjust(careers[role][0], 6);
+                    const bias = biases[Math.floor(detail() * biases.length)];
+                    note('occupation', nextAction, '初谋生计', (role === 'local' ? '在当地以' + base.job + '为业。' : '开始为' + PATH.label + '作准备。') + bias.text + '。',
+                        { occupation, trait: bias.label });
                 }
             }
             // 成家与子女：在哪里遇见就娶哪里的人
             if (!married && age >= biology.maturity + 2 && age < biology.oldAge && rnd() < (.07 + (['merchant', 'official', 'artisan'].includes(role) ? .03 : 0)) * cal.earthYearsPerYear) {
                 const info = Q().district(h, place.region, Math.max(clock, year));
-                const culture = Q().culture(h, info.culture)?.species === species.id ? info.culture : currentCulture;
-                const plib = definition(h, cfg, culture) || lib;
-                const partner = { id: p.id + ':partner', role: 'partner', name: nameOf(plib, rnd).full, species: group.species, culture, ageAtMeeting: +Math.max(biology.maturity, age + (rnd() - .5) * 6).toFixed(1), year, inferred: true };
+                const partnerCulture = Q().culture(h, info.culture)?.species === species.id ? info.culture : currentCulture;
+                const plib = definition(h, cfg, partnerCulture) || lib;
+                const originalPartner = nameOf(plib, rnd);
+                const partnerAge = Math.max(biology.maturity, age + (rnd() - .5) * 6);
+                const spouse = engine?.draw(plib, {
+                    histV: baseName.histV, seed: lineage + '/partner', used: usedNames,
+                    ...localKin(h, cfg, plib, partnerCulture, place.region, Math.max(clock, year) - partnerAge / cal.earthYearsPerYear, lineage + '/partner'),
+                    ...(engine.tradition(plib, baseName.histV)?.usesFather && sex === '女' ? { sex: '男' } : {})
+                }) ?? originalPartner;
+                spouseName = spouse;
+                usedNames.add(spouse.full);
+                taboo.push(spouse.given);
+                const partner = { id: p.id + ':partner', role: 'partner', name: spouse.full, species: group.species, culture: partnerCulture, ageAtMeeting: +partnerAge.toFixed(1), year, inferred: true };
                 p.relations.push(partner);
                 married = true;
-                const foreign = culture !== currentCulture;
-                note('partnership', Math.max(clock, year + rnd() * .9), '成家', `在${place.name}与${foreign ? '当地的' + (Q().culture(h, info.culture)?.name || '异乡') + '人' : place.region === p.birth.place.region ? '同乡' : '流寓此地的同族人'}${partner.name}结为夫妻。`, { partner: partner.id, participants: [p.id, partner.id] });
+                const foreign = partnerCulture !== currentCulture;
+                note('partnership', Math.max(clock, year + rnd() * .9), '成家', `在${place.name}与${foreign ? '当地的' + (Q().culture(h, info.culture)?.name || '异乡') + '人' : place.region === p.birth.place.region ? '同乡' : '流寓此地的同族人'}${partner.name}结为夫妻。${culture.marriage}。`, { partner: partner.id, participants: [p.id, partner.id] });
             }
             if (married && children < 4 && age < biology.oldAge * .8 && rnd() < .05 * cal.earthYearsPerYear) {
-                let cn = nameOf(definition(h, cfg, currentCulture) || lib, rnd, personName.surname || undefined).full;
-                if (cn === p.name)
-                    cn = nameOf(definition(h, cfg, currentCulture) || lib, rnd, personName.surname || undefined).full;
+                const childLib = definition(h, cfg, currentCulture) || lib;
+                let original = nameOf(childLib, rnd, originalName.surname || undefined);
+                if (original.full === originalName.full)
+                    original = nameOf(childLib, rnd, originalName.surname || undefined);
+                const paternal = sex === '男' ? personName : sex === '女' ? spouseName : undefined;
+                const byFather = engine?.usesFather(childLib, baseName.histV) && paternal;
+                const chosen = engine?.draw(childLib, {
+                    ...baseName, seed: lineage + '/child/' + children, lineage: familyLine, anchor, branchName, generation: generation + 1,
+                    surname: (byFather && paternal.surname) || personName.surname, used: usedNames, ancestors: taboo,
+                    fatherGiven: byFather ? paternal.given.split('·')[0] : undefined
+                });
+                const cn = chosen?.full ?? (personName.surname && personName.surname !== originalName.surname
+                    ? G.CultureExt.fullName(G.CultureExt.ext(childLib).family, { ...original, surname: personName.surname })
+                    : original.full);
+                usedNames.add(cn);
                 const child = { id: p.id + ':child:' + children++, role: 'child', name: cn, birthYear: year, species: group.species, inferred: true };
                 p.relations.push(child);
                 note('child', Math.max(clock, year + rnd() * .9), '孩子出生', `孩子${child.name}在${place.name}出生。`, { child: child.id, participants: [p.id, child.id] });
@@ -1649,6 +2288,8 @@
             const old = age >= biology.oldAge;
             if (!old && nextAction < year + 1 && !locked() && health > 20) {
                 clock = Math.max(clock, nextAction, year + rnd() * .15);
+                turningPoint(age);
+                resolveWishes();
                 try {
                     (ACT[role] || ACT['wanderer'])();
                 }
@@ -1658,11 +2299,13 @@
                 }
                 if (p.death)
                     break;
+                resolveWishes();
                 const [a, b] = LP().BY[role]?.cadence || PATH.cadence;
                 nextAction = clock + (a + rnd() * (b - a)) / cal.earthYearsPerYear * (temper.id === 'bold' ? .85 : temper.id === 'careful' ? 1.15 : 1);
             }
             if (old && !retired) {
                 retired = true;
+                if (profile.quirks.length > 1) note('achievement', Math.max(clock,year), '晚年习惯', profile.quirks[1].text + '。', { quirk: profile.quirks[1].label });
                 const home = p.birth.place.kind === 'city' && Q().exists(h.cities[p.birth.place.id], clock) ? p.birth.place.id : null;
                 const word = ({ official: '告老', general: '解甲', envoy: '致仕', merchant: '收手', mercenary: '金盆洗手' } as Record<string, string>)[role] || '归隐';
                 note('retirement', Math.max(clock, year + rnd() * .5), word, `年事渐高，${TA}${word}${role === 'official' || role === 'general' ? '，辞去' + rankName() + '之职' : ''}。`);
@@ -1698,7 +2341,7 @@
             if (age >= biology.oldAge)
                 rate += biology.oldAgeMortality * (1 + 3 * (age - biology.oldAge) / Math.max(1, biology.maximum - biology.oldAge));
             const ef = G.HumanRules.combine(species, definition(h, cfg, currentCulture), currentReligion >= 0 ? h.religions[currentReligion] : null);
-            rate *= G.HumanRules.multiplier(ef.deathRate) * (.8 + (100 - health) / 65) * (1.15 - wealth / 400);
+            rate *= G.HumanRules.multiplier(ef.deathRate) * (.8 + (100 - health) / 65 - delta('body') * .5) * (1.15 - wealth / 400);
             if (age >= biology.maximum || year > p.selection.survivalThroughYear && rnd() < 1 - Math.exp(-rate * cal.earthYearsPerYear)) {
                 die(Math.max(clock, year + rnd() * .9), `在${place.name}${age >= biology.oldAge ? '寿终' : '病逝'}`, 'natural');
                 break;
@@ -1708,11 +2351,12 @@
         if (!p.death)
             conclude(Math.max(clock, Math.min(end(), h.E + .99)), ageAt(h.E) < biology.maturity ? '历史在其尚未成年时结束' : '世界历史在此截止');
         remember();
+        p.story.navigationCalls = navCalls;
         p.story.works = works.slice();
         p.story.branches = branches.slice();
         p.footprint = { cities: [...p._footprint.cities].filter((x: any) => x >= 0), regions: [...p._footprint.cities].filter((x: any) => x < 0).map((x: any) => -1 - x), polities: [...p._footprint.polities], cultures: [...p._footprint.cultures], faiths: [...p._footprint.faiths], km: Math.round(p._footprint.km), served: [...served.entries()].map(([id, v]: any) => ({ id, name: v.name, from: v.from })) };
         delete p._footprint;
-        p.state = { health: Math.round(health), resources: Math.round(wealth), fame: Math.round(fame), rank, role, education, occupation, culture: currentCulture, religion: currentReligion, religionName: religionName(h, currentReligion), cultureName: Q().culture(h, currentCulture)?.name || '地方文化', place: placeRef(place) };
+        p.state = { axes: live.axes, fulfilled: [...fulfilled], power, mood, tier, skills, health: Math.round(health), resources: Math.round(wealth), fame: Math.round(fame), rank, role, education, occupation, culture: currentCulture, religion: currentReligion, religionName: religionName(h, currentReligion), cultureName: Q().culture(h, currentCulture)?.name || '地方文化', place: placeRef(place) };
         p.events.sort((a: any,b: any) => eventTime(p, a) - eventTime(p, b) || Number(a.id.split(':').at(-1)) - Number(b.id.split(':').at(-1)));
         p.trajectory.sort((a: any,b: any) => a.year - b.year || a.day - b.day);
         return p;
@@ -1747,10 +2391,17 @@
         const events = eventsAt(p, time, full), path = LP().BY[p.story.path], asp = events.find((e: any) => e.kind === 'aspiration');
         const initial: any = { path: p.story.path, pathLabel: path?.label, icon: path?.icon, title: path?.title || '尚未立志', goal: asp ? path.goal : null, temperament: asp ? p.story.temperament : null, status: asp ? 'pursuing' : 'growing', fame: 0, wealth: p.initialWealth, health: 95, rank: -1, rankTitle: null, serving: null, religionName: p.birth.religionName, cultureName: p.birth.cultureName, journeys: [], achievements: [], costs: [], works: [], epithet: null, cities: new Set(), polities: new Set(), km: 0, role: p.story.path };
         const view = initial;
+        if (p.profile && events.length) view.skills = p.profile.skills;
         for (const e of events) {
             const r = e.result;
             if (r.s) {
                 [view.fame, view.wealth, view.health, view.rank] = r.s;
+            }
+            if (r.role && LP().BY[r.role]) {
+                view.role = view.path = r.role;
+                const now = LP().BY[r.role];
+                view.pathLabel = now.label; view.goal = now.goal; view.title = now.title; view.icon = now.icon;
+                view.rankTitle = view.serving = view.ladder = null;
             }
             if (r.rankTitle)
                 view.rankTitle = r.rankTitle;
@@ -1760,6 +2411,10 @@
             }
             if (r.serving)
                 view.serving = r.serving;
+            if (r.social) [view.tier, view.power, view.mood] = r.social;
+            if (r.skills) view.skills = r.skills;
+            if (r.occupation) view.occupation = r.occupation;
+            if (e.kind === 'retirement') { view.occupation = '退居休养'; view.rankTitle = view.serving = null; }
             if (e.kind === 'religion')
                 view.religionName = r.religionName;
             if (e.kind === 'culture')
@@ -1787,7 +2442,7 @@
         }
         if (p.birth.place.kind === 'city')
             view.cities.add(p.birth.place.id);
-        view.epithet = LP().epithetOf(p.story.path, view.fame);
+        view.epithet = LP().epithetOf(view.role, view.fame);
         view.ageOf = null;
         return view;
     }
@@ -1823,6 +2478,19 @@
             fail('出生地');
         if (!p.story || !LP().BY[p.story.path] || !['growing', 'pursuing', 'fulfilled', 'unfinished'].includes(p.story.status) || !Array.isArray(p.story.journeys))
             fail('人生方向');
+        const score = (v: unknown) => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 100;
+        const scores = (v: unknown, keys: string[]) => !!v && typeof v === 'object' &&
+            keys.every(k => score((v as Record<string, unknown>)[k]));
+        const keys = Object.keys(SKILLS);
+        if (p.profile !== undefined) {
+            const c: Profile = p.profile;
+            if (!c || !string(c.label) || !string(c.branch) || !string(c.culture) || !string(c.background) ||
+                !integer(c.tier) || c.tier >= STRATA.length || !scores(c.skills,keys) || !scores(c.potential,keys) ||
+                !scores(c.axes,['ambition','risk','mercy','loyalty','openness','restraint','trust','sensitivity']) ||
+                !scores(c.resources,['wealth','study','network','standing']) ||
+                ![c.traits,c.quirks,c.contexts,c.obsessions].every(list => Array.isArray(list) && list.length <= 16 &&
+                    list.every(item => item && string(item.label)))) fail('人物档案');
+        }
         let last = -Infinity;
         const ids = new Set();
         for (const e of p.events) {
@@ -1830,6 +2498,12 @@
                 fail('事件 ' + e?.kind);
             if (e.result.text != null && !string(e.result.text))
                 fail('事件文字');
+            if (p.profile) {
+                const { social, skills, role } = e.result;
+                if (!Array.isArray(social) || social.length !== 3 || !social.every(score) || social[0] >= STRATA.length ||
+                    (skills !== undefined && !scores(skills, keys)) ||
+                    (role !== undefined && !Object.hasOwn(LP().BY, role))) fail('人物成长记录');
+            }
             ids.add(e.id);
             const time = eventTime(p, e);
             if (time + 1e-7 < last || e.year < p.birth.year || e.year > p.endYear + 1 || (p.death && time > eventTime(p, { date: p.death }) + 1e-7))
@@ -1878,5 +2552,5 @@
                 checkJourney(p, t, fail);
         return p;
     }
-    G.Life = { VERSION, LEGACY_VERSION, CLASSES, OCCUPATIONS, calendar, choices, generate, eventTime, eventsAt, validateRecord, random, summary, rollName, customName };
+    G.Life = { VERSION, LEGACY_VERSION, CLASSES, BACKGROUNDS, SKILLS, STRATA, OCCUPATIONS, calendar, choices, generate, eventTime, eventsAt, validateRecord, random, summary, rollName, customName };
 })(typeof self !== 'undefined' ? self : globalThis);

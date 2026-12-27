@@ -1,0 +1,377 @@
+[
+    {
+        "label": "显扬家名",
+        "metric": "fame",
+        "target": 9,
+        "path": "official",
+        "wish": "让家名重新为乡人所知",
+        "fulfilled": "出门时每提起姓氏，总有人接得上家里的旧事"
+    },
+    {
+        "label": "攒下家业",
+        "metric": "wealth",
+        "target": 76,
+        "path": "merchant",
+        "wish": "攒下一份足以安身的家业",
+        "fulfilled": "终于攒够了早年给自己定下的那笔家资"
+    },
+    {
+        "label": "走遍四方",
+        "metric": "journeys",
+        "target": 5,
+        "path": "explorer",
+        "wish": "亲眼看看远方的天地",
+        "fulfilled": "回头细数，少年想象过的远行已有了好几回"
+    },
+    {
+        "label": "授业传人",
+        "metric": "learning",
+        "target": 65,
+        "path": "scholar",
+        "wish": "把学来的本领教给后来人",
+        "fulfilled": "开始把多年心得一点点教给后辈",
+        "requires": [
+            "mentor"
+        ]
+    },
+    {
+        "label": "守护乡里",
+        "metric": "service",
+        "target": 1,
+        "path": "local",
+        "wish": "为乡邻做一件能长久受益的事",
+        "fulfilled": "回想起早年的心愿，总算为乡邻尽过一份力",
+        "requires": [
+            "community"
+        ]
+    },
+    {
+        "label": "练就巧手",
+        "metric": "wit",
+        "target": 72,
+        "path": "artisan",
+        "wish": "把手头的技艺练到出神入化",
+        "fulfilled": "多年苦练，终于能凭一双手把构想做成实物",
+        "requires": [
+            "craft"
+        ]
+    },
+    {
+        "label": "掌握实权",
+        "metric": "power",
+        "target": 55,
+        "path": "general",
+        "wish": "亲手掌握发号施令的权力",
+        "fulfilled": "如今一句话就能调动众人，才知道其中的分量",
+        "requires": [
+            "command"
+        ]
+    },
+    {
+        "label": "广结知交",
+        "metric": "social",
+        "target": 68,
+        "path": "envoy",
+        "wish": "学会与各色人等周旋",
+        "fulfilled": "当年那些难以启齿的话，如今也能从容说出"
+    },
+    {
+        "label": "理顺乡务",
+        "metric": "manage",
+        "target": 66,
+        "path": "local",
+        "wish": "把乡里杂乱的田土与账目理出头绪",
+        "fulfilled": "乡里的赋役与田亩账终于井井有条，少了不少争执",
+        "requires": [
+            "administration"
+        ]
+    },
+    {
+        "label": "执掌一司",
+        "metric": "power",
+        "target": 60,
+        "path": "official",
+        "wish": "在官署里坐上能拍板定事的位置",
+        "fulfilled": "案头文书不再只是奉命照办，而是由自己斟酌批行",
+        "requires": [
+            "office"
+        ]
+    },
+    {
+        "label": "精于吏治",
+        "metric": "manage",
+        "target": 72,
+        "path": "official",
+        "wish": "摸透府库钱粮与政令施行的门道",
+        "fulfilled": "经手的钱粮簿册与政令调度皆井然有序，上下少有疏漏",
+        "requires": [
+            "administration"
+        ]
+    },
+    {
+        "label": "研习兵略",
+        "metric": "strategy",
+        "target": 74,
+        "path": "general",
+        "wish": "把行军布阵的门道彻底钻研透彻",
+        "fulfilled": "沙盘推演与临阵调度皆胸有成竹，不再凭一时意气用事",
+        "requires": [
+            "battle"
+        ]
+    },
+    {
+        "label": "折冲樽俎",
+        "metric": "charm",
+        "target": 70,
+        "path": "envoy",
+        "wish": "凭一番得体言语在席间化解僵局",
+        "fulfilled": "几度奉命周旋，竟能以几句从容言辞令对坐之人颔首",
+        "requires": [
+            "diplomacy"
+        ]
+    },
+    {
+        "label": "见识世相",
+        "metric": "journeys",
+        "target": 6,
+        "path": "wanderer",
+        "wish": "趁着筋骨尚健多走几处未曾踏足的城邑",
+        "fulfilled": "行囊换了又换，脚下走过的州郡早已数不过来"
+    },
+    {
+        "label": "锻就体魄",
+        "metric": "body",
+        "target": 70,
+        "path": "wanderer",
+        "wish": "练出一副经得起风霜长途的身骨",
+        "fulfilled": "多年餐风露宿，如今翻山涉水也只觉步履轻健",
+        "requires": [
+            "travel"
+        ]
+    },
+    {
+        "label": "磨砺武勇",
+        "metric": "valor",
+        "target": 72,
+        "path": "knight",
+        "wish": "练就临危不退的胆气与身手",
+        "fulfilled": "真遇险境时不再心慌手软，反倒能稳稳挡在众人身前",
+        "requires": [
+            "danger"
+        ]
+    },
+    {
+        "label": "立身扬誉",
+        "metric": "fame",
+        "target": 11,
+        "path": "knight",
+        "wish": "凭一身担当在四方博个响亮名声",
+        "fulfilled": "行至陌路客舍，也常能听见旁人提起自己的名号"
+    },
+    {
+        "label": "苦练筋骨",
+        "metric": "body",
+        "target": 75,
+        "path": "mercenary",
+        "wish": "把一身气力与耐力熬到同辈难及",
+        "fulfilled": "长日操练下来，重甲长途也不再觉得吃力",
+        "requires": [
+            "military"
+        ]
+    },
+    {
+        "label": "积蓄退路",
+        "metric": "wealth",
+        "target": 70,
+        "path": "mercenary",
+        "wish": "攒下一笔够日后卸甲度日的银钱",
+        "fulfilled": "清点历年积蓄，总算有了随时收手安度的底气"
+    },
+    {
+        "label": "聚众成势",
+        "metric": "power",
+        "target": 52,
+        "path": "rebel",
+        "wish": "聚集起一批肯同甘共苦的追随者",
+        "fulfilled": "如今振臂一呼，身边已有一众同道愿共担进退",
+        "requires": [
+            "rally"
+        ]
+    },
+    {
+        "label": "筹谋应变",
+        "metric": "strategy",
+        "target": 68,
+        "path": "rebel",
+        "wish": "学会在局势紧迫时找出破局的缝隙",
+        "fulfilled": "面对进退维谷的困局，也能冷静拆解出几条生路",
+        "requires": [
+            "danger"
+        ]
+    },
+    {
+        "label": "敢为人先",
+        "metric": "valor",
+        "target": 76,
+        "path": "rebel",
+        "wish": "在众人犹疑不决时拿出义无反顾的胆色",
+        "fulfilled": "几回险中求活，那份孤身向前的锐气已彻底立住",
+        "requires": [
+            "danger"
+        ]
+    },
+    {
+        "label": "打通商脉",
+        "metric": "social",
+        "target": 70,
+        "path": "merchant",
+        "wish": "在沿途各埠结交下信得过的货主与牙行",
+        "fulfilled": "无论货船停靠哪处口岸，总有熟面孔肯出面照应",
+        "requires": [
+            "ports"
+        ]
+    },
+    {
+        "label": "耐受绝境",
+        "metric": "body",
+        "target": 68,
+        "path": "explorer",
+        "wish": "养出足以扛过荒原酷寒与瘴疠的体格",
+        "fulfilled": "历经几番寒暑跋涉，寻常水土不服早已难不倒自己",
+        "requires": [
+            "travel"
+        ]
+    },
+    {
+        "label": "布道四方",
+        "metric": "journeys",
+        "target": 5,
+        "path": "missionary",
+        "wish": "把心中的教义带到更远的陌生地界",
+        "fulfilled": "回头细数，已在好几处异乡留下过讲经论道的足迹",
+        "requires": [
+            "missions"
+        ]
+    },
+    {
+        "label": "感化人心",
+        "metric": "charm",
+        "target": 72,
+        "path": "missionary",
+        "wish": "用诚恳言辞打动素昧平生的听众",
+        "fulfilled": "每逢开讲，总有人放下戒心静静听完并愿再三请教",
+        "requires": [
+            "preach"
+        ]
+    },
+    {
+        "label": "朝圣远行",
+        "metric": "journeys",
+        "target": 7,
+        "path": "pilgrim",
+        "wish": "一步步走完早年许下的朝圣长路",
+        "fulfilled": "历经数载风尘，终于走遍了心念已久的各处圣迹",
+        "requires": [
+            "holy"
+        ]
+    },
+    {
+        "label": "潜心悟理",
+        "metric": "learning",
+        "target": 68,
+        "path": "pilgrim",
+        "wish": "把经卷里晦涩的义理逐字参悟明白",
+        "fulfilled": "再翻旧日读不通的经义，如今只觉字字豁然开朗",
+        "requires": [
+            "devotion"
+        ]
+    },
+    {
+        "label": "著书立说",
+        "metric": "fame",
+        "target": 12,
+        "path": "scholar",
+        "wish": "写出一篇能被四方学人传抄的著述",
+        "fulfilled": "所撰文稿已被多处抄录流传，常有远方书信前来商榷",
+        "requires": [
+            "written"
+        ]
+    },
+    {
+        "label": "济世救人",
+        "metric": "service",
+        "target": 1,
+        "path": "physician",
+        "wish": "在疫病或困厄之时实实在在救下一批人",
+        "fulfilled": "看着经手诊治的乡民渐渐康健，早年立志行医的念头终有了着落",
+        "requires": [
+            "medical"
+        ]
+    },
+    {
+        "label": "精研药石",
+        "metric": "learning",
+        "target": 74,
+        "path": "physician",
+        "wish": "把疑难病症的脉理与药石配伍摸清",
+        "fulfilled": "面对棘手顽疾，已能凭多年积累辨明症结并从容开方",
+        "requires": [
+            "medical"
+        ]
+    },
+    {
+        "label": "洞察症候",
+        "metric": "wit",
+        "target": 70,
+        "path": "physician",
+        "wish": "练出从细微气色与脉象中察觉隐疾的眼力",
+        "fulfilled": "往往只看几眼气色、问上几句起居，便能断出病根所在",
+        "requires": [
+            "medical"
+        ]
+    },
+    {
+        "label": "兴办作坊",
+        "metric": "manage",
+        "target": 68,
+        "path": "artisan",
+        "wish": "把散落的匠活收拢成一处运转有序的作坊",
+        "fulfilled": "作坊里备料、分工与交货皆有章法，不再事事捉襟见肘",
+        "requires": [
+            "workshop"
+        ]
+    },
+    {
+        "label": "传唱名篇",
+        "metric": "fame",
+        "target": 10,
+        "path": "bard",
+        "wish": "谱出一首能在市井与街巷广为传唱的曲调",
+        "fulfilled": "路过陌生市集时，竟听见路人轻声哼起自己编就的词曲",
+        "requires": [
+            "poem"
+        ]
+    },
+    {
+        "label": "动人以声",
+        "metric": "charm",
+        "target": 74,
+        "path": "bard",
+        "wish": "凭一副嗓音与辞采让满座听客为之动容",
+        "fulfilled": "每逢登台吟唱，嘈杂厅堂总能渐渐安静下来，随曲声起伏",
+        "requires": [
+            "poem"
+        ]
+    },
+    {
+        "label": "奇思成章",
+        "metric": "wit",
+        "target": 68,
+        "path": "bard",
+        "wish": "把沿途听来的零碎见闻织成令人拍案的故事",
+        "fulfilled": "信手拈来的琐事经由润色铺陈，总能让听客意犹未尽",
+        "requires": [
+            "poem"
+        ]
+    }
+]

@@ -1,0 +1,562 @@
+[
+    {
+        "label": "护短",
+        "scene": "kin",
+        "axis": "mercy",
+        "offset": 32,
+        "text": "亲眷犯了错，总想替人遮掩"
+    },
+    {
+        "label": "念旧",
+        "scene": "kin",
+        "axis": "loyalty",
+        "offset": 26,
+        "text": "从前受过的恩惠，多年后还记得"
+    },
+    {
+        "label": "嫌贫爱富",
+        "scene": "kin",
+        "axis": "mercy",
+        "offset": -27,
+        "text": "极少肯为穷亲戚费心"
+    },
+    {
+        "label": "认亲不认理",
+        "scene": "kin",
+        "axis": "trust",
+        "offset": 36,
+        "text": "亲戚的口信，很少再去核实"
+    },
+    {
+        "label": "吝于借贷",
+        "scene": "deal",
+        "axis": "trust",
+        "offset": -28,
+        "text": "借出去的东西，连件数也要当面点清"
+    },
+    {
+        "label": "好为人保",
+        "scene": "deal",
+        "axis": "trust",
+        "offset": 30,
+        "text": "经不住人恳求，时常替人作保"
+    },
+    {
+        "label": "易信巧言",
+        "scene": "deal",
+        "axis": "trust",
+        "offset": 34,
+        "text": "听人说得动情，便忘了要看凭据"
+    },
+    {
+        "label": "疑心重",
+        "scene": "deal",
+        "axis": "trust",
+        "offset": -31,
+        "text": "签下契约后还会私下打听对方的底细"
+    },
+    {
+        "label": "临危沉着",
+        "scene": "crisis",
+        "axis": "restraint",
+        "offset": 34,
+        "text": "越是危急，手上越稳"
+    },
+    {
+        "label": "遇事慌乱",
+        "scene": "crisis",
+        "axis": "restraint",
+        "offset": -28,
+        "text": "逢上变故，常把早已想好的对策忘个精光"
+    },
+    {
+        "label": "狠得下心",
+        "scene": "crisis",
+        "axis": "mercy",
+        "offset": -40,
+        "text": "真到了紧要关头，舍得撇下旁人"
+    },
+    {
+        "label": "恻隐心重",
+        "scene": "crisis",
+        "axis": "mercy",
+        "offset": 32,
+        "text": "见不得人当面受苦"
+    },
+    {
+        "label": "重颜面",
+        "scene": "career",
+        "axis": "ambition",
+        "offset": 28,
+        "text": "宁可吃亏也不愿在人前落了下风"
+    },
+    {
+        "label": "知足惜闲",
+        "scene": "career",
+        "axis": "ambition",
+        "offset": -32,
+        "text": "一有闲暇，便不愿再争高下"
+    },
+    {
+        "label": "难舍旧业",
+        "scene": "career",
+        "axis": "loyalty",
+        "offset": 29,
+        "text": "每逢要改换行当，就想起当初吃的苦"
+    },
+    {
+        "label": "厌倦常规",
+        "scene": "career",
+        "axis": "openness",
+        "offset": 30,
+        "text": "做熟的事，很快就觉着没意思"
+    },
+    {
+        "label": "爱走险路",
+        "scene": "travel",
+        "axis": "risk",
+        "offset": 32,
+        "text": "出门爱挑没走过的小路"
+    },
+    {
+        "label": "惜身避险",
+        "scene": "travel",
+        "axis": "risk",
+        "offset": -29,
+        "text": "每次远行前总要反复打听路况"
+    },
+    {
+        "label": "认死理",
+        "scene": "study",
+        "axis": "restraint",
+        "offset": 23,
+        "text": "学东西非得弄明白每个细节"
+    },
+    {
+        "label": "贪多求快",
+        "scene": "study",
+        "axis": "restraint",
+        "offset": -24,
+        "text": "一件本事没学完便惦记上下一件"
+    },
+    {
+        "label": "好奇善问",
+        "scene": "study",
+        "axis": "openness",
+        "offset": 26,
+        "text": "见到生疏的物件总想拆开看一看"
+    },
+    {
+        "label": "怕生",
+        "scene": "kin",
+        "axis": "trust",
+        "offset": -16,
+        "text": "亲族聚会时也总躲在角落"
+    },
+    {
+        "label": "急于求成",
+        "scene": "career",
+        "axis": "restraint",
+        "offset": -30,
+        "text": "听到机会便急着答应"
+    },
+    {
+        "label": "厌恶争执",
+        "scene": "crisis",
+        "axis": "risk",
+        "offset": -22,
+        "text": "一听见争吵便想绕道"
+    },
+    {
+        "label": "家门不设防",
+        "scene": "kin",
+        "axis": "trust",
+        "offset": 28,
+        "text": "家中细软从不上锁，只觉自家人断不会生二心"
+    },
+    {
+        "label": "家事藏私",
+        "scene": "kin",
+        "axis": "trust",
+        "offset": -29,
+        "text": "田产账簿从不让近亲过目，怕日后生出龃龉"
+    },
+    {
+        "label": "疑忌族人",
+        "scene": "kin",
+        "axis": "trust",
+        "offset": -35,
+        "text": "族中稍有私语，便疑心是在背后算计自家"
+    },
+    {
+        "label": "体恤孤弱",
+        "scene": "kin",
+        "axis": "mercy",
+        "offset": 30,
+        "text": "族中孤老病弱，常悄悄送去粮米衣被"
+    },
+    {
+        "label": "薄情寡恩",
+        "scene": "kin",
+        "axis": "mercy",
+        "offset": -34,
+        "text": "亲眷遭了难，只淡淡劝上两句便不再过问"
+    },
+    {
+        "label": "恪守宗谊",
+        "scene": "kin",
+        "axis": "loyalty",
+        "offset": 33,
+        "text": "哪怕迁居远地，逢年过节仍托人带礼回乡"
+    },
+    {
+        "label": "凉薄忘本",
+        "scene": "kin",
+        "axis": "loyalty",
+        "offset": -36,
+        "text": "一旦发迹，便懒得再认从前帮衬过的乡党"
+    },
+    {
+        "label": "疏离骨肉",
+        "scene": "kin",
+        "axis": "loyalty",
+        "offset": -25,
+        "text": "与至亲平日鲜有往来，连红白大事也常推脱不到"
+    },
+    {
+        "label": "见利忘亲",
+        "scene": "kin",
+        "axis": "loyalty",
+        "offset": -41,
+        "text": "遇上田宅之争，连多年亲谊也肯当场翻脸"
+    },
+    {
+        "label": "重诺轻契",
+        "scene": "deal",
+        "axis": "trust",
+        "offset": 27,
+        "text": "与人议定买卖，往往击掌为信，懒得立字画押"
+    },
+    {
+        "label": "凡事留凭",
+        "scene": "deal",
+        "axis": "trust",
+        "offset": -26,
+        "text": "哪怕几文小钱的往来，也要写清字据各自收执"
+    },
+    {
+        "label": "精打细算",
+        "scene": "deal",
+        "axis": "restraint",
+        "offset": 31,
+        "text": "议价前先把脚力损耗折算清楚，绝不吃暗亏"
+    },
+    {
+        "label": "沉心待价",
+        "scene": "deal",
+        "axis": "restraint",
+        "offset": 35,
+        "text": "市价未到心仪之数，宁可压仓数月也不急着脱手"
+    },
+    {
+        "label": "量入为出",
+        "scene": "deal",
+        "axis": "restraint",
+        "offset": 24,
+        "text": "手中无余资时，再便宜的货色也忍得住不买"
+    },
+    {
+        "label": "好胜竞价",
+        "scene": "deal",
+        "axis": "restraint",
+        "offset": -33,
+        "text": "场上有人抬价相争，便赌气加码，事后才觉买贵了"
+    },
+    {
+        "label": "见利忘形",
+        "scene": "deal",
+        "axis": "restraint",
+        "offset": -37,
+        "text": "一听回报丰厚，不等算清本钱便匆匆掏出积蓄"
+    },
+    {
+        "label": "疏于理财",
+        "scene": "deal",
+        "axis": "restraint",
+        "offset": -22,
+        "text": "银钱到手便随性花销，月底才发觉囊中羞涩"
+    },
+    {
+        "label": "兼收并蓄",
+        "scene": "study",
+        "axis": "openness",
+        "offset": 32,
+        "text": "遇上外乡传来的异术奇谈，总爱细问原委记入札记"
+    },
+    {
+        "label": "墨守旧章",
+        "scene": "study",
+        "axis": "openness",
+        "offset": -34,
+        "text": "只认师门传下的旧法，旁人稍作变通便斥为奇巧"
+    },
+    {
+        "label": "鄙薄杂学",
+        "scene": "study",
+        "axis": "openness",
+        "offset": -28,
+        "text": "凡是不在典籍正途里的技艺，连看都懒得看一眼"
+    },
+    {
+        "label": "固步自封",
+        "scene": "study",
+        "axis": "openness",
+        "offset": -31,
+        "text": "学成一门手艺后便不再听旁人指点，自认已至尽头"
+    },
+    {
+        "label": "沉潜笃学",
+        "scene": "study",
+        "axis": "restraint",
+        "offset": 36,
+        "text": "一卷典册反复校读数遍，非到背诵如流不肯换书"
+    },
+    {
+        "label": "按部就班",
+        "scene": "study",
+        "axis": "restraint",
+        "offset": 25,
+        "text": "每日定下功课数目，不论寒暑总要照单做完"
+    },
+    {
+        "label": "浅尝辄止",
+        "scene": "study",
+        "axis": "restraint",
+        "offset": -29,
+        "text": "初学时兴致勃勃，刚碰到枯燥处便把书卷搁在一旁"
+    },
+    {
+        "label": "锐意进取",
+        "scene": "career",
+        "axis": "ambition",
+        "offset": 37,
+        "text": "总盯着更高的位子，稍有空缺便千方百计去争"
+    },
+    {
+        "label": "淡泊名位",
+        "scene": "career",
+        "axis": "ambition",
+        "offset": -34,
+        "text": "推举升迁时常主动辞让，只愿守着清静差事度日"
+    },
+    {
+        "label": "好试新法",
+        "scene": "career",
+        "axis": "openness",
+        "offset": 29,
+        "text": "接手旧务后总爱改章程、试新规，不愿照搬前人成例"
+    },
+    {
+        "label": "循规蹈矩",
+        "scene": "career",
+        "axis": "openness",
+        "offset": -30,
+        "text": "公事往来一概照旧例办理，哪怕烦琐也不肯变通"
+    },
+    {
+        "label": "畏改旧制",
+        "scene": "career",
+        "axis": "openness",
+        "offset": -26,
+        "text": "一听要更动原有章法，便先忧心会惹出乱子"
+    },
+    {
+        "label": "尽忠职守",
+        "scene": "career",
+        "axis": "loyalty",
+        "offset": 34,
+        "text": "受人之托便始终不渝，纵使东家式微也不轻言离去"
+    },
+    {
+        "label": "趋利改投",
+        "scene": "career",
+        "axis": "loyalty",
+        "offset": -38,
+        "text": "见哪家俸禄更厚、门路更宽，随时肯撇下旧主另谋高就"
+    },
+    {
+        "label": "离心离德",
+        "scene": "career",
+        "axis": "loyalty",
+        "offset": -31,
+        "text": "人在署中当差，却常替自家留着抽身退步的后路"
+    },
+    {
+        "label": "韬光养晦",
+        "scene": "career",
+        "axis": "restraint",
+        "offset": 33,
+        "text": "时机未熟前绝不显露锋芒，甘愿多年居于人下"
+    },
+    {
+        "label": "三思后行",
+        "scene": "career",
+        "axis": "restraint",
+        "offset": 28,
+        "text": "每逢升迁调任，必先把利弊权衡透彻才肯点头"
+    },
+    {
+        "label": "意气用事",
+        "scene": "career",
+        "axis": "restraint",
+        "offset": -32,
+        "text": "在公堂上稍受委屈，便当众拂袖而去，不顾后果"
+    },
+    {
+        "label": "敢揽难局",
+        "scene": "career",
+        "axis": "risk",
+        "offset": 35,
+        "text": "旁人避之不及的棘手差事，偏要主动请缨去办"
+    },
+    {
+        "label": "孤注一掷",
+        "scene": "career",
+        "axis": "risk",
+        "offset": 42,
+        "text": "看准一次大机缘，敢押上全部前程搏个出头"
+    },
+    {
+        "label": "明哲保身",
+        "scene": "career",
+        "axis": "risk",
+        "offset": -33,
+        "text": "凡是牵涉派系纷争的差遣，一律托词推辞不沾边"
+    },
+    {
+        "label": "但求无过",
+        "scene": "career",
+        "axis": "risk",
+        "offset": -27,
+        "text": "办差只求不出错漏，宁可无功也不愿担半分干系"
+    },
+    {
+        "label": "宽厚待下",
+        "scene": "career",
+        "axis": "mercy",
+        "offset": 31,
+        "text": "属下办差偶有疏漏，多是私下提点而不轻易责罚"
+    },
+    {
+        "label": "成人之美",
+        "scene": "career",
+        "axis": "mercy",
+        "offset": 26,
+        "text": "见到能干的后辈，常肯出手提携而不怕人越过自己"
+    },
+    {
+        "label": "刻薄待下",
+        "scene": "career",
+        "axis": "mercy",
+        "offset": -35,
+        "text": "对待下属一丝不苟，稍有差池便扣俸降职绝不姑息"
+    },
+    {
+        "label": "排挤同侪",
+        "scene": "career",
+        "axis": "mercy",
+        "offset": -39,
+        "text": "见同僚风头渐盛，便暗中设绊子不让对方顺利立功"
+    },
+    {
+        "label": "喜探幽远",
+        "scene": "travel",
+        "axis": "risk",
+        "offset": 36,
+        "text": "听说前方有罕人踏足的荒岭古道，便兴冲冲改道去寻"
+    },
+    {
+        "label": "不避风雪",
+        "scene": "travel",
+        "axis": "risk",
+        "offset": 29,
+        "text": "天色将暗或风雪初起时，仍执意赶路不肯多歇一日"
+    },
+    {
+        "label": "结伴而行",
+        "scene": "travel",
+        "axis": "risk",
+        "offset": -24,
+        "text": "非等到有商队或官差同行，绝不肯独自上路"
+    },
+    {
+        "label": "安土重迁",
+        "scene": "travel",
+        "axis": "risk",
+        "offset": -35,
+        "text": "若非万不得已，终年不愿离开熟识的乡里半步"
+    },
+    {
+        "label": "舍身济困",
+        "scene": "crisis",
+        "axis": "mercy",
+        "offset": 38,
+        "text": "灾荒兵燹之时，宁可减自家口粮也要分给流民"
+    },
+    {
+        "label": "趁乱渔利",
+        "scene": "crisis",
+        "axis": "mercy",
+        "offset": -36,
+        "text": "一遇时局动荡，先盘算如何低价收买旁人急售的家产"
+    },
+    {
+        "label": "挺身赴险",
+        "scene": "crisis",
+        "axis": "risk",
+        "offset": 39,
+        "text": "变故突生之际，常抢在众人前头迎上去挡住祸端"
+    },
+    {
+        "label": "险中求胜",
+        "scene": "crisis",
+        "axis": "risk",
+        "offset": 35,
+        "text": "越是局势危殆，越敢行出人意料的险招以图翻盘"
+    },
+    {
+        "label": "好勇斗狠",
+        "scene": "crisis",
+        "axis": "risk",
+        "offset": 30,
+        "text": "与人起了冲突从不肯退让半步，动辄就要拼个高下"
+    },
+    {
+        "label": "闻风先遁",
+        "scene": "crisis",
+        "axis": "risk",
+        "offset": -34,
+        "text": "甫一听见乱象苗头，便早早收拾细软远远避开"
+    },
+    {
+        "label": "息事宁人",
+        "scene": "crisis",
+        "axis": "risk",
+        "offset": -26,
+        "text": "遇上横祸讹诈，宁可破财消灾也不愿与人硬碰"
+    },
+    {
+        "label": "遇变有度",
+        "scene": "crisis",
+        "axis": "restraint",
+        "offset": 37,
+        "text": "纵使祸事临头，仍能先安顿老幼再从容清点财物"
+    },
+    {
+        "label": "闻变失据",
+        "scene": "crisis",
+        "axis": "restraint",
+        "offset": -33,
+        "text": "一旦听闻噩耗，便只顾反复哀叹，半日拿不出主意"
+    }
+]

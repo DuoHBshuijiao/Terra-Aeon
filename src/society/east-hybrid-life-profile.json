@@ -1,0 +1,71 @@
+{
+    "id": "east-hybrid",
+    "families": {
+        "craft": 2.4,
+        "army": 1.9,
+        "shop": 1.45
+    },
+    "careers": {
+        "artisan": 2,
+        "official": 1.7,
+        "general": 1.4
+    },
+    "labels": {
+        "poor": "城下散工",
+        "farm": "谷地农家",
+        "herd": "山麓牧户",
+        "boat": "海湾船户",
+        "craft": "世传匠家",
+        "shop": "街坊商号",
+        "rich": "豪商大户",
+        "army": "武家",
+        "letters": "礼法书家",
+        "faith": "社祠祭家",
+        "house": "门阀之家",
+        "noble": "封藩贵胄"
+    },
+    "literacy": 1.13,
+    "mobility": 1.06,
+    "patron": "家门旧交",
+    "reading": "随师长临写家训，学习书札礼法",
+    "training": "跟着家人操持家业，熟记师门传下的规矩",
+    "service": "为几户年轻人引见师傅，安排学徒名额",
+    "legacy": "同亲长商议家业承接，留出一份安置分家子弟",
+    "marriage": "双方长辈议定婚后如何分担家业",
+    "labelRules": {
+        "poor": {
+            "needs": "city",
+            "fallback": "乡间帮工"
+        },
+        "house": {
+            "needs": "clan",
+            "fallback": "乡中大户"
+        },
+        "noble": {
+            "needs": "pedigree",
+            "fallback": "地方名门"
+        },
+        "boat": {
+            "needs": "port",
+            "fallback": "船户"
+        },
+        "herd": {
+            "needs": "hill",
+            "fallback": "牧户"
+        }
+    },
+    "lesson": {
+        "kind": "craft",
+        "text": "按师门规矩从磨刃做起，拆装了几十次榫头，终于能独自修好木架",
+        "jobs": [
+            "craft",
+            "letters"
+        ]
+    },
+    "trainingWeights": {
+        "craft": 2.6,
+        "literacy": 1.8,
+        "accounts": 1.35
+    },
+    "helpPreference": "youth"
+}

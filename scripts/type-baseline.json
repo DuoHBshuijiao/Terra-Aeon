@@ -426,10 +426,10 @@
       "colonAny": 20
     },
     "src/society/life-paths.ts": {
-      "colonAny": 17
+      "colonAny": 8
     },
     "src/society/life.ts": {
-      "colonAny": 292,
+      "colonAny": 254,
       "arrayAny": 2
     },
     "src/society/magic.ts": {
@@ -1112,7 +1112,7 @@
       "arrayAny": 1
     },
     "src/ui/person.ts": {
-      "colonAny": 162,
+      "colonAny": 144,
       "asAny": 1,
       "arrayAny": 1,
       "doubleAssert": 1

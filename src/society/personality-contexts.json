@@ -1,0 +1,352 @@
+[
+    {
+        "label": "笃信亲族",
+        "scene": "kin",
+        "axis": "trust",
+        "offset": 45,
+        "text": "对亲眷的话几乎深信不疑"
+    },
+    {
+        "label": "严待亲属",
+        "scene": "kin",
+        "axis": "mercy",
+        "offset": -35,
+        "text": "对自家人尤其严苛"
+    },
+    {
+        "label": "心软于家事",
+        "scene": "kin",
+        "axis": "mercy",
+        "offset": 36,
+        "text": "只有碰到家里的事才肯轻易让步"
+    },
+    {
+        "label": "外人难近",
+        "scene": "deal",
+        "axis": "trust",
+        "offset": -37,
+        "text": "同外人商谈时总要多留一手"
+    },
+    {
+        "label": "轻信买卖",
+        "scene": "deal",
+        "axis": "trust",
+        "offset": 44,
+        "text": "市集上几句热络话便能打消疑虑"
+    },
+    {
+        "label": "财物谨慎",
+        "scene": "deal",
+        "axis": "restraint",
+        "offset": 40,
+        "text": "过手的钱物一定反复核算"
+    },
+    {
+        "label": "临危冷酷",
+        "scene": "crisis",
+        "axis": "mercy",
+        "offset": -46,
+        "text": "乱中只顾眼前的人，旁人的呼救也能置之不理"
+    },
+    {
+        "label": "临危舍己",
+        "scene": "crisis",
+        "axis": "mercy",
+        "offset": 40,
+        "text": "遇险反倒肯把生路让给陌生人"
+    },
+    {
+        "label": "临阵果断",
+        "scene": "crisis",
+        "axis": "risk",
+        "offset": 35,
+        "text": "一逢险局就敢放手一搏"
+    },
+    {
+        "label": "遇官畏缩",
+        "scene": "career",
+        "axis": "ambition",
+        "offset": -34,
+        "text": "一见有身份的人就说不出话"
+    },
+    {
+        "label": "求名心切",
+        "scene": "career",
+        "axis": "ambition",
+        "offset": 38,
+        "text": "遇到能扬名的机会便格外上心"
+    },
+    {
+        "label": "远行胆怯",
+        "scene": "travel",
+        "axis": "risk",
+        "offset": -39,
+        "text": "一想到远离家乡便心生怯意"
+    },
+    {
+        "label": "出门大胆",
+        "scene": "travel",
+        "axis": "risk",
+        "offset": 38,
+        "text": "离开熟悉的地方反倒有了胆量"
+    },
+    {
+        "label": "好问于师",
+        "scene": "study",
+        "axis": "openness",
+        "offset": 34,
+        "text": "在师傅跟前总有问不完的话"
+    },
+    {
+        "label": "提防亲眷",
+        "scene": "kin",
+        "axis": "trust",
+        "offset": -36,
+        "text": "同外人尚肯推心，对亲族反倒事事留心提防"
+    },
+    {
+        "label": "恪守家规",
+        "scene": "kin",
+        "axis": "loyalty",
+        "offset": 41,
+        "text": "平日并不拘礼，唯独家门旧例半步不肯通融"
+    },
+    {
+        "label": "淡薄宗情",
+        "scene": "kin",
+        "axis": "loyalty",
+        "offset": -35,
+        "text": "在外重诺守信，论及宗族牵连却最先抽身"
+    },
+    {
+        "label": "苛责近亲",
+        "scene": "kin",
+        "axis": "mercy",
+        "offset": -32,
+        "text": "待街坊颇为和气，回到自家屋檐下却句句挑剔"
+    },
+    {
+        "label": "重诺于亲",
+        "scene": "kin",
+        "axis": "loyalty",
+        "offset": 34,
+        "text": "平素不恋旧情，唯独亲族托付的事从不推辞"
+    },
+    {
+        "label": "见利忘节",
+        "scene": "deal",
+        "axis": "restraint",
+        "offset": -38,
+        "text": "平时颇能克己，一进市集讨价便容易冲动拍板"
+    },
+    {
+        "label": "挥霍于市",
+        "scene": "deal",
+        "axis": "restraint",
+        "offset": -33,
+        "text": "居家向来节俭，一碰上采买置货反倒大手大脚"
+    },
+    {
+        "label": "账目严明",
+        "scene": "deal",
+        "axis": "restraint",
+        "offset": 35,
+        "text": "平日随和马虎，一涉及银钱契约便分毫不让"
+    },
+    {
+        "label": "临市多疑",
+        "scene": "deal",
+        "axis": "trust",
+        "offset": -34,
+        "text": "素来待人宽厚，坐上商谈席位却句句都要核验"
+    },
+    {
+        "label": "易诺市集",
+        "scene": "deal",
+        "axis": "trust",
+        "offset": 32,
+        "text": "平日寡言慎重，一听买卖人热忱相邀便顺口应承"
+    },
+    {
+        "label": "拘泥旧说",
+        "scene": "study",
+        "axis": "openness",
+        "offset": -36,
+        "text": "平素颇有主见，一翻开经卷却只肯照旧注死记"
+    },
+    {
+        "label": "厌听新解",
+        "scene": "study",
+        "axis": "openness",
+        "offset": -32,
+        "text": "日常并不固执，唯独论及学问技艺最排斥旁门新法"
+    },
+    {
+        "label": "论学敢异",
+        "scene": "study",
+        "axis": "openness",
+        "offset": 37,
+        "text": "平日随声附和，一逢研学讲论反倒敢提异见"
+    },
+    {
+        "label": "治学沉潜",
+        "scene": "study",
+        "axis": "restraint",
+        "offset": 39,
+        "text": "平日性子急躁，一坐到案前研习便能久坐不动"
+    },
+    {
+        "label": "临课谨严",
+        "scene": "study",
+        "axis": "restraint",
+        "offset": 33,
+        "text": "日常爱说爱笑，进了讲席听学却一丝不苟"
+    },
+    {
+        "label": "临书浮躁",
+        "scene": "study",
+        "axis": "restraint",
+        "offset": -35,
+        "text": "做事向来稳妥，一要静心诵读揣摩便坐立难安"
+    },
+    {
+        "label": "听讲散漫",
+        "scene": "study",
+        "axis": "restraint",
+        "offset": -31,
+        "text": "干活时手脚利落，一坐进学堂听课便神思游离"
+    },
+    {
+        "label": "居职求变",
+        "scene": "career",
+        "axis": "openness",
+        "offset": 36,
+        "text": "居家向来守旧，一掌管差事便总想改换章程"
+    },
+    {
+        "label": "守职循例",
+        "scene": "career",
+        "axis": "openness",
+        "offset": -35,
+        "text": "私下想法颇多，真办起公事却只肯照旧例行文"
+    },
+    {
+        "label": "受托必忠",
+        "scene": "career",
+        "axis": "loyalty",
+        "offset": 40,
+        "text": "平日散漫难拘，一旦领了差使便绝不负所托"
+    },
+    {
+        "label": "趋利改门",
+        "scene": "career",
+        "axis": "loyalty",
+        "offset": -37,
+        "text": "私交尚算厚道，论及仕途前程却随时另投高枝"
+    },
+    {
+        "label": "临公谨肃",
+        "scene": "career",
+        "axis": "restraint",
+        "offset": 38,
+        "text": "私下随性放达，一进官署理事便言行格外克制"
+    },
+    {
+        "label": "居功自躁",
+        "scene": "career",
+        "axis": "restraint",
+        "offset": -34,
+        "text": "平时沉得住气，一在公事上小有起色便容易急躁失言"
+    },
+    {
+        "label": "仕途敢搏",
+        "scene": "career",
+        "axis": "risk",
+        "offset": 36,
+        "text": "日常瞻前顾后，碰上谋职争位反倒敢押上全部身家"
+    },
+    {
+        "label": "谋职求稳",
+        "scene": "career",
+        "axis": "risk",
+        "offset": -35,
+        "text": "平时颇有胆气，一到选差谋事却只挑最安稳的去处"
+    },
+    {
+        "label": "当政宽厚",
+        "scene": "career",
+        "axis": "mercy",
+        "offset": 33,
+        "text": "私下脾气硬朗，真管起底下人来反倒处处体恤留情"
+    },
+    {
+        "label": "理事严峻",
+        "scene": "career",
+        "axis": "mercy",
+        "offset": -39,
+        "text": "平时待人和善，一坐上理事主位便铁面不留情面"
+    },
+    {
+        "label": "离乡忘忌",
+        "scene": "travel",
+        "axis": "risk",
+        "offset": 35,
+        "text": "在家处处循规，一旦踏上远途反倒敢闯陌生险境"
+    },
+    {
+        "label": "客途好试",
+        "scene": "travel",
+        "axis": "risk",
+        "offset": 31,
+        "text": "平时谨小慎微，行在异乡道上却屡屡愿试生僻渡口与山路"
+    },
+    {
+        "label": "出门慎行",
+        "scene": "travel",
+        "axis": "risk",
+        "offset": -36,
+        "text": "在乡里颇为大胆，一离故土便步步提防不敢轻迈半步"
+    },
+    {
+        "label": "涉远畏难",
+        "scene": "travel",
+        "axis": "risk",
+        "offset": -32,
+        "text": "寻常不怕吃苦，只要听闻长途跋涉便先打了退堂鼓"
+    },
+    {
+        "label": "临变退缩",
+        "scene": "crisis",
+        "axis": "risk",
+        "offset": -38,
+        "text": "平时言语豪迈，真逢危局却最先寻路避让"
+    },
+    {
+        "label": "见险即避",
+        "scene": "crisis",
+        "axis": "risk",
+        "offset": -33,
+        "text": "日常并不胆小，一觉风声紧迫便宁舍利益也要脱身"
+    },
+    {
+        "label": "逢乱愈静",
+        "scene": "crisis",
+        "axis": "restraint",
+        "offset": 41,
+        "text": "平日极易动怒，真到了灾祸临头反倒冷静得异于常人"
+    },
+    {
+        "label": "遇急失措",
+        "scene": "crisis",
+        "axis": "restraint",
+        "offset": -37,
+        "text": "寻常条理分明，一碰上突发变故便手忙脚乱失了分寸"
+    },
+    {
+        "label": "患难恤人",
+        "scene": "crisis",
+        "axis": "mercy",
+        "offset": 34,
+        "text": "平时冷淡寡情，真遇灾荒动荡却反倒肯分粮相助"
+    }
+]

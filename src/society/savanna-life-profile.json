@@ -1,0 +1,63 @@
+{
+    "id": "phono-savanna",
+    "families": {
+        "craft": 2.4,
+        "herd": 1.9,
+        "shop": 1.45
+    },
+    "careers": {
+        "artisan": 2,
+        "merchant": 1.7,
+        "bard": 1.4
+    },
+    "labels": {
+        "poor": "草场杂工",
+        "farm": "旱原耕户",
+        "herd": "旷野牧家",
+        "boat": "大河渡户",
+        "craft": "锻工之家",
+        "shop": "集市货主",
+        "rich": "金盐大商",
+        "army": "盾矛武家",
+        "letters": "市册记家",
+        "faith": "祖灵祝家",
+        "house": "长老家族",
+        "noble": "大部王族"
+    },
+    "literacy": 0.95,
+    "mobility": 1.09,
+    "patron": "同龄伙伴",
+    "reading": "在集市帮人登记货物，学写不同地方的物名",
+    "training": "和同龄伙伴一起学辨材料、修补工具",
+    "service": "邀同辈合力为独居长者修整屋舍",
+    "legacy": "从家中积蓄里拨出一份，置办共用的工具",
+    "marriage": "双方亲族轮流设宴，同辈伙伴也来帮忙",
+    "labelRules": {
+        "house": {
+            "needs": "clan",
+            "fallback": "族中大户"
+        },
+        "noble": {
+            "needs": "pedigree",
+            "fallback": "部族名门"
+        },
+        "boat": {
+            "needs": "river",
+            "fallback": "舟户"
+        }
+    },
+    "lesson": {
+        "kind": "craft",
+        "text": "在同龄伙伴的炉边学看火色，终于能独自锻出耐用的工具",
+        "jobs": [
+            "craft",
+            "shop"
+        ]
+    },
+    "trainingWeights": {
+        "craft": 2.6,
+        "accounts": 1.8,
+        "herding": 1.35
+    },
+    "helpPreference": "artisan"
+}

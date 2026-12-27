@@ -1,0 +1,75 @@
+{
+    "id": "phono-celtic",
+    "families": {
+        "herd": 2.4,
+        "house": 1.9,
+        "letters": 1.45
+    },
+    "careers": {
+        "bard": 2,
+        "knight": 1.7,
+        "scholar": 1.4
+    },
+    "labels": {
+        "poor": "荒原帮工",
+        "farm": "丘坡农舍",
+        "herd": "高地牧族",
+        "boat": "峡湾舟户",
+        "craft": "纹饰巧匠",
+        "shop": "隘口货贩",
+        "rich": "盟市富商",
+        "army": "氏族护卫",
+        "letters": "吟游世家",
+        "faith": "石环祭家",
+        "house": "氏族首领之家",
+        "noble": "高地王族"
+    },
+    "literacy": 0.99,
+    "mobility": 1.05,
+    "patron": "寄养亲族",
+    "reading": "在诗师门下学习把长篇歌谣写成短章",
+    "training": "听长者背诵族谱和旧日盟誓",
+    "service": "在席间重述两家祖辈的旧约，平息了一场口角",
+    "legacy": "把家中留存的旧物分给亲支，托人传诵其来历",
+    "marriage": "两家以歌谣相答，追述祖辈的交往",
+    "labelRules": {
+        "shop": {
+            "needs": "city",
+            "fallback": "市集商户"
+        },
+        "house": {
+            "needs": "clan",
+            "fallback": "氏族大户"
+        },
+        "noble": {
+            "needs": "pedigree",
+            "fallback": "氏族名门"
+        },
+        "boat": {
+            "needs": "fjord",
+            "fallback": "舟户"
+        },
+        "farm": {
+            "needs": "hill",
+            "fallback": "耕作人家"
+        },
+        "herd": {
+            "needs": "highland",
+            "fallback": "牧户"
+        }
+    },
+    "lesson": {
+        "kind": "speech",
+        "text": "随诗师背诵各家旧约，学会了在宴席上把两家的分歧编成一段短歌",
+        "jobs": [
+            "letters",
+            "herd"
+        ]
+    },
+    "trainingWeights": {
+        "speech": 2.6,
+        "herding": 1.8,
+        "literacy": 1.35
+    },
+    "helpPreference": "youth"
+}

@@ -1,0 +1,194 @@
+[
+    {
+        "id": "poor",
+        "group": "labor",
+        "label": "贫困农户",
+        "weight": 17,
+        "tier": 1,
+        "resources": {
+            "wealth": 12,
+            "study": 9,
+            "network": 12,
+            "standing": 9
+        },
+        "job": "雇工",
+        "skill": "body",
+        "lesson": "帮家里挑水、收割，农闲时替人做短工"
+    },
+    {
+        "id": "farm",
+        "group": "labor",
+        "label": "自耕农户",
+        "weight": 27,
+        "tier": 2,
+        "resources": {
+            "wealth": 32,
+            "study": 19,
+            "network": 24,
+            "standing": 21
+        },
+        "job": "农人",
+        "skill": "manage",
+        "lesson": "跟长辈辨土色、留种，盘算一季的收成"
+    },
+    {
+        "id": "herd",
+        "group": "labor",
+        "label": "牧猎人家",
+        "weight": 10,
+        "tier": 2,
+        "resources": {
+            "wealth": 29,
+            "study": 18,
+            "network": 26,
+            "standing": 23
+        },
+        "job": "牧人",
+        "skill": "valor",
+        "lesson": "跟着家人辨认兽迹，照管牲畜"
+    },
+    {
+        "id": "boat",
+        "group": "labor",
+        "label": "渔船人家",
+        "weight": 5,
+        "tier": 2,
+        "resources": {
+            "wealth": 28,
+            "study": 20,
+            "network": 32,
+            "standing": 19
+        },
+        "job": "船工",
+        "skill": "body",
+        "lesson": "学习结网、掌舵和辨认水势"
+    },
+    {
+        "id": "craft",
+        "group": "craft",
+        "label": "城镇工匠",
+        "weight": 14,
+        "tier": 3,
+        "resources": {
+            "wealth": 43,
+            "study": 42,
+            "network": 37,
+            "standing": 31
+        },
+        "job": "手艺人",
+        "skill": "wit",
+        "lesson": "给家中长辈打下手，练习修整器具"
+    },
+    {
+        "id": "shop",
+        "group": "trade",
+        "label": "市井商户",
+        "weight": 10,
+        "tier": 3,
+        "resources": {
+            "wealth": 53,
+            "study": 40,
+            "network": 51,
+            "standing": 34
+        },
+        "job": "店主",
+        "skill": "manage",
+        "lesson": "在柜台边学认秤、还价和记账"
+    },
+    {
+        "id": "rich",
+        "group": "trade",
+        "label": "富商世家",
+        "weight": 2,
+        "tier": 4,
+        "resources": {
+            "wealth": 83,
+            "study": 61,
+            "network": 73,
+            "standing": 48
+        },
+        "job": "商行管事",
+        "skill": "social",
+        "lesson": "跟随长辈验货，同各地客商议价"
+    },
+    {
+        "id": "army",
+        "group": "labor",
+        "label": "军人世家",
+        "weight": 5,
+        "tier": 3,
+        "resources": {
+            "wealth": 41,
+            "study": 34,
+            "network": 51,
+            "standing": 38
+        },
+        "job": "护卫",
+        "skill": "valor",
+        "lesson": "跟家中长辈练习步法和兵器"
+    },
+    {
+        "id": "letters",
+        "group": "learned",
+        "label": "书香门第",
+        "weight": 5,
+        "tier": 3,
+        "resources": {
+            "wealth": 46,
+            "study": 80,
+            "network": 52,
+            "standing": 54
+        },
+        "job": "教师",
+        "skill": "learning",
+        "lesson": "跟长辈背诵旧篇，听人讲述历代兴亡"
+    },
+    {
+        "id": "faith",
+        "group": "learned",
+        "label": "祭礼之家",
+        "weight": 3,
+        "tier": 3,
+        "resources": {
+            "wealth": 35,
+            "study": 65,
+            "network": 47,
+            "standing": 43
+        },
+        "job": "祭礼助手",
+        "skill": "charm",
+        "lesson": "随家人熟悉节令、祭词与仪式"
+    },
+    {
+        "id": "house",
+        "group": "learned",
+        "label": "地方望族",
+        "weight": 2,
+        "tier": 4,
+        "resources": {
+            "wealth": 67,
+            "study": 71,
+            "network": 77,
+            "standing": 82
+        },
+        "job": "家业管事",
+        "skill": "strategy",
+        "lesson": "旁听族中议事，学习调解亲邻纠纷"
+    },
+    {
+        "id": "noble",
+        "group": "learned",
+        "label": "贵族家庭",
+        "weight": 0.6,
+        "tier": 5,
+        "resources": {
+            "wealth": 82,
+            "study": 80,
+            "network": 86,
+            "standing": 91
+        },
+        "job": "庄园管事",
+        "skill": "strategy",
+        "lesson": "随家中管事清点产业，学习待客礼仪"
+    }
+]

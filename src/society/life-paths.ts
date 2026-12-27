@@ -3,6 +3,10 @@
     'use strict';
     // range：一次远行偏好的地图距离（地图单位，约 35～40 公里）；cadence：两次行动之间的地球年
     const PATHS = [
+        { id: 'local', group: '乡里', icon: '家', label: '立足乡里', title: '乡里春秋', mode: 'walk', cadence: [4, 7],
+            blurb: '从家中所学谋生，在乡邻之间积累口碑，经历丰歉与家业兴衰。',
+            goal: '靠一门本领养家，给乡邻和后来人留下些有用的东西',
+            ranks: null, epithet: ['热心人', '乡贤', '一方名宿'], occupation: '乡民' },
         { id: 'official', group: '庙堂', icon: '仕', label: '入朝为官', title: '宦海浮沉', mode: 'carriage', serve: true, cadence: [2, 4],
             blurb: '赴京应选，从小吏做起；外放州县、内调中枢，随朝局起落。',
             goal: '入京应选，在宦海中一步步走向中枢；无论外放何方，都要留下几件被百姓记住的政绩',
@@ -72,19 +76,19 @@
         { id: 'adaptable', label: '随机应变', short: '机变' }
     ];
     // 随缘：按家境挑一个“会走动”的方向
-    const CLASS_WEIGHT: any = {
+    const CLASS_WEIGHT: Record<string, Record<string, number>> = {
         labor: { general: 3, mercenary: 3, rebel: 3, knight: 2, explorer: 3, wanderer: 2, pilgrim: 2, artisan: 1, missionary: 1, bard: 1, merchant: 1, physician: 1 },
         craft: { artisan: 5, merchant: 2, explorer: 2, general: 1, wanderer: 2, knight: 1, mercenary: 1, physician: 1, bard: 1, missionary: 1 },
         trade: { merchant: 6, envoy: 2, explorer: 2, wanderer: 2, official: 1, bard: 1, scholar: 1, mercenary: 1, knight: 1 },
         learned: { official: 5, scholar: 4, envoy: 3, physician: 2, missionary: 1, wanderer: 1, bard: 2, general: 1, pilgrim: 1 }
     };
-    function pick(familyClass: any, rnd: () => number, religion: number) {
-        const w = { ...(CLASS_WEIGHT[familyClass] || CLASS_WEIGHT.labor) };
+    function pick(familyClass: string, rnd: () => number, religion: number) {
+        const w = { ...(CLASS_WEIGHT[familyClass] || CLASS_WEIGHT['labor']) };
         if (religion >= 0) {
-            w.missionary = (w.missionary || 0) + 1.5;
-            w.pilgrim = (w.pilgrim || 0) + 1;
+            w['missionary'] = (w['missionary'] || 0) + 1.5;
+            w['pilgrim'] = (w['pilgrim'] || 0) + 1;
         }
-        const list: any = Object.entries(w), sum = list.reduce((s: number, [, v]: any) => s + v, 0);
+        const list = Object.entries(w), sum = list.reduce((s: number, [, v]) => s + v, 0);
         let x = rnd() * sum;
         for (const [id, v] of list) {
             x -= v;
@@ -94,7 +98,7 @@
         return list[0][0];
     }
     // 官职随效力国家的制度：按统治文化的族系取一套官阶（宰辅一级取文化库的首席大臣称谓），酋邦、游牧、神权、共和、起义军另有一套
-    const O = (official: any, general: any, envoy: any, physician: any) => ({ official, general, envoy, physician });
+    const O = (official: string[], general: string[], envoy: string[], physician: string[]) => ({ official, general, envoy, physician });
     const OFFICES: any = {
         sinitic: O(['书吏', '主簿', '县令', '郡守', '侍郎', '尚书', '宰辅'], ['士卒', '什长', '百夫长', '校尉', '偏将', '将军', '大将军'], ['随员', '副使', '正使', '大鸿胪'], ['郎中', '名医', '御医']),
         japanese: O(['书生', '目代', '郡司', '国司', '参议', '大纳言', '关白'], ['足轻', '足轻组头', '足轻大将', '侍大将', '部将', '家老', '征夷大将军'], ['随员', '副使', '遣使', '遣外大使'], ['町医', '名医', '典药头']),
@@ -111,6 +115,8 @@
         celtic: O(['书吏', '管家', '布里恩法官', '领主', '王室顾问', '首席法官', '王室总管'], ['战士', '扈从', '战团长', '领主', '战帅', '王室战帅', '大战帅'], ['随员', '信使', '使者', '大使'], ['草药医', '名医', '王室医师']),
         finnic: O(['书记', '村长', '百户长', '地方首领', '长老会成员', '大长老', '长老'], ['战士', '十人长', '百人长', '千人长', '督军', '统帅', '大统帅'], ['随员', '信使', '使者', '大使'], ['草药医', '名医', '王室医师']),
         arctic: O(['记事者', '营地长', '猎团长', '部落长老', '长老会成员', '大长老', '萨满'], ['猎手', '猎团头领', '战团头领', '部落战首', '大战首', '战酋', '大战酋'], ['随员', '信使', '使者', '远行使者'], ['草药医', '名医', '大巫医']),
+        savanna: O(['记事员', '市集管事', '村社长', '河市长', '贡赋官', '王庭顾问', '王庭总管'], ['战士', '猎队长', '卫队长', '战团长', '王庭卫队长', '战首', '联军统帅'], ['随员', '传令使', '使者', '王庭特使'], ['草药医', '医师', '王庭医师']),
+        cordillera: O(['传令员', '结绳记事员', '村社长', '谷地长官', '劳役总管', '分区总督', '大总管'], ['战士', '队长', '百人长', '山堡守将', '军团长', '统帅', '大统帅'], ['随员', '驿使', '使者', '王使'], ['草药医', '医师', '王室医师']),
         neutral: O(['书记员', '文书官', '地方官', '郡长', '副大臣', '大臣', '首席大臣'], ['士兵', '十夫长', '百夫长', '营长', '副将', '将军', '大将军'], ['随员', '副使', '正使', '首席大使'], ['医者', '名医', '宫廷医师'])
     };
     // 不同政体：酋邦、游牧、神权、共和、起义军（只替换文职与武职，宰辅一级仍可用文化库称谓）
@@ -146,7 +152,7 @@
     }
     const rankTitle = (path: any, rank: number, ctx: any) => { const L = ladderOf(path, ctx); if (!L || rank < 0)
         return null; return L[Math.min(rank, L.length - 1)]; };
-    function epithetOf(path: any, fame: number) { const d = BY[path]; if (!d)
+    function epithetOf(path: string, fame: number) { const d = BY[path]; if (!d)
         return null; return fame >= 16 ? d.epithet[2] : fame >= 8 ? d.epithet[1] : fame >= 4 ? d.epithet[0] : null; }
     G.LifePaths = { PATHS, BY, TEMPERAMENTS, CLASS_WEIGHT, pick, rankTitle, ladderOf, OFFICES, epithetOf };
 })(typeof self !== 'undefined' ? self : globalThis);

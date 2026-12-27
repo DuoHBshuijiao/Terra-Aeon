@@ -13,6 +13,12 @@ interface LifeTextWorld {
 }
 
 interface LifeTextResult {
+    partner?: string;
+    sourceId?: string;
+    decision?: string;
+    setback?: boolean;
+    transaction?: string;
+    wish?: string;
     text?: string;
     title?: string;
     world?: LifeTextWorld | null;
@@ -43,6 +49,7 @@ interface LifeTextResult {
 }
 
 interface LifeTextEvent {
+    id?: string;
     kind: string;
     place: { name: string };
     result?: LifeTextResult | null;
@@ -54,6 +61,13 @@ interface LifeTextPerson {
     endYear: number;
     version?: number;
     story?: { path?: string };
+    profile?: {
+        label: string;
+        traits?: { label: string; text: string }[];
+        contexts?: { label: string; text: string }[];
+        quirks?: { label: string; text: string }[];
+        obsessions?: { label: string; wish: string }[];
+    };
     events: LifeTextEvent[];
     relations: { id: string; name: string }[];
     birth: { place: { name: string }; cultureName: string; religionName: string };
@@ -68,6 +82,7 @@ interface LifeTextApi {
     categoryOf(event: LifeTextEvent): string;
     titleOf(event: LifeTextEvent): string;
     eventText(person: LifeTextPerson, event: LifeTextEvent): string;
+    sketch(person: LifeTextPerson, visible: LifeTextEvent[]): string;
     biography(person: LifeTextPerson, options?: { year?: number; full?: boolean }): string;
     dateText(person: LifeTextPerson, date: LifeTextDate): string;
 }
@@ -126,15 +141,49 @@ interface LifeTextScope {
             default: return `${r.reason || titles[e.kind] || e.kind}。`;
         }
     }
+    // 仅从已展示的事件取材，优先保留同一件事的前因和后果。
+    function sketch(p: LifeTextPerson, visible: LifeTextEvent[]): string {
+        if (!visible.some(e => e.kind === 'birth')) return '';
+        const home = p.profile?.label || G.Life!.CLASSES[p.familyClass || ''];
+        const name = p.name + '，生于' + p.birth.place.name + (home ? '，出身' + home : '');
+        const latest = visible.slice().reverse();
+        const role = latest.find(e => e.result?.occupation)?.result?.occupation;
+        const partner = visible.find(e => e.kind === 'partnership')?.result?.partner;
+        const spouse = partner && p.relations.find(r => r.id === partner)?.name;
+        const lines = [name + (role ? '，做过' + role : '') + '。' + (spouse ? '与' + spouse + '结为夫妻。' : '')];
+        const detail = (kind: 'trait' | 'quirk') => {
+            const label = visible.find(e => e.result?.[kind])?.result?.[kind];
+            const pool = kind === 'quirk' ? p.profile?.quirks : p.profile?.traits?.concat(p.profile.contexts || []);
+            return label ? pool?.find(item => item.label === label)?.text : undefined;
+        };
+        const habits = [detail('trait'), detail('quirk')].filter(Boolean);
+        if (habits.length) lines.push(habits.join('。') + '。');
+        const payoff = latest.find(e => e.result?.sourceId && e.result.text);
+        const earlier = payoff && visible.find(e => e.id === payoff.result?.sourceId);
+        const choice = latest.find(e => e.result?.decision === 'career' || e.result?.setback) ||
+            visible.find(e => e.result?.transaction || e.result?.decision === 'crisis') ||
+            latest.find(e => ['deed','battle','mission','trade','hardship','revolt','office','sight','faith'].includes(e.kind)) ||
+            visible.find(e => e.result?.decision) ||
+            visible.find(e => ['trial','child','displacement','service','injury','illness'].includes(e.kind));
+        for (const e of payoff ? [earlier, payoff] : [choice]) {
+            const sentence = e?.result?.text?.replace(/（[^（）]* → [^（）]*）$/, '');
+            if (sentence) lines.push((e?.date ? '第' + e.date.year + '年，' : '') + sentence);
+        }
+        if (visible.some(e => e.kind === 'aspiration')) {
+            const wish = p.profile?.obsessions?.find(o => !visible.some(e => e.result?.wish === o.label));
+            if (wish) lines.push('早年有个心愿，想' + wish.wish + '。');
+        }
+        return lines.join('\n');
+    }
     function biography(p: LifeTextPerson, { year = p.endYear + 11 / 12, full = false }: { year?: number; full?: boolean } = {}): string {
         const limit = full ? p.endYear + 11 / 12 : Math.min(year, p.endYear + 11 / 12), events = G.Life!.eventsAt(p, limit, full), displayYear = Math.floor(limit), month = Math.floor((limit - displayYear) * 12 + 1e-6) + 1;
         if (!events.some(e => e.kind === 'birth'))
             return `${p.name}在第 ${displayYear} 年第 ${month} 月尚未出生。`;
         const v3 = p.version === G.Life!.VERSION, path = v3 && G.LifePaths!.BY[(p.story as { path?: string }).path as string];
-        const intro = v3 ? `${p.name}，${p.speciesName}，${dateText(p, p.events[0].date as LifeTextDate)}生于${p.birth.place.name}，出身${p.birth.cultureName === '尚未形成文化' ? '当地' : p.birth.cultureName}的${G.Life!.CLASSES[p.familyClass as string]}，自幼信奉${p.birth.religionName}。一生所向：${(path as { label: string; goal: string }).label}——${(path as { label: string; goal: string }).goal}。`
+        const intro = v3 ? `${p.name}，${p.speciesName}，${dateText(p, p.events[0].date as LifeTextDate)}生于${p.birth.place.name}，出身${p.birth.cultureName === '尚未形成文化' ? '当地' : p.birth.cultureName}的${p.profile?.label || G.Life!.CLASSES[p.familyClass as string]}，自幼信奉${p.birth.religionName}。${events.some(e => e.kind === 'aspiration') ? '早年立志' + (path as { label: string }).label + '。' : ''}`
             : `${p.name}，${p.speciesName}，${dateText(p, p.events[0].date as LifeTextDate)}生于${p.birth.place.name}。出生家庭属于${p.birth.cultureName}，信仰为${p.birth.religionName}。这是固定世界历史中的传奇条件样本，个人经历与小范围声望为叙事推演。`;
         const death = events.find(e => e.kind === 'death'), tail = death ? `人生记录止于${dateText(p, death.date as LifeTextDate)}。` : `截至第 ${displayYear} 年${displayYear === p.endYear && month === 12 ? '' : '第 ' + month + ' 月'}仍在世${displayYear === p.endYear && month === 12 ? '，后续未推演' : '；仅展示截至这个月的经历'}。`;
         return [intro, ...events.filter(e => e.kind !== 'birth').map(e => `${dateText(p, e.date as LifeTextDate)}【${titleOf(e)}】${eventText(p, e)}${e.result?.world && !eventText(p, e).includes(e.result.world.text as string) ? `（时局：${e.result.world.text}）` : ''}`), tail].join('\n\n');
     }
-    G.LifeText = { titles, CATEGORY, CATEGORY_NAME, categoryOf, titleOf, eventText, biography, dateText };
+    G.LifeText = { titles, CATEGORY, CATEGORY_NAME, categoryOf, titleOf, eventText, sketch, biography, dateText };
 })(typeof self !== 'undefined' ? self : globalThis);
