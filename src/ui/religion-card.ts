@@ -109,7 +109,7 @@
         cs.sort((a, b) => b[0] - a[0]);
         return { html: `<p class="tl-rel-see">${X.esc(STRUCT_TXT[d.structure] || '')}：没有上级教区，各地${label}自治。${d.structure === 'monastic' ? '大寺院各传法脉，领有田产。' : ''}</p>` + (cs.length ? `<ol class="tl-rel-dio">${cs.slice(0, 10).map(([, i]) => `<li><b>${X.esc(X.cityName(i, y))}${label.split(' / ')[0]}</b><small>${X.esc((() => { const o = X.ownerAt(H.cities[i].r, y); return o >= 0 ? X.polName(X.countryOf(o, y), y) : '部族之地'; })())}</small></li>`).join('')}</ol>` : ''), n: 0 };
     }
-    function html(X: any, f: any, y: any) {
+    function html(X: any, f: number, y: number, expanded: ReadonlySet<string> = new Set()) {
         const H = X.H, F = H.religions[f], esc = X.esc, CH = H.church && H.church[f], d = F.doctrines;
         const sv = survey(X, f, y), born = y >= F.founded, gone = F.extinct != null && y >= F.extinct;
         const rlink = (g: any) => `<a class="tl-link" data-rel="${g}" title="看这个宗教">${esc((H.religions[g].symbol || '') + ' ' + H.religions[g].name)}</a>`;
@@ -123,7 +123,7 @@
             states.set(c, (states.get(c) || 0) + 1);
         }
         const faithful = [...states].filter(([c]) => stateRel(X, c, y) === f).sort((a, b) => b[1] - a[1]);
-        const plink = (p: any, n?: any) => `<a class="tl-link" data-focus="${p}" title="单独看这个国家">${esc(X.polName(p, y, n))}</a>`;
+        const plink = (p: number, n?: number) => `<button class="tl-link" data-focus="${p}" title="到国家查看">${esc(X.polName(p, y, n))}</button>`;
         // 信仰领袖与宗座
         let see = null, head = null;
         if (CH) {
@@ -152,11 +152,26 @@
         const docHtml = d ? `<dl class="tl-rel-doc">${HR().DOCTRINES.map((D: any) => { const changed = (F.diff || []).some((x: any) => x.kind === 'doctrine' && x.id === D.id); return `<div class="${changed ? 'chg' : ''}"><dt>${esc(D.label)}</dt><dd>${esc(optLabel(D.id, d[D.id]))}${changed ? '<small>改</small>' : ''}</dd></div>`; }).join('')}</dl>` : '<p class="tl-none">这个宗教来自旧存档，没有写教义；按旧规则推演（无异端、无宗座）。</p>';
         const tenets = (F.traits || []).map((t: any) => `<span class="${((F.diff || []).some((x: any) => x.kind === 'tenetAdd' && x.id === t.id)) ? 'new' : ''}">${esc(tenet(t.id))}</span>`).join('') || '<span class="none">无</span>';
         // 历代领袖
+        function more(k: string, n: number, limit: number): string {
+            if (n <= limit) return '';
+            const full = expanded.has(k);
+            return `<button class="tl-table-toggle" data-act="rel-more" data-table="${k}" aria-expanded="${full}">${full ? '收起全表' : '查看全部'} · 已展示 ${full ? n : limit} / ${n}</button>`;
+        }
         let headsHtml = '';
         if (CH) {
-            const L = CH.heads, cur = L.findIndex((h: any) => h === head);
-            const lo = Math.max(0, (cur >= 0 ? cur : L.filter((h: any) => h.from <= y).length) - 10), shown = L.slice(lo, lo + 18);
-            headsHtml = L.length ? `<ol class="tl-names">${lo > 0 ? `<li class="none">……更早还有 ${lo} 任</li>` : ''}${shown.map((h: any) => { const on = h === head; const seatC = h.seat > 0 ? bigCity(X, [h.seat], h.from) : -1; const k = L.indexOf(h); return `<li class="has-life ${on ? 'cur' : ''}" data-year="${h.from}" title="跳到即位那年"><b>${X.shortDate(h.from)}</b><span>${esc(h.name)}</span><small>${h.to === null ? '在位至今' : Math.max(1, Math.round(h.to - h.from)) + ' 年'}${h.polity !== undefined ? ' · ' + esc(X.polName(h.polity, h.from)) : seatC >= 0 ? ' · 驻 ' + esc(X.cityName(seatC, h.from)) : ''}</small><button class="tf-life-btn" data-plife="${k}" title="${h.polity !== undefined ? '看这位兼任君主的一生' : '生成这位' + esc(CH.headTitle) + '的一生'}">生平</button></li>`; }).join('')}${lo + 18 < L.length ? `<li class="none">……之后还有 ${L.length - lo - 18} 任</li>` : ''}</ol>` : '<p class="tl-none">名号一直虚悬。</p>';
+            interface Head { from: number; to: number | null; name: string; seat: number; polity?: number }
+            const list: Head[] = CH.heads, cur = list.indexOf(head);
+            const near = cur >= 0 ? cur : list.filter(h => h.from <= y).length;
+            const lo = expanded.has('heads') ? 0 : Math.max(0, Math.min(list.length - 18, near - 10));
+            const shown = expanded.has('heads') ? list : list.slice(lo, lo + 18);
+            headsHtml = list.length ? more('heads', list.length, 18) + `<ol class="tl-names">${shown.map((h, i) => {
+                const seat = h.seat > 0 ? bigCity(X, [h.seat], h.from) : -1;
+                const office = h.polity !== undefined ? ' · ' + esc(X.polName(h.polity, h.from)) : seat >= 0 ? ' · 驻 ' + esc(X.cityName(seat, h.from)) : '';
+                return `<li class="has-life ${h === head ? 'cur' : ''}" data-year="${h.from}">
+                    <button class="tl-link" data-year="${h.from}" title="跳到即位当月">${X.shortDate(h.from)}</button>
+                    <span>${esc(h.name)}</span><small>${h.to === null ? '在位至今' : '至 ' + X.shortDate(h.to)}${office}</small>
+                    <button class="tf-life-btn" data-plife="${lo + i}">${h.polity !== undefined ? '到国家查看生平' : '查看生平'}</button></li>`;
+            }).join('')}</ol>` : '<p class="tl-none">名号一直虚悬。</p>';
         }
         const dio = d && born && !gone ? dioceses(X, F, f, sv.regs, y, see) : null;
         // 异端与教派：同一源流里的所有分支
@@ -167,7 +182,10 @@
         const kidsHtml = kids.length ? `<ol class="tl-rel-kids">${kids.map(([g, i]: any) => `<li><b>${rlink(i)}<i class="${g.kind}">${KIND[g.kind] || '分支'}</i>${statusOf(i)}</b><small>${X.shortDate(g.founded)} · ${esc(diffText(g).join('；') || '另立门户')}</small></li>`).join('')}</ol>` : '<p class="tl-none">迄今没有分出教派或异端。</p>';
         // 编年
         const evs = H.events.filter((e: any) => FAITH_EVENTS.has(e.kind) && (e.religion === f || e.religion2 === f) && e.text);
-        const evHtml = evs.length ? `<ol class="tl-names tl-dj-evs">${evs.slice(-40).map((e: any, j: any, A: any) => `<li class="${e.time <= y && (j + 1 >= A.length || A[j + 1].time > y) ? 'cur' : ''}" data-year="${e.time}"><b>${X.shortDate(e.time)}</b><span>${esc(X.unpre(e.text))}</span></li>`).join('')}${evs.length > 40 ? `<li class="none">……更早还有 ${evs.length - 40} 件</li>` : ''}</ol>` : '<p class="tl-none">没有记录。</p>';
+        const chronicle: { time: number; text: string }[] = expanded.has('chronicle') ? evs : evs.slice(-40);
+        const evHtml = evs.length ? more('chronicle', evs.length, 40) + `<ol class="tl-names tl-dj-evs">${chronicle.map((e, j, a) =>
+            `<li class="${e.time <= y && (j + 1 >= a.length || a[j + 1].time > y) ? 'cur' : ''}" data-year="${e.time}">
+            <button class="tl-link" data-year="${e.time}">${X.shortDate(e.time)}</button><span>${esc(X.unpre(e.text))}</span></li>`).join('')}</ol>` : '<p class="tl-none">没有记录。</p>';
         const now = !born ? `尚未创立（${X.dateLabel(F.founded)}）` : gone ? `${F.kind === 'heresy' ? '已湮灭' : '已断绝'}（${X.dateLabel(F.extinct)}）` : `信众 ${sv.regs.length} 地 · 占人居之地 ${sv.share > 0 && sv.share < 0.001 ? '不足 0.1' : (sv.share * 100).toFixed(sv.share >= 0.1 ? 0 : 1)}%`;
         const eyebrow = `${KIND[F.kind] || '宗教'} · ${RTYPE[F.type] || ''}${d ? ' · ' + (STRUCT_TXT[d.structure] || '') : ''}`;
         return `<button class="tl-icon tl-city-x" data-act="x" title="关闭（Esc）"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
@@ -178,7 +196,7 @@
         ${F.holy && F.kind === 'root' ? `<div><dt>圣地</dt><dd>${esc(F.holy)}${origin >= 0 ? `（${esc(X.cityName(origin, y))}）` : ''}${F.relic ? ' · 圣物 ' + esc(F.relic) : ''}</dd></div>` : ''}
         ${d && d.head !== 'none' ? `<div><dt>信仰领袖</dt><dd>${CH ? (head && born && !gone ? `${esc(CH.headTitle)} <b>${esc(head.name)}</b>${head.polity !== undefined ? ' · ' + plink(head.polity) + '君主兼任' : ''} <button class="tf-life-btn tl-plife-now" data-plife="${CH.heads.indexOf(head)}">生平</button>` : `${esc(CH.headTitle)}之位虚悬`) : '—'}</dd></div>` : d ? `<div><dt>信仰领袖</dt><dd>无（${esc(optLabel('structure', d.structure))}）</dd></div>` : ''}
         ${see && see.seat > 0 && d.head === 'spiritual' ? `<div><dt>宗座所在</dt><dd>${esc(see.city || '—')}${see.exile ? ' <small class="mute">流亡中</small>' : ''}</dd></div>` : ''}
-        ${born && !gone ? `<div><dt>奉为国教</dt><dd>${faithful.length ? faithful.slice(0, 6).map(([c, n]) => plink(c, n)).join('、') + (faithful.length > 6 ? ` 等 ${faithful.length} 国` : '') : '<span class="mute">没有国家奉为国教</span>'}</dd></div>` : ''}</dl>
+        ${born && !gone ? `<div><dt>奉为国教</dt><dd>${faithful.length ? more('countries', faithful.length, 6) + (expanded.has('countries') ? faithful : faithful.slice(0, 6)).map(([c, n]) => plink(c, n)).join('、') : '<span class="mute">没有国家奉为国教</span>'}</dd></div>` : ''}</dl>
       ${CH ? '<div class="tf-life tl-pontiff-life" id="tlPontiffLife" hidden></div>' : ''}
       <h4 class="tl-sub">教义<small>${d ? (F.diff && F.diff.length ? `改写 ${F.diff.length} 处` : '9 类') : '旧规则'}</small></h4>${docHtml}<div class="tchips tl-rel-tenets">${tenets}</div>
       ${CH ? `<h4 class="tl-sub">历代${esc(CH.headTitle)}<small>${CH.heads.length} 任</small></h4>${headsHtml}` : ''}

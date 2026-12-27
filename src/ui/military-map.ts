@@ -25,7 +25,27 @@
     const indexes = new WeakMap<object, CampaignCalendar>();
     const paths = new WeakMap<object, MarchPath>();
     const PAGE = 12, month = (t: number) => Math.floor(t * 12 + 1e-7);
-    let view = 'here', log: any = { q: '', sort: 'recent', big: false, page: 0, open: null }, app: any, panel: any, world: any = null, time: any = null, enabled = true, revision = 0, drawn: any[] = [], selection: any = null, selected: any = null, page = 0, frame: any = null, animation: any = null, raf = 0;
+    interface WarEntry {
+        id: string;
+        startTime: number;
+        resultTime: number;
+        endTime: number;
+        attacker: number;
+        defender: number;
+        target: number;
+        status: string;
+        battle?: object;
+        siege?: { outcome: string };
+        route?: { points: number[][] };
+        allies?: { attacker: { p: number }[]; defender: { p: number }[] };
+    }
+    interface WarArea { x: number; y: number; width: number; height: number; wrap: number }
+    const initialLog = (country = -1) => ({
+        q: '', sort: 'recent', big: false, page: 0, open: '', country,
+        period: 'now', role: 'all', stage: 'all', from: '', to: '', area: null as WarArea | null,
+        more: country >= 0,
+    });
+    let view = 'here', log = initialLog(), app: any, panel: any, world: any = null, time: any = null, enabled = true, revision = 0, drawn: any[] = [], selection: any = null, selected: any = null, page = 0, frame: any = null, animation: any = null, raf = 0;
     // 按年压缩倒排索引。只筛选所查月份，不为数万个月分别分配战役数组。
     function rows(H: { E: number; military?: { campaigns: CampaignSpan[] } }, t: number): CampaignSpan[] {
         const list = H.military?.campaigns;
@@ -58,7 +78,7 @@
         }
         return result;
     }
-    let searchTimer: any;
+    let searchTimer = 0;
     function init(a: any) {
         app = a;
         panel = document.createElement('section');
@@ -70,10 +90,29 @@
         panel.addEventListener('click', (e: any) => {
             if (e.target.closest('[data-military-close]'))
                 return hide();
+            if (e.target.closest('[data-mreset]')) {
+                log = initialLog();
+                renderPanel();
+                panel.scrollTop = 0;
+                return;
+            }
+            if (e.target.closest('[data-mcountry]') && log.country >= 0) {
+                const country = log.country;
+                hide();
+                G.Timeline.pause();
+                G.Timeline.setFocus(country, false);
+                const box = document.getElementById('tlMilitary');
+                const fold = box?.closest('details');
+                if (fold) fold.open = true;
+                requestAnimationFrame(() => box?.querySelector<HTMLButtonElement>('[data-act=war-log]')?.focus());
+                return;
+            }
             const tab = e.target.closest('[data-mtab]');
             if (tab) {
                 view = tab.dataset.mtab;
                 log.page = 0;
+                log.open = '';
+                page = 0;
                 renderPanel();
                 panel.scrollTop = 0;
                 return;
@@ -83,13 +122,15 @@
                 const list = currentList(), n = Math.max(1, Math.ceil(list.length / PAGE));
                 if (view === 'history') {
                     log.page = Math.max(0, Math.min(n - 1, log.page + Number(nav.dataset.militaryPage)));
+                    log.open = '';
                 }
                 else {
                     page = Math.max(0, Math.min(n - 1, page + Number(nav.dataset.militaryPage)));
                     selected = list[page * PAGE] || selected;
                 }
                 renderPanel();
-                panel.scrollTop = 0;
+                if (view === 'history') focusRow();
+                else panel.scrollTop = 0;
                 revision++;
                 app.map.drawDynamic();
                 return;
@@ -100,7 +141,7 @@
                 if (c) {
                     selected = c;
                     G.Timeline?.pause();
-                    G.Timeline?.setYear(Math.min(c.resultTime, c.endTime));
+                    G.Timeline?.setYear(resolved(c) ? Math.min(c.resultTime, c.endTime) : c.startTime);
                     fly(c);
                     renderPanel();
                 }
@@ -108,9 +149,10 @@
             }
             const row = e.target.closest('[data-mrow]');
             if (row) {
-                log.open = log.open === row.dataset.mrow ? null : row.dataset.mrow;
+                log.open = log.open === row.dataset.mrow ? '' : row.dataset.mrow;
                 selected = world.military.campaigns.find((x: any) => x.id === log.open) || selected;
                 renderPanel();
+                focusRow(row.dataset.mrow);
                 revision++;
                 app.map.drawDynamic();
                 return;
@@ -126,25 +168,50 @@
                 app.map.drawDynamic();
             }
         });
-        panel.addEventListener('input', (e: any) => { if (e.target.id === 'mlQ') {
-            log.q = e.target.value.trim();
+        panel.addEventListener('toggle', (e: Event) => {
+            if (e.target instanceof HTMLDetailsElement && e.target.id === 'mlMore' && e.target.isConnected) log.more = e.target.open;
+        }, true);
+        panel.addEventListener('input', (e: Event) => {
+            const node = e.target;
+            if (!(node instanceof HTMLInputElement) || (e instanceof InputEvent && e.isComposing)) return;
+            if (node.id === 'mlQ') log.q = node.value;
+            else if (node.id === 'mlFrom') log.from = node.value.trim();
+            else if (node.id === 'mlTo') log.to = node.value.trim();
+            else return;
             log.page = 0;
+            log.open = '';
             clearTimeout(searchTimer);
-            searchTimer = setTimeout(() => { renderPanel(); const q = panel.querySelector('#mlQ'); if (q) {
-                q.focus();
-                q.setSelectionRange(q.value.length, q.value.length);
-            } }, 220);
-        } });
-        panel.addEventListener('change', (e: any) => { if (e.target.id === 'mlSort') {
-            log.sort = e.target.value;
+            searchTimer = window.setTimeout(() => {
+                if (!panel.hidden && view === 'history' && node.isConnected) renderPanel();
+            }, 220);
+        });
+        panel.addEventListener('change', (e: Event) => {
+            const node = e.target;
+            if (node instanceof HTMLSelectElement) {
+                if (node.id === 'mlSort') log.sort = node.value;
+                else if (node.id === 'mlPeriod') log.period = node.value;
+                else if (node.id === 'mlRole') log.role = node.value;
+                else if (node.id === 'mlStage') log.stage = node.value;
+                else return;
+            } else if (node instanceof HTMLInputElement && node.id === 'mlBig') log.big = node.checked;
+            else if (node instanceof HTMLInputElement && node.id === 'mlMap') {
+                const map = app.map, [x, y] = map.toGrid(0, 0);
+                log.area = node.checked ? { x, y, width: map.vw / map.view.s, height: map.vh / map.view.s, wrap: map.W } : null;
+            } else return;
             log.page = 0;
+            log.open = '';
             renderPanel();
-        } if (e.target.id === 'mlBig') {
-            log.big = e.target.checked;
-            log.page = 0;
-            renderPanel();
-        } });
-        document.addEventListener('keydown', e => { if (e.key === 'Escape' && !panel.hidden) {
+        });
+        document.addEventListener('keydown', e => { if (e.key === 'Escape' && !panel.hidden && !e.defaultPrevented && !document.querySelector('dialog[open]')) {
+            if (view === 'history' && log.open) {
+                const id = log.open;
+                log.open = '';
+                renderPanel();
+                focusRow(id);
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                return;
+            }
             hide();
             e.preventDefault();
         } });
@@ -166,11 +233,11 @@
     }
     function stopAnimation() { animation = null; if (raf)
         cancelAnimationFrame(raf); raf = 0; }
-    function clear() { stopAnimation(); drawn = []; routes = []; occupied = null; selection = null; selected = null; page = 0; frame = null; if (panel)
+    function clear() { clearTimeout(searchTimer); stopAnimation(); drawn = []; routes = []; occupied = null; selection = null; selected = null; page = 0; frame = null; if (panel)
         panel.hidden = true; revision++; }
-    function hide() { selection = null; selected = null; log.open = null; if (panel)
+    function hide() { clearTimeout(searchTimer); selection = null; selected = null; log.open = ''; if (panel)
         panel.hidden = true; revision++; app?.map?.drawDynamic(); }
-    function reset() { world = null; time = null; enabled = true; clear(); }
+    function reset() { world = null; time = null; log = initialLog(); enabled = true; clear(); }
     function animate() { raf = 0; if (!animation)
         return; if (G.Timeline?.on === false) {
         stopAnimation();
@@ -220,54 +287,155 @@
         if (d)
             n += d.combat + d.disease + d.starvation;
     } return n; }
-    function historyList() {
-        const U = G.MilitaryUI, through = (month(time) + 1) / 12 - 1e-7, q = log.q;
-        let L = world.military.campaigns.filter((c: any) => c.battle && c.resultTime <= through && (!log.big || totalMob(c) >= 1e4));
-        if (q)
-            L = L.filter((c: any) => { const t = c.resultTime; return U.name(world, c.attacker, t).includes(q) || U.name(world, c.defender, t).includes(q) || U.title(world, c, t).includes(q); });
-        if (log.sort === 'recent')
-            L = L.sort((a: any, b: any) => b.resultTime - a.resultTime);
-        else if (log.sort === 'size')
-            L = L.slice().sort((a: any, b: any) => totalMob(b) - totalMob(a));
-        else if (log.sort === 'deaths')
-            L = L.slice().sort((a: any, b: any) => totalDead(b) - totalDead(a));
-        else if (log.sort === 'siege')
-            L = L.filter((c: any) => c.siege).sort((a: any, b: any) => b.resultTime - a.resultTime);
-        return L;
+    function focusRow(id?: string): void {
+        const rows = (panel as HTMLElement).querySelectorAll<HTMLButtonElement>('.ml-row');
+        const button = id ? Array.from(rows).find(b => b.dataset['mrow'] === id) : rows[0];
+        if (!button) return;
+        const offset = panel.querySelector('.mr-head')?.offsetHeight || 88;
+        panel.scrollTop += button.getBoundingClientRect().top - panel.getBoundingClientRect().top - offset - 6;
+        button.focus({ preventScroll: true });
+    }
+    function limitMonth(): number {
+        return log.period === 'full' ? world.E * 12 + 11 : month(time);
+    }
+    function resolved(c: WarEntry): boolean {
+        return Number.isFinite(c.resultTime) && month(c.resultTime) <= limitMonth();
+    }
+    function dateBound(raw: string, end: boolean): number {
+        if (!raw) return end ? Infinity : 0;
+        const m = raw.match(/^(\d+)(?:[.年\/-](\d{1,2})月?)?$/);
+        if (!m || (m[2] && (Number(m[2]) < 1 || Number(m[2]) > 12))) return NaN;
+        return Number(m[1]) * 12 + (m[2] ? Number(m[2]) - 1 : end ? 11 : 0);
+    }
+    function inArea(c: WarEntry, area: WarArea): boolean {
+        const point = c.route?.points?.at(-1);
+        if (!point) return false;
+        const [x, y] = point, dx = ((x - area.x) % area.wrap + area.wrap) % area.wrap;
+        return dx <= area.width && y >= area.y && y <= area.y + area.height;
+    }
+    function historyList(): WarEntry[] {
+        const U = G.MilitaryUI, through = limitMonth(), raw = log.q.trim();
+        const from = dateBound(log.from, false), to = dateBound(log.to, true);
+        if (!(from <= to)) return [];
+        const id = /^#\d+$/.test(raw) ? Number(raw.slice(1)) : log.country;
+        const q = /^#\d+$/.test(raw) ? '' : raw;
+        const list: WarEntry[] = world.military.campaigns.filter((c: WarEntry) => {
+            const start = month(c.startTime), done = resolved(c);
+            if (!c.battle || start > through || start < from || start > to) return false;
+            if ((log.stage === 'done' && !done) || (log.stage === 'active' && done)) return false;
+            if ((log.big && totalMob(c) < 1e4) || (log.sort === 'siege' && !c.siege)) return false;
+            if (log.area && !inArea(c, log.area)) return false;
+            const lead = (check: (p: number) => boolean) => check(c.attacker) || (c.defender >= 0 && check(c.defender));
+            const aid = (check: (p: number) => boolean) => c.allies?.attacker?.some(a => check(a.p)) || c.allies?.defender?.some(a => check(a.p));
+            const matches = (check: (p: number) => boolean) => (log.role !== 'aid' && lead(check)) || (log.role !== 'main' && aid(check));
+            if (log.country >= 0 && !matches(p => p === log.country)) return false;
+            if (id !== log.country && !matches(p => p === id)) return false;
+            if (q) {
+                const stamp = done ? c.resultTime : time;
+                const title = done ? U.title(world, c) : U.placeName(world, c.target, stamp, '边地');
+                if (!matches(p => U.name(world, p, stamp).includes(q) || world.polities[p]?.short?.includes(q)) &&
+                    (log.role !== 'all' || !title.includes(q))) return false;
+            } else if (id < 0 && log.role === 'aid' && !aid(() => true)) return false;
+            return true;
+        });
+        const recent = (a: WarEntry, b: WarEntry) => b.startTime - a.startTime;
+        if (log.sort === 'size') list.sort((a, b) => totalMob(b) - totalMob(a) || recent(a, b));
+        else if (log.sort === 'deaths') list.sort((a, b) => deathCount(b) - deathCount(a) || recent(a, b));
+        else list.sort(recent);
+        return list;
+    }
+    function deathCount(c: WarEntry): number {
+        return month(c.endTime) <= limitMonth() ? totalDead(c) : 0;
     }
     function currentList() { return view === 'here' ? (selection || []) : view === 'month' ? monthList() : historyList(); }
-    function logRow(c: any) {
-        const U = G.MilitaryUI, t = c.resultTime, won = c.status === 'won', open = log.open === c.id;
-        return `<li class="ml-item${open ? ' open' : ''}"><button class="ml-row" data-mrow="${c.id}"><time>${U.dateShort(t)}</time><span class="ml-main"><b>${esc(U.title(world, c, t))}</b><small><i style="background:${U.colorOf(world, c.attacker)}"></i>${esc(U.name(world, c.attacker, t))} <em>对</em> <i style="background:${U.colorOf(world, c.defender)}"></i>${esc(U.name(world, c.defender, t))}</small></span><span class="ml-num"><b>${U.short(totalMob(c))}</b><small>亡 ${U.short(totalDead(c))}</small></span><span class="ml-seal ${won ? 'win' : 'lose'}">${c.siege ? (won ? (c.siege.outcome === 'surrender' ? '降' : '克') : (c.siege.outcome === 'relieved' ? '解' : '退')) : (won ? '克' : '退')}</span></button>
-      ${open ? `<div class="ml-open">${U.campaign(world, c, { open: true, time })}<div class="tl-city-acts"><button data-mgo="${c.id}">跳到此战并定位</button></div></div>` : ''}</li>`;
+    function logRow(c: WarEntry): string {
+        const U = G.MilitaryUI, done = resolved(c), t = done ? c.resultTime : time;
+        const won = c.status === 'won', open = log.open === c.id, id = esc(c.id);
+        const title = done ? U.title(world, c) : U.placeName(world, c.target, t, '边地') + '战事';
+        const result = !done ? '战' : c.siege ? (won ? (c.siege.outcome === 'surrender' ? '降' : '克') : (c.siege.outcome === 'relieved' ? '解' : '退')) : (won ? '克' : '退');
+        const country = log.country >= 0 ? log.country : /^#\d+$/.test(log.q.trim()) ? Number(log.q.trim().slice(1)) : -1;
+        const side = country < 0 ? '' : c.attacker === country ? '主攻' : c.defender === country ? '主守' :
+            c.allies?.attacker?.some(a => a.p === country) ? '援攻' : '援守';
+        const support = (['attacker', 'defender'] as const).map(k => {
+            const allies = c.allies?.[k];
+            return allies?.length ? `<small>${k === 'attacker' ? '援攻' : '援守'} · ${allies.map(a => esc(U.name(world, a.p, t))).join('、')}</small>` : '';
+        }).join('');
+        const stamp = limitMonth() / 12;
+        return `<li class="ml-item${open ? ' open' : ''}"><button class="ml-row" data-mrow="${id}" aria-expanded="${open}">
+            <time>${U.dateShort(c.startTime)}<small>${done ? '至 ' + U.dateShort(c.resultTime) : '进行中'}</small></time>
+            <span class="ml-main"><b>${side ? side + ' · ' : ''}${esc(title)}</b><small><i style="background:${U.colorOf(world, c.attacker)}"></i>${esc(U.name(world, c.attacker, t))} <em>对</em> <i style="background:${U.colorOf(world, c.defender)}"></i>${esc(U.name(world, c.defender, t))}</small>${support}</span>
+            <span class="ml-num"><b>${U.short(totalMob(c))}</b><small>${month(c.endTime) <= limitMonth() ? '亡 ' + U.short(totalDead(c)) : '未结算'}</small></span>
+            <span class="ml-seal ${done ? won ? 'win' : 'lose' : ''}">${result}</span></button>
+            ${open ? `<div class="ml-open">${U.campaign(world, c, { open: true, time: stamp, perspective: country < 0 ? undefined : country })}<div class="tl-city-acts"><button data-mrow="${id}">收起并返回本行</button><button data-mgo="${id}">${done ? '定位决战月' : '定位开战月'}</button></div></div>` : ''}</li>`;
     }
-    const esc = (s: any) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' } as Record<string, string>)[c]);
+    function warFilters(): string {
+        const select = (id: string, label: string, value: string, options: string[][]) =>
+            `<select id="${id}" aria-label="${label}">${options.map(([k, text]) => `<option value="${k}"${value === k ? ' selected' : ''}>${text}</option>`).join('')}</select>`;
+        return `<div class="ml-filter">
+            ${select('mlPeriod', '时间范围', log.period, [['now','截至本月'],['full','全史（含后事）']])}
+            ${select('mlStage', '战役状态', log.stage, [['all','全部状态'],['active','进行中'],['done','已结束']])}
+            <input id="mlQ" type="search" aria-label="搜索国名、援军、战名或国家编号" placeholder="国名、援军、战名或 #编号" value="${esc(log.q)}" autocomplete="off">
+        </div><details id="mlMore"${log.more ? ' open' : ''}><summary>参战角色、日期与地图范围</summary>
+        <div class="ml-filter">
+            ${select('mlRole', '参战身份', log.role, [['all','主战与支援'],['main','仅主战'],['aid','仅支援']])}
+            ${select('mlSort', '排序与类型', log.sort, [['recent','最近开战'],['size','规模最大'],['deaths','伤亡最重'],['siege','只看攻守城']])}
+            <input type="text" id="mlFrom" aria-label="开战起始年月" placeholder="起年或 年.月" value="${esc(log.from)}">
+            <input type="text" id="mlTo" aria-label="开战结束年月" placeholder="止年或 年.月" value="${esc(log.to)}">
+            <label><input id="mlBig" type="checkbox"${log.big ? ' checked' : ''}>万人以上</label>
+            <label><input id="mlMap" type="checkbox"${log.area ? ' checked' : ''}>锁定当前视野</label>
+        </div><p class="ml-count">按开战月筛选，以胜负已定为结束。锁定视野后按行军终点筛选。伤亡仅含已收兵战役。</p></details>`;
+    }
+    const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' } as Record<string, string>)[c]);
     function renderPanel() {
         if (!world?.military)
             return;
+        clearTimeout(searchTimer);
         const scroll = panel.scrollTop, U = G.MilitaryUI;
+        const active = document.activeElement, keep = panel.contains(active) && (active instanceof HTMLInputElement || active instanceof HTMLSelectElement) ? active : null;
         if (view === 'here' && !selection?.length)
             view = 'month';
-        const list = currentList(), pg = view === 'history' ? log.page : page, n = Math.max(1, Math.ceil(list.length / PAGE)), slice = list.slice(pg * PAGE, (pg + 1) * PAGE);
+        const list = currentList(), n = Math.max(1, Math.ceil(list.length / PAGE));
+        const pg = Math.max(0, Math.min(n - 1, view === 'history' ? log.page : page));
+        if (view === 'history') log.page = pg;
+        else page = pg;
+        const slice = list.slice(pg * PAGE, (pg + 1) * PAGE);
+        if (view === 'history' && !slice.some((c: WarEntry) => c.id === log.open)) log.open = '';
         const month0 = monthList(), fighting = month0.filter((c: any) => BATTLE_PHASES.includes(U.atMonth(c, time)?.phase)).length;
         const tabs = `<nav class="ml-tabs">${selection?.length ? `<button data-mtab="here" class="${view === 'here' ? 'on' : ''}">此处<small>${selection.length}</small></button>` : ''}<button data-mtab="month" class="${view === 'month' ? 'on' : ''}">当月战斗<small>${month0.length}</small></button><button data-mtab="history" class="${view === 'history' ? 'on' : ''}">历代战役</button></nav>`;
-        let body = '';
+        let body = '', headline = U.date(time);
+        let info = `本月 ${month0.length} 场战役${fighting ? ' · ' + fighting + ' 场正在交战' : ''}`;
         if (view === 'history') {
-            const done = world.military.campaigns.filter((c: any) => c.battle && c.resultTime <= (month(time) + 1) / 12 - 1e-7), big = done.filter((c: any) => totalMob(c) >= 1e4).length, dead = done.reduce((s: any, c: any) => s + totalDead(c), 0);
-            body = `<div class="mr-sum ml-sum"><div><b>${done.length.toLocaleString('zh-CN')}</b><small>场交战</small></div><div><b>${big.toLocaleString('zh-CN')}</b><small>万人以上大战</small></div><div><b>${done.filter((c: any) => c.siege).length.toLocaleString('zh-CN')}</b><small>攻守城</small></div><div><b>${U.short(dead)}</b><small>累计阵亡与病饥</small></div></div>
-        <div class="ml-filter"><input id="mlQ" type="search" placeholder="搜国名或地名" value="${esc(log.q)}" autocomplete="off"><select id="mlSort"><option value="recent"${log.sort === 'recent' ? ' selected' : ''}>最近</option><option value="size"${log.sort === 'size' ? ' selected' : ''}>规模最大</option><option value="deaths"${log.sort === 'deaths' ? ' selected' : ''}>伤亡最重</option><option value="siege"${log.sort === 'siege' ? ' selected' : ''}>只看攻守城</option></select><label><input id="mlBig" type="checkbox"${log.big ? ' checked' : ''}>只看大战</label></div>
-        <p class="ml-count">${list.length.toLocaleString('zh-CN')} 条记录 · 截至${U.date(time)}</p>
-        <ol class="ml-list">${slice.map(logRow).join('') || '<li class="tf-none">没有符合条件的战役。</li>'}</ol>`;
+            const results: WarEntry[] = list, done = results.filter(resolved);
+            const big = results.filter(c => totalMob(c) >= 1e4).length, dead = results.reduce((s, c) => s + deathCount(c), 0);
+            const country = log.country < 0 ? '' : world.polities[log.country]?.short + ' #' + log.country;
+            const scope = [country, log.period === 'full' ? '全史' : '截至' + U.date(time), log.q.trim(),
+                log.role === 'main' ? '主战' : log.role === 'aid' ? '支援' : '',
+                log.stage === 'done' ? '已结束' : log.stage === 'active' ? '进行中' : '',
+                log.from || log.to ? (log.from || '起初') + '–' + (log.to || '至今') : '',
+                log.big ? '万人以上' : '', log.sort === 'siege' ? '攻守城' : '', log.area ? '已锁定视野' : ''].filter(Boolean);
+            headline = `历代战役 · ${list.length.toLocaleString('zh-CN')} 场`;
+            info = esc(scope.join(' · '));
+            const invalid = !(dateBound(log.from, false) <= dateBound(log.to, true));
+            body = `<div class="mr-sum ml-sum"><div><b>${done.length.toLocaleString('zh-CN')}</b><small>已结束</small></div><div><b>${big.toLocaleString('zh-CN')}</b><small>万人以上</small></div><div><b>${results.filter(c => c.siege).length.toLocaleString('zh-CN')}</b><small>攻守城</small></div><div><b>${U.short(dead)}</b><small>战病饥亡</small></div></div>
+                ${warFilters()}
+                <div class="tl-city-acts ml-tools">${country ? '<button data-mcountry>返回本国战史</button>' : ''}<button data-mreset>清除全部筛选</button></div>
+                <ol class="ml-list">${slice.map(logRow).join('') || `<li class="tf-none" role="status">${invalid ? '请输入年份或年.月，月份为 1 至 12，起点不得晚于终点。' : '没有符合条件的战役。'}</li>`}</ol>`;
         }
         else {
             body = `<div class="military-body">${slice.map((c: any) => U.campaign(world, c, { open: c === selected, time })).join('') || '<p class="tf-none">这个月没有交战。可以切到“历代战役”查看过去的战斗。</p>'}</div>`;
         }
         const pager = list.length > PAGE ? `<div class="tl-city-acts mr-pager"><button data-military-page="-1"${pg === 0 ? ' disabled' : ''}>上一页</button><span>${pg + 1} / ${n}</span><button data-military-page="1"${pg + 1 >= n ? ' disabled' : ''}>下一页</button></div>` : '';
         panel.innerHTML = `<button class="tl-icon tl-city-x" data-military-close aria-label="关闭战事簿"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
-      <header class="tf-head mr-head"><p class="tf-eyebrow"><i></i>战事簿</p><h3>${U.date(time)}</h3><p class="tf-sub">本月 ${month0.length} 场战役${fighting ? ` · ${fighting} 场正在交战` : ''}</p></header>${tabs}${body}${pager}
+      <header class="tf-head mr-head"><p class="tf-eyebrow"><i></i>战事簿</p><h3>${headline}</h3><p class="tf-sub" role="status">${info}</p></header>${tabs}${body}${pager}
       ${selected && view !== 'history' ? `<footer class="tl-city-acts tf-acts"><button class="pri" data-military-fly>定位所选战役</button></footer>` : ''}`;
         panel.hidden = false;
         panel.scrollTop = scroll;
+        if (keep && view === 'history') {
+            const target = document.getElementById(keep.id);
+            target?.focus({ preventScroll: true });
+            if (target instanceof HTMLInputElement && keep instanceof HTMLInputElement && keep.selectionStart != null)
+                target.setSelectionRange(keep.selectionStart, keep.selectionEnd);
+        }
     }
     function openCampaign(id: string) {
         if (G.Timeline?.data)
@@ -294,9 +462,8 @@
             return;
         }
         view = 'history';
-        log.q = '';
-        log.sort = 'recent';
-        log.big = false;
+        log = initialLog();
+        if (month(c.startTime) > month(time)) log.period = 'full';
         log.open = id;
         selected = c;
         const L = historyList(), k = L.indexOf(c);
@@ -304,25 +471,32 @@
         renderPanel();
         revision++;
         app.map.drawDynamic();
-        requestAnimationFrame(() => { const row = panel.querySelector('.ml-item.open'); if (row)
-            panel.scrollTop = row.offsetTop - 80; });
+        requestAnimationFrame(() => { if (!panel.hidden && log.open === id) focusRow(id); });
     }
-    function openLog(tab = 'month') {
+    function openLog(tab = 'month', country = -1) {
         if (G.Timeline?.data) world = G.Timeline.data;
         if (!world?.military) return;
         G.Timeline?.clearDetails();
         G.Person?.hide();
         G.City?.close();
+        log = initialLog(country);
         view = tab;
+        time = G.Timeline.year;
         selection = null;
         renderPanel();
         panel.scrollTop = 0;
     }
+    function markerAt(sx: number, sy: number) {
+        if (!enabled) return null;
+        for (let i = drawn.length-1; i>=0; i--) {
+            const m = drawn[i];
+            if (m.box ? sx>=m.box[0] && sx<=m.box[2] && sy>=m.box[1] && sy<=m.box[3]
+                : Math.hypot(sx-m.x,sy-m.y)<=m.r) return m;
+        }
+        return null;
+    }
     function hit(sx: number, sy: number) {
-        if (!enabled) return false;
-        const marker = (drawn as any).findLast((m: any) => m.box
-            ? sx >= m.box[0] && sx <= m.box[2] && sy >= m.box[1] && sy <= m.box[3]
-            : Math.hypot(sx - m.x, sy - m.y) <= m.r);
+        const marker = markerAt(sx,sy);
         if (!marker) return false;
         G.Timeline?.pause();
         G.Timeline?.clearDetails();
@@ -661,5 +835,5 @@
         for (const note of notes.reverse()) caption(note);
         c.restore();
     }
-    G.MilitaryMap = { openLog, openCampaign, get open() { return !!panel && !panel.hidden; }, init, layout, draw, hit, onTime, reset, hide, setEnabled, get enabled() { return enabled; }, get revision() { return revision; } };
+    G.MilitaryMap = { openLog, openCampaign, get open() { return !!panel && !panel.hidden; }, init, layout, draw, hit, hasHit: (sx:number,sy:number) => !!markerAt(sx,sy), onTime, reset, hide, setEnabled, get enabled() { return enabled; }, get revision() { return revision; } };
 })(window);

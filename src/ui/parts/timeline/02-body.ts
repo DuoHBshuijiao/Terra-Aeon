@@ -16,7 +16,7 @@
     function closeDj() { if (!djCard)
         return; djCard = null; djPath = null; djMemo = null; tlDollar('tlDj').hidden = true; dirty = true; }
     // ---------- 宗教卡：历史、现状、教义、信仰领袖、教区、异端 ----------
-    function openRel(f: any) {
+    function openRel(f: number, expanded: Set<string> = new Set()) {
         if (!H || !H.religions[f])
             return closeRel();
         G.Person?.hide();
@@ -26,7 +26,7 @@
         closeDj();
         if (focusP >= 0)
             clearFocus();
-        relCard = { f };
+        relCard = { f, expanded };
         dirty = true;
         renderRelCard();
         renderLegendTl();
@@ -44,7 +44,7 @@
         }
         const F = H.religions[relCard.f];
         el.style.setProperty('--dj', relColor(relCard.f).join(','));
-        el.innerHTML = G.ReligionCard.html(relCtx(), relCard.f, year);
+        el.innerHTML = G.ReligionCard.html(relCtx(), relCard.f, year, relCard.expanded);
         if (!foldOpen.has('rel:_init')) {
             foldOpen.add('rel:_init');
             foldOpen.add('rel:教义');
@@ -58,6 +58,36 @@
         void F;
         renderPontiffLife();
     }
+    function countryReturnTl(label: string, restore: () => void): void {
+        const actions = document.querySelector('#tlFocus > .tf-acts');
+        if (!actions) return;
+        const back = document.createElement('button');
+        back.className = 'tl-context-back';
+        back.textContent = label;
+        back.onclick = () => { setPlaying(false); restore(); };
+        actions.prepend(back);
+    }
+    function leaveReligionTl(p: number, selector: string): void {
+        const f = relCard.f, expanded = relCard.expanded, at = year, previous = layer;
+        const top = tlDollar('tlRel').scrollTop;
+        setPlaying(false);
+        closeRel();
+        G.Timeline.setLayer('state');
+        setFocus(p);
+        countryReturnTl('返回宗教 · ' + shortDate(at), () => {
+            clearFocus();
+            G.Timeline.setLayer(previous);
+            jumpToTimeTl(at);
+            openRel(f, expanded);
+            const panel = tlDollar('tlRel') as HTMLElement;
+            const entry = panel.querySelector<HTMLElement>(selector);
+            const fold = entry?.closest('details');
+            if (fold) fold.open = true;
+            panel.scrollTop = top;
+            entry?.focus({ preventScroll: true });
+            entry?.scrollIntoView({ block: 'nearest' });
+        });
+    }
     // 宗座的一生：属灵领袖在宗教卡里展开；由君主兼任的世俗领袖，转到那个国家看这位君主的一生
     let plifeMemo: any = null;
     function togglePontiffLife(k: number) {
@@ -68,17 +98,13 @@
         if (hd.polity !== undefined) {
             const p = hd.polity, R = H.polities[p].rulers || [];
             let i = -1;
-            for (let j: any = 0; j < R.length; j++) {
+            for (let j = 0; j < R.length; j++) {
                 if (R[j][0] <= hd.from + 1e-6)
                     i = j;
                 else
                     break;
             }
-            closeRel();
-            const lb: any = document.querySelector('#tlLayer [data-l=state]');
-            if (lb)
-                lb.click();
-            setFocus(p);
+            leaveReligionTl(p, `.has-life [data-plife="${k}"]`);
             if (i < 0)
                 return;
             showRulerLife(i);
@@ -200,7 +226,7 @@
                 s0 = a;
         } return s0; })();
         el.style.setProperty('--dj', (X.color || [180, 170, 150]).join(','));
-        el.innerHTML = `<button class="tl-icon tl-city-x" data-act="x" title="关闭（Esc）"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+        el.innerHTML = `<button class="tl-icon tl-city-x" data-act="x" aria-label="关闭地区详情" title="关闭（Esc）"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
       <p class="tl-city-eyebrow"><i class="tl-dj-sw"></i>${kind}</p><h3>${escTl(titleNow)}${!live ? `<small>${y < X.created ? '尚未创立' : '已消亡'}</small>` : hd < 0 ? '<small>空缺</small>' : ''}</h3>${titleNow !== rootName ? `<p class="tl-now">本名 ${escTl(rootName)}</p>` : ''}
       <dl><div><dt>${dateLabel(y)}</dt><dd>${live ? `法理之地 ${dir.length} 片${heir.length ? ` · 连同承继帝国 ${all.length} 片` : ''}` : y < X.created ? `${dateLabel(X.created)}创立` : `${dateLabel(gone)}消亡`}</dd></div>
         <div><dt>持有</dt><dd>${live ? (hd >= 0 ? plink(hd, y) + (tot > 0 ? `<small class="mute"> · 实控 ${pct(held, tot)}</small>` : '') : `空缺${vacSince !== null ? `<small class="mute"> · ${shortDate(vacSince)}起</small>` : ''}`) : '—'}</dd></div>
@@ -228,7 +254,14 @@
     }
     // ---------- 城市 ----------
     function popAt(i: any, y: any) { return populationSample(H.cityPop, i, y); }
-    const alive = (c: any, y: any) => y >= c.founded && !(c.ruined && y >= c.ruined);
+    function personActionTl(start: number, stop?: number | null): string {
+        const first = monthIndex(start), last = stop == null ? monthIndex(H.E)+11 : monthIndex(stop)-1;
+        if (last < first) return '';
+        const at = Math.max(first, Math.min(monthIndex(year),last)) / 12;
+        const label = at === year ? '生成人物' : (at < year ? '回到' : '到') + shortDate(at) + '生成人物';
+        return `<button data-act="person" data-person-month="${at}">${label}</button>`;
+    }
+    const alive = (c: {founded:number;ruined?:number|null}, y: number) => y >= c.founded && !(c.ruined && y >= c.ruined);
     function orderAt(y: any) {
         if (cityOrder && cityOrderYear === y)
             return cityOrder;
@@ -569,35 +602,87 @@
         }
         c.textAlign = 'center';
     }
-    function click(sx: any, sy: any) {
-        if (!H)
-            return false;
-        if (G.MilitaryMap?.hit(sx, sy))
-            return true;
-        // 优先命中当年历史奇观与重大工程
+    type MapChoiceTl = { label:string; run:()=>void; preferred?:boolean };
+    function chooseAtTl(sx:number,sy:number,choices:MapChoiceTl[]) {
+        if (choices.length<2) return false;
+        setPlaying(false);
+        const dlg = document.createElement('dialog');
+        dlg.className = 'tl-targets';
+        dlg.setAttribute('aria-label','选择地图对象');
+        dlg.innerHTML = '<header><b>查看此处</b><button type="button" aria-label="取消选择">×</button></header>';
+        dlg.querySelector('button')!.onclick = () => dlg.close();
+        dlg.addEventListener('close',()=>dlg.remove(),{once:true});
+        dlg.addEventListener('keydown',event=>event.stopPropagation());
+        dlg.addEventListener('click',event=>{
+            const rect = dlg.getBoundingClientRect();
+            if (event.target===dlg && (event.clientX<rect.left || event.clientX>rect.right || event.clientY<rect.top || event.clientY>rect.bottom)) dlg.close();
+        });
+        for (const choice of choices.sort((a,b)=>Number(!!b.preferred)-Number(!!a.preferred))) {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.textContent = choice.label;
+            button.onclick = () => {
+                dlg.close();
+                if (tlOn && H) choice.run();
+            };
+            dlg.append(button);
+        }
+        document.body.append(dlg);
+        dlg.showModal();
+        const rect = tlApp.map.canvas?.getBoundingClientRect();
+        const x = sx+(rect?.left??0), y = sy+(rect?.top??0);
+        dlg.style.left = Math.max(12, Math.min(x+14,innerWidth-dlg.offsetWidth-12))+'px';
+        dlg.style.top = Math.max(64, Math.min(y-32,innerHeight-dlg.offsetHeight-82))+'px';
+        dlg.querySelector<HTMLButtonElement>(':scope > button')?.focus();
+        return true;
+    }
+    function click(sx:number, sy:number) {
+        if (!H) return false;
+        if (!tlDollar('tlRiver').hidden) toggleRiver(false);
+        if (!tlDollar('tlDrawer').hidden) toggleDrawer(false);
+        const choices: MapChoiceTl[] = [];
+        if (G.MilitaryMap?.hasHit?.(sx,sy)) choices.push({
+            label:'此处战役', preferred:layer==='army', run:()=>G.MilitaryMap.hit(sx,sy)
+        });
         for (const wd of wonderDots) {
-            if (Math.hypot(wd.x - sx, wd.y - sy) <= wd.r + 5) {
-                G.PoiUI && G.PoiUI.openWonder(tlApp, wd.w);
-                return true;
+            if (Math.hypot(wd.x-sx,wd.y-sy)<=wd.r+5) {
+                choices.push({label:'奇观 · '+wd.w.name,run:()=>G.PoiUI?.openWonder(tlApp,wd.w)});
+                break;
             }
         }
         if (tlWorkCache && G.PoiRender) {
             const mv = tlApp.map.view;
-            const hitW = G.PoiRender.hitWork(sx, sy, tlWorkCache, { W: tlApp.map.W, vx: mv.x, vy: mv.y, s: mv.s }, 9);
-            if (hitW) {
-                G.PoiUI && G.PoiUI.openWork(tlApp, hitW.work, hitW.seg);
-                return true;
+            const hitW = G.PoiRender.hitWork(sx,sy,tlWorkCache,{ W:tlApp.map.W,vx:mv.x,vy:mv.y,s:mv.s },9);
+            if (hitW) choices.push({label:'重大工程 · '+hitW.work.name,run:()=>G.PoiUI?.openWork(tlApp,hitW.work,hitW.seg)});
+        }
+        let best = -1, bd = Infinity;
+        if (showCities) for (const d of dots) {
+            const dd = Math.hypot(d.x-sx,d.y-sy);
+            if (dd<d.r+4 && dd<bd) {
+                bd=dd;
+                best=d.i;
             }
         }
-        let best: any = -1, bd: any = 1e9;
-        if (showCities)
-            for (const d of dots) {
-                const dd = Math.hypot(d.x - sx, d.y - sy);
-                if (dd < d.r + 4 && dd < bd) {
-                    bd = dd;
-                    best = d.i;
-                }
+        if (best>=0) choices.push({label:'城市 · '+cityName(best,year),run:()=>openCityPointTl(best)});
+        if (choices.length) {
+            const g = tlApp.map.toGrid(sx,sy);
+            const r = regionAtPoint(g[0],g[1]) || H.cities[best]?.r;
+            const owner = r ? ownerAt(r,year) : -1;
+            if (r && layer==='prov' && provAt(r,year)>=0)
+                choices.push({label:'省份 · '+provName(provAt(r,year),year),preferred:true,run:()=>openProv(r)});
+            if (r && layer==='dejure' && H.dejure) {
+                const t=G.HistoryDejure.topAt(H.dejure,r,year);
+                if (t>=0) choices.push({label:'法理头衔',preferred:true,run:()=>openDj(t)});
             }
+            if (r && layer==='religion') {
+                const f=religionAt(r,year,cultureAt(r,year,stageAt(r,year)));
+                if (f!=null && f>=0) choices.push({label:'宗教 · '+H.religions[f].name,preferred:true,run:()=>openRel(f)});
+            }
+            if (owner>=0) choices.push({label:'所属国 · '+polName0(owner,year,Math.max(1,ownedN[owner])),
+                preferred:FOCUS_LAYERS.has(layer)&&layer!=='prov'&&layer!=='army', run:()=>setFocus(owner,false)});
+            if (!chooseAtTl(sx,sy,choices)) choices[0].run();
+            return true;
+        }
         if (best < 0) {
             tlDollar('tlCity').hidden = true;
             cardCity = -1;
@@ -644,6 +729,25 @@
             tlApp.map.draw();
             return false;
         }
+        return false;
+    }
+    async function openPresentCityTl(idx:number): Promise<void> {
+        const world = tlApp?.data;
+        if (!world?.cities?.[idx] || world.info?.hasHistory === false) return;
+        const previous = H && hFor === world ? year : null;
+        await openTl();
+        if (!tlOn || !H || hFor !== world || tlApp.data !== world || deep()) return;
+        const best = H.cities.findIndex((c: {idx?:number}) => c.idx === idx);
+        if (best < 0) {
+            tlApp.toast('本城没有可对应的历史记录。');
+            return;
+        }
+        jumpToTimeTl(previous ?? endTime());
+        const c = H.cities[best];
+        openCityPointTl(best);
+        tlApp.map.flyTo(c.x,c.y,5);
+    }
+    function openCityPointTl(best:number) {
         G.Person?.hide();
         closeProv();
         closeDj();
@@ -771,10 +875,13 @@
         const civAt = (y: any) => { const p = ownerAt(c.r, y); return cultureDef(p >= 0 ? rulingCultureAt(H.polities[p], y) : cultureAt(c.r, y, stageAt(c.r, y))); };
         const fc = civAt(c.founded), kind = c.lost ? `古城 · ${H.ancient[c.ancient] ? H.ancient[c.ancient].name : ''}` : ({ port: '海港', 'island-port': '岛港', 'lake-port': '湖港', 'river-city': '河港', oasis: '绿洲', market: '集镇' } as Record<string, string>)[c.type] || '城市';
         const state = year < c.founded ? `尚未建城（${dateLabel(c.founded)}建城）` : c.ruined && year >= c.ruined ? `已是废墟（${dateLabel(c.ruined)}${escTl(c.cause)}）` : '城市存在';
-        const evs = H.events.filter((e: any) => e.city === i || (e.kind === 'plague' && e.r === c.r)).slice(0, 6);
+        interface LocalEvent { city?: number; kind: string; r?: number; time: number; text: string }
+        const evs: LocalEvent[] = H.events.filter((e: LocalEvent) => e.city === i || (e.kind === 'plague' && e.r === c.r));
+        const atCity = (at: number): string => `<button class="tl-link" data-act="city-month" data-year="${at}" title="定位当月城址并暂停">${shortDate(at)}</button>`;
         const absorbed = G.FortLifecycle.linked(H.forts || [], i, year, true);
-        el.innerHTML = `<button class="tl-icon tl-city-x" data-act="x" title="关闭"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+        el.innerHTML = `<button class="tl-icon tl-city-x" data-act="x" aria-label="关闭城市详情" title="关闭"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
       <p class="tl-city-eyebrow">${escTl(kind)}</p><h3>${escTl(cityName(i, Math.max(c.founded, Math.min(year, c.ruined ? c.ruined - 1 / 12 : endTime()))))}${c.ruined && year >= c.ruined ? '<small>遗址</small>' : ''}</h3>${(() => { const nm = cityName(i, Math.max(c.founded, Math.min(year, c.ruined ? c.ruined - 1 / 12 : endTime()))); return c.names && nm !== c.name ? `<p class="tl-now">${c.ruined ? '末名' : '今名'} ${escTl(c.name)}</p>` : ''; })()}
+      ${tlApp.data.cities?.[c.idx] ? '<p class="tl-now">返回现在后，实景与路线使用当代城市及路网。</p>' : ''}
       <dl><div><dt>${dateLabel(year)}</dt><dd>${state}</dd></div>${(() => { if (!c.r || !alive(c, year))
             return ''; const p = ownerAt(c.r, year); if (p < 0)
             return '<div><dt>归属</dt><dd>部族地带</dd></div>'; const country = countryOf(p, year), n = countAt(country, year); const cp = capAt(country, year); return `<div><dt>归属</dt><dd><a class="tl-link" data-focus="${country}" title="单独看这个国家">${escTl(polName(country, year, n))}</a>${isRebel(p, year) ? ' · ' + escTl(polName(p, year, 1)) + '控制' : cp && cp[1] === i ? ' · 都城' : ''}</dd></div>`; })()}<div><dt>建城</dt><dd>${dateLabel(c.founded)}${fc ? ' · ' + escTl(fc.name) : ''}</dd></div>
@@ -795,17 +902,31 @@
       ${absorbed.map(([fort, st]: any) => `<div><dt>旧关沿革</dt><dd>${escTl(tlApp.nameOf('fort:' + fort.id, fort.name))} · ${dateLabel(fort.year)}建造，${dateLabel(st.since)}并入已有聚落</dd></div>`).join('')}<div title="城市规模按独立城市模型估算"><dt>鼎盛</dt><dd>${dateLabel(c.peakYear)}</dd></div>${c.lost ? `<div><dt>结局</dt><dd>${dateLabel(c.ruined)}${escTl(c.cause)}</dd></div>` : ''}</dl>
       ${originHtmlTl(c)}
       ${c.names ? `<h4 class="tl-sub">名称沿革<small>${new Set(c.names.map((x: NameRecordTl) => x[1])).size} 个名字</small></h4>${namesHtml(c.names, c.ruined || H.E)}` : ''}
-      ${evs.length ? `<h4 class="tl-sub">城中大事<small>${evs.length} 件</small></h4><ul>${evs.map((e: any) => `<li><b>${shortDate(e.time)}</b>${escTl(unpre(e.text))}</li>`).join('')}</ul>` : ''}
+      ${evs.length ? `<h4 class="tl-sub">城中大事<small>本月 ${evs.filter(e => monthIndex(e.time) === monthIndex(year)).length} · 共 ${evs.length} 件</small></h4>
+      <p class="tl-none">已展示全部 ${evs.length} 件记录，含同地区疫灾。点日期定位城址。</p>
+      <ul class="tl-city-events">${evs.map(e => `<li class="${monthIndex(e.time) === monthIndex(year) ? 'cur' : ''}">${atCity(e.time)}${e.kind === 'plague' ? '本地区 · ' : ''}${escTl(unpre(e.text || ''))}</li>`).join('')}</ul>` : ''}
       ${(() => {
             if (!G.MilitaryUI || militaryStatus !== 'ready')
                 return '';
-            const L = G.MilitaryUI.siegesOf(H, i).filter((x: { startTime: number }) => x.startTime <= year + 1 / 12);
-            if (!L.length)
-                return '';
+            interface Siege { id: string; attacker: number; status: string; startTime: number; resultTime: number; siege: {
+                garrison: { total: number }; posture: string; outcome: string; relief: { n: number }
+            } }
             const MU = G.MilitaryUI;
-            return `<h4 class="tl-sub">攻守城<small>${L.length} 次</small></h4><ol class="tl-sieges">${L.slice(-6).reverse().map((x: any) => { const won = x.status === 'won', live = x.resultTime > year; return `<li data-siege="${escTl(x.id)}" title="查看战报"><b>${shortDate(x.startTime)}</b><span>${escTl(MU.name(H, x.attacker, x.startTime))} 攻 · 守军 ${MU.short(x.siege.garrison.total)}<small>${escTl(MU.POSTURE[x.siege.posture])}${x.siege.relief.n ? ' · 援军 ' + MU.short(x.siege.relief.n) : ''}</small></span><em class="${live ? 'live' : won ? 'win' : 'lose'}">${live ? '围城中' : escTl(MU.SIEGE_OUT[x.siege.outcome])}</em></li>`; }).join('')}</ol>`;
+            const all: Siege[] = MU.siegesOf(H, i);
+            if (!all.length) return '';
+            const present = monthIndex(year);
+            const active = all.filter(s => monthIndex(s.startTime) <= present && monthIndex(s.resultTime) >= present);
+            return `<h4 class="tl-sub">攻守城<small>本月 ${active.length} · 共 ${all.length} 次</small></h4>
+                <p class="tl-none">已展示全部 ${all.length} 次记录。点日期定位开战月，点战况查战报。</p>
+                <ol class="tl-sieges">${all.slice().sort((a, b) => b.startTime - a.startTime).map(x => {
+                    const future = monthIndex(x.startTime) > present, live = monthIndex(x.resultTime) > present;
+                    const result = future ? '未开始' : live ? '围城中' : escTl(MU.SIEGE_OUT[x.siege.outcome]);
+                    return `<li>${atCity(x.startTime)}<span>${escTl(MU.name(H, x.attacker, x.startTime))} 攻 · 守军 ${MU.short(x.siege.garrison.total)}
+                        <small>${escTl(MU.POSTURE[x.siege.posture])}${x.siege.relief.n && !live ? ' · 援军 ' + MU.short(x.siege.relief.n) : ''}</small></span>
+                        <button class="tl-link" data-siege="${escTl(x.id)}" title="查看战报">${result}</button></li>`;
+                }).join('')}</ol>`;
         })()}
-      <div class="tl-city-acts">${alive(c, year) ? '<button data-act="person">生成人物</button>' : ''}${absorbed.map(([fort]: any) => `<button data-act="fort" data-fort="${escTl(fort.id)}">查看旧关</button>`).join('')}<button data-act="found">跳到建城</button><button data-act="peak">跳到鼎盛</button>${c.ruined ? '<button data-act="ruin">跳到毁弃</button>' : ''}<button data-act="fly">放大</button></div>`;
+      <div class="tl-city-acts">${tlApp.data.cities?.[c.idx] ? '<button data-act="present">返回现在看实景</button>' : ''}${personActionTl(c.founded,c.ruined)}${absorbed.map(([fort]: any) => `<button data-act="fort" data-fort="${escTl(fort.id)}">查看旧关</button>`).join('')}<button data-act="found">跳到建城</button><button data-act="peak">跳到鼎盛</button>${c.ruined ? '<button data-act="ruin">跳到毁弃</button>' : ''}<button data-act="fly">放大</button></div>`;
         foldSubs(el, 'city');
         sheetIn(el, 'c' + i);
         vig(el, c.fort ? 'fort' : (c.ruined > 0 && year >= c.ruined) || !alive(c, year) ? 'ruin' : 'city');
@@ -865,7 +986,7 @@
         const { r, v, seq } = provCard, ab = (v: any) => { const a = H.provinces[v].abolished; return a !== null && a !== undefined ? a : null; };
         if (v < 0) {
             provPath = null;
-            el.innerHTML = `<button class="tl-icon tl-city-x" data-act="x" title="关闭"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button><p class="tl-city-eyebrow">省份</p><h3>未曾设省</h3><p class="tl-none">这片土地在整部历史上都没有编入过哪个省（部族地带、城邦或王国直辖）。</p>`;
+            el.innerHTML = `<button class="tl-icon tl-city-x" data-act="x" aria-label="关闭地方详情" title="关闭"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button><p class="tl-city-eyebrow">省份</p><h3>未曾设省</h3><p class="tl-none">这片土地在整部历史上都没有编入过哪个省（部族地带、城邦或王国直辖）。</p>`;
             sheetIn(el, 'p-none' + r);
             el.hidden = false;
             return;
@@ -918,7 +1039,7 @@
             own2.push([y, p]);
         }
         const nOld = new Set((X.names || [[0, X.name]]).map((x: any) => x[1])).size;
-        el.innerHTML = `<button class="tl-icon tl-city-x" data-act="x" title="关闭"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+        el.innerHTML = `<button class="tl-icon tl-city-x" data-act="x" aria-label="关闭地方详情" title="关闭"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
       <p class="tl-city-eyebrow">省份${own >= 0 ? ' · ' + escTl(nameWhen(own, year)) : ''}</p><h3>${escTl(nm)}${a1 !== null && year >= a1 ? '<small>已撤销</small>' : ''}</h3>${a1 === null && nm !== X.name ? `<p class="tl-now">今名 ${escTl(X.name)}</p>` : ''}
       <dl><div><dt>${dateLabel(year)}</dt><dd>${live ? `辖 ${regs.length} 块疆土` : year < a0 ? `尚未设置（${dateLabel(a0)}设）` : `已撤销（${dateLabel(a1)}）`}</dd></div>
         <div><dt>设立</dt><dd>${dateLabel(a0)} · ${escTl(NM_WHY[X.why === 'pop' ? 'splitPop' : X.kind] || '设置')}${firstName ? ' · ' + plink(first, a0) : ''}</dd></div>
@@ -930,7 +1051,7 @@
       <h4 class="tl-sub">名称沿革<small>${nOld > 1 ? nOld + ' 个名字' : '未曾改名'}</small></h4>${namesHtml(X.names || [[a0, X.name, X.kind, first]], end)}
       ${own2.length > 1 ? `<h4 class="tl-sub">历属<small>${own2.length} 次易主</small></h4><ol class="tl-names">${own2.slice(0, 14).map(([y, p]: any, k: any) => `<li class="${year >= y && year < (k + 1 < own2.length ? own2[k + 1][0] : end) ? 'cur' : ''}" data-year="${y}"><b>${shortDate(y)}</b><span>${p >= 0 && H.polities[p] ? escTl(nameWhen(p, y)) : '—'}</span></li>`).join('')}${own2.length > 14 ? `<li class="none">……另有 ${own2.length - 14} 次</li>` : ''}</ol>` : ''}
       ${seq.length > 1 ? `<h4 class="tl-sub">此地历代所属<small>${new Set(seq.map((x: any) => x[1])).size} 个省 · ${new Set(seq.filter((x: any) => ab(x[1]) !== null && ab(x[1]) <= year).map((x: any) => x[1])).size} 个已撤销</small></h4><ol class="tl-names tl-seq">${seq.map((x: any) => `<li class="${x[1] === v ? 'sel' : ''}${year >= x[0] && year < x[2] ? ' cur' : ''}" data-pv="${x[1]}" data-y="${x[0]}"><b>${shortDate(x[0])}</b><span>${escTl(provName(x[1], x[0]))}${provName(x[1], x[2] - 1) !== provName(x[1], x[0]) ? `<small> → ${escTl(provName(x[1], x[2] - 1))}</small>` : ''}</span><small>${shortDate(x[0])}–${x[2] > H.E && ab(x[1]) === null ? '今' : shortDate(x[2])}${ab(x[1]) !== null ? ' · 撤' : ''}</small></li>`).join('')}</ol>` : ''}
-      <div class="tl-city-acts">${live ? '<button data-act="person">生成人物</button>' : ''}<button data-act="made">跳到设立</button>${a1 !== null ? '<button data-act="gone">跳到撤销</button>' : ''}<button data-act="fly">定位</button></div>`;
+      <div class="tl-city-acts">${personActionTl(X.created,X.abolished)}<button data-act="made">跳到设立</button>${a1 !== null ? '<button data-act="gone" title="撤销前一个月">撤销前月</button><button data-act="abolished">撤销当月</button>' : ''}<button data-act="fly">定位</button></div>`;
         foldSubs(el, 'prov');
         sheetIn(el, 'p' + v);
         vig(el, 'city');
@@ -989,7 +1110,7 @@
         }
         return m;
     }
-    function countAt(p: any, y: any) { let n: any = 0; for (let r: any = 1; r <= H.nR; r++) {
+    function countAt(p: number, y: number): number { let n = 0; for (let r = 1; r <= H.nR; r++) {
         const o = ownerAt(r, y);
         if (belongsTo(o, p, y))
             n++;
@@ -1015,7 +1136,8 @@
             set.add(i); });
         return set;
     }
-    function setFocus(p: any, fly: any = true) {
+    function setFocus(p: number, fly = true) {
+        if (feedAllOpen) toggleFeedAll(false);
         feedSig = '';
         setTimeout(renderFeed, 0);
         if (!H || p < 0)
@@ -1061,7 +1183,7 @@
         tlApp.map.draw();
         G.PowerRank?.onYear();
     }
-    function clearFocus() { focusP = -1; focusLin = null; ghostPath = null; feedSig = ''; setTimeout(renderFeed, 0); tlDollar('tlFocus').hidden = true; tlDollar('tlLife').hidden = true; dirty = true; renderLegendTl(); tlApp.map.draw(); G.PowerRank?.onYear(); }
+    function clearFocus() { syncPeriodTl=undefined; rulerReturnTl=null; monthOnlyTl=false; focusP = -1; focusLin = null; ghostPath = null; feedSig = ''; setTimeout(renderFeed, 0); tlDollar('tlFocus').hidden = true; tlDollar('tlLife').hidden = true; dirty = true; renderLegendTl(); tlApp.map.draw(); G.PowerRank?.onYear(); }
     function clearDetails() { tlDollar('tlCity').hidden = true; cardCity = -1; closeProv(); closeDj(); closeRel(); if (feedAllOpen)
         toggleFeedAll(false); clearFocus(); }
     const PV_KIND: any = { establish: '初置', 'from-state': '以国为省', conquer: '攻取改隶', inherit: '承继', secede: '割据而得', reform: '改制', split: '析置' };
@@ -1075,25 +1197,167 @@
             + (q.mandateOf >= 0 && q.mandateYear != null && y >= q.mandateYear ? `；${dateLabel(q.mandateYear)}据有${nm(q.mandateOf, Math.min(q.mandateYear - 1, H.polities[q.mandateOf].peakYear))}故地，承其法统` : '');
     }
     // 君主的一生：读历史里已有的世系与编年史，写成一份生平（出身、上位、在位大事、结局、史评）
-    function showRulerLife(i: any) {
+    type ReignTl = [number, string, string, number];
+    function mountReignsTl(root: HTMLElement, rulers: ReignTl[], end: number, unresolved: boolean, alive: boolean,
+        enchanted: ReadonlyMap<unknown, unknown>, name: (value: string) => string): void {
+        const find = root.querySelector<HTMLInputElement>('[data-ruler-find]');
+        if (!find) return;
+        const results = root.querySelector<HTMLElement>('[data-ruler-count]')!;
+        const pages = Array.from(root.querySelectorAll<HTMLElement>('[data-house-page]'));
+        const perPage = 40;
+        const byHouse: number[][] = pages.map(() => []);
+        rulers.forEach((row, i) => (byHouse[row[3]] ?? byHouse[0])?.push(i));
+        function draw(box: HTMLElement, indices: number[], page: number): void {
+            const first = page * perPage, stop = Math.min(indices.length, first + perPage);
+            const list = indices.slice(first, stop).map(i => {
+                const row = rulers[i], last = i + 1 === rulers.length;
+                const next = last ? end + 1 : rulers[i + 1][0];
+                const term = last ? (unresolved ? '终局调整前' : alive ? '在位' : '末代') : G.HistoryDate.duration(row[0], next, true);
+                return `<li data-start="${row[0]}" data-end="${next}" class="${year >= row[0] && year < next ? 'cur' : ''}">
+                    <em>${i + 1}</em><span>${name(row[1])}<small>${enchanted.has(i) ? '法师 · ' : ''}${escTl(row[2])}</small></span>
+                    <button class="tf-reign-date" data-year="${row[0]}" title="跳到即位当月并暂停">${shortDate(row[0])}</button>
+                    <s>${term}</s><button class="tf-life-btn" data-life="${i}" aria-label="查看生平 · 第 ${i+1} 位 ${escTl(row[1])}">查看生平</button>
+                </li>`;
+            }).join('');
+            const pager = indices.length > perPage ? `<div class="tf-pages">
+                <button data-page="-1"${page === 0 ? ' disabled' : ''}>上一页</button>
+                <span>${first + 1}–${stop} / ${indices.length}</span>
+                <button data-page="1"${stop === indices.length ? ' disabled' : ''}>下一页</button></div>` : '';
+            box.innerHTML = pager + '<ol class="tf-reigns">' + list + '</ol>';
+            box.querySelectorAll<HTMLButtonElement>('[data-page]').forEach(b => b.onclick = () => {
+                draw(box,indices,page + Number(b.dataset['page']));
+                box.querySelector<HTMLButtonElement>('.tf-life-btn')?.focus({preventScroll:true});
+                box.scrollIntoView({block:'nearest'});
+            });
+        }
+        let searching = false;
+        const filter = () => {
+            const query = find.value.trim().replace(/\s+/g,'');
+            let n = 0;
+            pages.forEach((box,k) => {
+                const fold = box.closest('details')!;
+                if (query && !searching) fold.dataset['beforeSearch'] = String(fold.open);
+                const matches = !query ? byHouse[k] : byHouse[k].filter(i => {
+                    const row = rulers[i];
+                    if (/^\d+年?$/.test(query)) {
+                        const y = parseInt(query,10);
+                        return row[0] < y + 1 && (rulers[i+1]?.[0] ?? end + 1) > y;
+                    }
+                    return String(row[1]).replace(/\s+/g,'').includes(query);
+                });
+                n += matches.length;
+                fold.hidden = !matches.length && !!query;
+                if (query) fold.open = !!matches.length;
+                else if (searching) fold.open = fold.dataset['beforeSearch'] === 'true';
+                draw(box,matches,0);
+            });
+            searching = !!query;
+            results.textContent = query ? (n ? '匹配 ' + n + ' 位' : '没有匹配的君主，请更换姓名或年份。') : '';
+        };
+        find.oninput = filter;
+        filter();
+    }
+    let rulerReturnTl: HTMLButtonElement | null = null;
+    function showRulerLife(i: number) {
         const el = tlDollar('tlRulerLife');
         if (!el || focusP < 0)
             return;
         if (el.dataset.i === String(i) && !el.hidden) {
             el.hidden = true;
             el.dataset.i = '';
+            if (rulerReturnTl?.isConnected) {
+                rulerReturnTl.focus({preventScroll:true});
+                rulerReturnTl.scrollIntoView({block:'center'});
+            }
+            rulerReturnTl = null;
             return;
         }
+        const trigger = document.activeElement;
+        if (trigger instanceof HTMLButtonElement && !el.contains(trigger)) rulerReturnTl = trigger;
         const L = G.RulerLife.build(H, focusP, i, { nameWhen, capAt, cityName, countAt, unpre });
         if (!L)
             return;
-        const GL: any = { birth: '生', youth: '学', marry: '婚', accession: '位', rule: '政', reign: '事', war: '兵', revolt: '乱', idea: '思', child: '子', heir: '储', death: L.fate === 'reigning' ? '今' : '卒' };
+        const GL: Record<string, string> = { birth: '生', youth: '学', marry: '婚', accession: '位', rule: '政', reign: '事', war: '兵', revolt: '乱', idea: '思', child: '子', heir: '储', death: L.fate === 'reigning' ? '今' : '卒' };
         el.dataset.i = String(i);
         el.hidden = false;
-        el.innerHTML = `<header><div><small>君主生平 · ${escTl(L.mark)}</small><b>${escTl(L.who)}</b><span>${escTl(L.state)} · ${escTl(L.title)} · ${escTl(L.accLabel)} · ${L.birth}—${L.death === null ? '' : L.death} 年</span></div><button class="tl-icon" data-life="${i}" title="收起"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></header>
+        el.innerHTML = `<header><div><small>生成叙事 · ${escTl(L.mark)}</small><b>${escTl(L.who)}</b><span>${escTl(L.state)} · ${escTl(L.title)} · ${escTl(L.accLabel)} · ${L.birth} 年生 · ${L.death === null ? H.polities[focusP].creationCurrent?.rulerUnresolved ? '任期未详' : '期末在位' : L.death + ' 年卒'}</span></div><button class="tl-icon" data-life="${i}" title="收起"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></header>
+      <div class="tf-pages"><button data-life="${i-1}"${i===0?' disabled':''}>上一任</button><button data-life="${i}">回到列表</button><button data-life="${i+1}"${i+1>=H.polities[focusP].rulers.length?' disabled':''}>下一任</button></div>
+      <p class="tf-life-sum">模拟记录　${dateLabel(L.start)} 即位 · ${L.fate==='reigning' ? (H.polities[focusP].creationCurrent?.rulerUnresolved?'任期未详':'期末仍在位') : Number.isFinite(L.stop) ? dateLabel(L.stop)+' 结束在位':'任期终止日期未详'}</p>
+      <button type="button" class="ch-records" data-life-source>查阅本国原始编年</button>
+      <p class="tf-life-sum">生成叙事　生卒、婚育、性情和史评含推写。</p>
       <p class="tf-life-sum">${escTl(L.summary)}</p>
-      <ol class="tf-life-list">${L.events.map((e: any) => `<li data-year="${Math.max(H.polities[focusP].born, Math.min(lifeEnd(focusP), e.year))}" class="k-${e.kind}"><i>${GL[e.kind] || '·'}</i><b>${G.HistoryDate.year(e.year)}<em>${e.month} 月</em></b><span>${escTl(e.text)}</span></li>`).join('')}</ol>`;
-        el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      <ol class="tf-life-list">${L.events.map((e: {year: number; month: number; kind: string; text: string}) => `<li data-year="${Math.max(H.polities[focusP].born, Math.min(lifeEnd(focusP), e.year))}" class="k-${e.kind}"><i>${GL[e.kind] || '·'}</i><b>${G.HistoryDate.year(e.year)}<em>${e.month} 月</em></b><span>${escTl(e.text)}</span></li>`).join('')}</ol>`;
+        el.querySelector('[data-life-source]').onclick = () => tlDollar('tlFocus').querySelector('[data-ch-records]')?.click();
+        el.querySelector('header button')?.focus({preventScroll:true});
+        el.scrollIntoView({block:'start'});
+    }
+    // 仅在用户预览或复制时读取档案。请求结束后释放缓存。
+    let monthOnlyTl = false;
+    let syncPeriodTl: (() => void) | undefined;
+    function renderMonthlyCountryTl(p:number, live:boolean, n:number):void {
+        const q=H.polities[p];
+        const date=G.HistoryDate;
+        const t=date.index(year);
+        syncPeriodTl?.();
+        tlDollar('tlFocusName').removeAttribute('title');
+        tlDollar('tlFocusName').removeAttribute('aria-label');
+        tlDollar('tlFocusName').textContent=year < q.born ? '尚未建国' : polName0(p,Math.min(year,q.died??year),n||1);
+        const panel=tlDollar('tlMonthlyCountry');
+        if(year<q.born){
+            panel.textContent=dateLabel(year)+' · 尚未建国';
+            return;
+        }
+        const c=capAt(p,year);
+        const rulers: ReignTl[]=q.rulers??[];
+        const current=rulers.filter(r=>date.index(r[0])<=t);
+        const unknown=q.creationCurrent?.rulerUnresolved&&year>=q.creationCurrent.year;
+        const row=current.at(-1);
+        const lead=live?(unknown||!row?'本月统治者未详':escTl(row[1])+' · '+escTl(row[2])+' · 在位 '+date.duration(row[0],year)):'本月已不存续';
+        const entries=current.map((r,i)=>`<li><button data-year="${r[0]}" class="tf-reign-date">${date.shortLabel(r[0])}</button>　${i+1}. ${escTl(r[1])}</li>`);
+        panel.innerHTML=`<h4>截至${dateLabel(year)}</h4><p>${dateLabel(q.born)} 立国 · ${live?'现辖 '+n+' 区':dateLabel(q.died)+' 终结'}</p>
+            <p>${live&&c&&c[1]>=0?'都城　'+escTl(cityName(c[1],year)):''}</p><p>${lead}</p>
+            <button data-ch-current class="ch-records">查看截至当月的全部记录</button>
+            <h4>历任君主 · ${current.length} 位</h4><ol>${entries.join('')}</ol>`;
+        panel.querySelector('[data-ch-current]').onclick=()=>tlDollar('tlFocus').querySelector('[data-ch-preview]').click();
+    }
+    function mountCountryHistory(root: HTMLElement, p: number): void {
+        const world = tlApp.data;
+        const panel=tlDollar('tlFocus');
+        monthOnlyTl=false;
+        panel.classList.remove('tf-month-only');
+        syncPeriodTl = G.CountryHistory.mount(root, {
+            changeTime(limited: boolean) {
+                if (monthOnlyTl === limited) return;
+                monthOnlyTl=limited;
+                panel.classList.toggle('tf-month-only',limited);
+                panel.scrollTop=0;
+                renderFocusLive();
+            },
+            valid: () => tlOn && tlApp.data === world && focusP === p && !tlDollar('tlFocus').hidden,
+            military: () => militaryStatus,
+            wait: () => loading?.complete ?? Promise.resolve(),
+            read() {
+                const counts = new Map<string, number>();
+                function territory(id: number, time: number): number {
+                    const key = id + '/' + time;
+                    const old = counts.get(key);
+                    if (old !== undefined) return old;
+                    const value = countAt(id, time);
+                    counts.set(key, value);
+                    return value;
+                }
+                const name = (id: number, time: number) => polName0(id, time, territory(id, time) || 1);
+                const names = { nameWhen: name, capAt, cityName, countAt: territory, unpre: (s: string) => s };
+                return {
+                    data: H, country: p, year, world: tlDollar('worldName').textContent || tlApp.state.worldName || '未命名世界',
+                    seed: tlApp.state.seed, version: G.Config.APP_VERSION, date: G.HistoryDate,
+                    name, city: cityName, province: provName, concerns: diplomacy.concerns,
+                    campaignName: (campaign: object) => G.MilitaryUI.title(H, campaign),
+                    life: (view: object, id: number, i: number) => G.RulerLife.build(view, id, i, names),
+                    accession: G.RulerLife.ACC, fates: G.RulerLife.FATE
+                };
+            }
+        });
     }
     function renderFocus() {
         const el = tlDollar('tlFocus'), p = focusP, q = H.polities[p], end = lifeEnd(p), P = H.polities;
@@ -1103,16 +1367,19 @@
         // 帝号：法理上的最高名分，称帝以后国势再衰也还在，亡国或称臣才废
         const EL = q.emp || [], empTxt = EL.length ? Array.from({ length: EL.length / 2 }, (_: any, k: any) => { const a = EL[2 * k], b = EL[2 * k + 1]; return `${dateLabel(a)}称帝 — ${b === null || b === undefined ? (q.died === null || q.died === undefined ? '至今' : dateLabel(end)) : dateLabel(b)}`; }).join('；') : '';
         // 历代辖省
-        const pv: [number, number, string, string, boolean, boolean][] = [];
+        const pv: [number, number, string, string, boolean, boolean, number][] = [];
         H.provinces.forEach((X: { hist: (number | string)[]; abolished: number | null }, v: number) => { const hh = X.hist; for (let i = 0; i < hh.length; i += 3)
             if (hh[i + 1] === p) {
                 const a = Number(hh[i]), ongoing = i + 3 >= hh.length && X.abolished == null && q.died == null;
                 const b = i + 3 < hh.length ? Number(hh[i + 3]) : (X.abolished != null ? Math.min(X.abolished, end) : end);
-                pv.push([a, b, provName(v, a), PV_KIND[hh[i + 2]] || '', X.abolished !== null && X.abolished !== undefined && X.abolished <= b + 1, ongoing]);
+                pv.push([a, b, provName(v, a), PV_KIND[hh[i + 2]] || '', X.abolished != null && X.abolished <= b, ongoing, v]);
             } });
         pv.sort((a, b) => a[0] - b[0]);
+        const provinceSummary = pv.length ? `${new Set(pv.map(x => x[6])).size} 省 · ${pv.length} 段隶属` : '';
         const revs = H.events.filter((e: any) => e.kind === 'revolt' && e.q === p), OUT: any = { suppress: '被镇压', dissolve: '自行瓦解', state: '割据成国', overthrow: '推翻王朝' };
-        const evAll = H.events.filter((e: any) => e.kind !== 'revolt' && e.kind !== 'suppress' && (diplomacy.concerns(e, p) || e.p === p || e.q === p || e.paths?.some((t: any)=>t.country===p) || (e.kids && e.kids.includes(p))));
+        const countryEvents = H.events.filter((e: {p?: number; q?: number; kids?: number[]; paths?: {country: number}[]}) =>
+            diplomacy.concerns(e,p) || e.p===p || e.q===p || e.paths?.some(t=>t.country===p) || e.kids?.includes(p));
+        const evAll=countryEvents.filter((e:{kind:string})=>e.kind!=='revolt'&&e.kind!=='suppress');
         // 从兴起到衰亡都要看得到：事件多时先略去改隶、析置之类的琐事，再多就只保留开头、结尾各 30 件与中间的大事
         const MINOR = new Set(['transfer', 'provSplit', 'provRedraw', 'migrate', 'hordeJoin', 'disaster']);
         let evs: any = evAll.length > 40 ? evAll.filter((e: any) => !MINOR.has(e.kind) || (e.kind === 'disaster' && e.dead >= 1e5)) : evAll; // 死人多的大灾仍是一国大事
@@ -1180,32 +1447,41 @@
         const govHtml = steps.length ? sec('官制沿革', '<span id="tlFocusGovStyle"></span>', `<ol class="tf-steps">${steps.map((g: any, i: any) => `<li data-year="${g[0]}" data-end="${i + 1 < steps.length ? steps[i + 1][0] : end + 1}"><i>${ord(i)}</i><span>${escTl(g[1])}</span><b>${shortDate(g[0])}</b></li>`).join('')}</ol>`) : '';
         // 君主世系：族谱竖线 + 在位长短
         const rulerChanged = !!q.creationCurrent?.rulerUnresolved;
-        const R = q.rulers || [], rEnd = (i: any) => i + 1 < R.length ? R[i + 1][0] : end;
-        const rName = (s: any) => { const t = String(s).split(' '); return t.length === 2 ? `<em>${escTl(t[0])}</em>${escTl(t[1])}` : escTl(s); };
-        const HS = q.houses || [], manyHouses = HS.length > 1; // 一个国家的历代统治家族
+        const R: ReignTl[] = q.rulers || [];
+        const rName = (s: string) => { const t = String(s).split(' '); return t.length === 2 ? `<em>${escTl(t[0])}</em>${escTl(t[1])}` : escTl(s); };
+        const HS = q.houses?.length ? q.houses : [[q.born, '王朝未详']]; // 一个国家的历代统治家族
         // 君主世系：上面一条按年代排开的王朝色带（竖线为当前年份），下面按王朝分组，每组可展开看历代君主
         const HC = ['#8d6a3f', '#4f6d8f', '#8a4b5c', '#4f7a5a', '#7a5f9a', '#9a7a3a', '#5d7f86', '#94593c'];
-        const houseEnd = (k: any) => k + 1 < HS.length ? HS[k + 1][0] : end + 1, span0 = Math.max(1, end + 1 - q.born);
+        const houseEnd = (k: number) => k + 1 < HS.length ? HS[k + 1][0] : end + 1, span0 = Math.max(1, end + 1 - q.born);
         const enchanted=new Map(q.mageReigns?.map((m: any)=>[m.i,m]));
-        const rulersOf = (k: any) => R.map((r: any, i: any) => [r, i]).filter(([r]: any) => manyHouses ? r[3] === k : true);
+        const houseTotals = new Map<number, number>();
+        for (const r of R) {
+            const k = HS[r[3]] ? r[3] : 0;
+            houseTotals.set(k,(houseTotals.get(k) ?? 0)+1);
+        }
         const rulersHtml = R.length ? sec('历代君主', `${HS.length} 朝 · ${R.length} 位${enchanted.size?` · 法师 ${enchanted.size} 位`:''}`, `<div class="tf-reign-now" id="tlReignNow"></div><div class="tf-life" id="tlRulerLife" hidden></div>
       <div class="tf-dyn-strip">${HS.map((x: any, k: any) => `<i data-year="${x[0]}" data-end="${houseEnd(k)}" title="${escTl(x[1])} · ${shortDate(x[0])} 起" style="left:${(x[0] - q.born) / span0 * 100}%;width:${Math.max(.6, (houseEnd(k) - x[0]) / span0 * 100)}%;background:${HC[k % HC.length]}"></i>`).join('')}<u id="tlReignMark"></u></div>
-      <div class="tf-dyns">${HS.map((x: any, k: any) => {
+      <input type="search" class="tf-ruler-find" data-ruler-find aria-label="查君主姓名或在位年份" placeholder="查姓名或在位年份"><span data-ruler-count role="status"></span>
+      <div class="tf-dyns">${HS.map((x: [number, string, boolean?], k: number) => {
             const origin: HouseOrigin | undefined = q.houseOrigins?.[k];
-            const list = manyHouses ? rulersOf(k) : rulersOf(0), yrs = Math.max(0, houseEnd(k) - x[0]);
-            return `<details class="tf-dyn" data-dy="${x[0]}" data-de="${houseEnd(k)}"><summary><i style="background:${HC[k % HC.length]}"></i><span><b>${escTl(x[1])}</b><small>${shortDate(x[0])} — ${k + 1 < HS.length ? shortDate(HS[k + 1][0]) : (rulerChanged ? '终局调整前' : alive0 ? '至今' : shortDate(end))} · ${Math.round(yrs)} 年 · ${list.length} 位${k && x[2] ? ' · 政变夺位' : ''}</small></span></summary>
+            const total = houseTotals.get(k) ?? 0, yrs = Math.max(0, houseEnd(k) - x[0]);
+            return `<details class="tf-dyn" data-dy="${x[0]}" data-de="${houseEnd(k)}"><summary><i style="background:${HC[k % HC.length]}"></i><span><b>${escTl(x[1])}</b><small><span class="tf-duration">${shortDate(x[0])} — ${k + 1 < HS.length ? shortDate(HS[k + 1][0]) : (rulerChanged ? '终局调整前' : alive0 ? '至今' : shortDate(end))}</span> · <span class="tf-duration">${Math.round(yrs)}&nbsp;年</span> · <span class="tf-duration">${total}&nbsp;位</span>${k && x[2] ? ' · 政变夺位' : ''}</small></span></summary>
         ${origin ? `<p class="tf-sub">家名取自${escTl(shortDate(origin.year))}的${escTl(origin.kind)}「${escTl(origin.source)}」${origin.polity === p ? '' : '，复国后沿用'}</p>` : ''}
-        <ol class="tf-reigns">${list.slice(0, 120).map(([r, i]: any) => { const last = i + 1 >= R.length; return `<li data-year="${r[0]}" data-end="${last ? end + 1 : R[i + 1][0]}" title="${escTl((G.RulerLife.ACC[G.RulerLife.accession(H, p, i)] || '') + (r[8] && G.RulerLife.FATE[r[8]] ? ' · ' + G.RulerLife.FATE[r[8]] : ''))}"><em>${i + 1}</em><span>${rName(r[1])}<small>${enchanted.has(i)?'法师 · ':''}${escTl(r[2])}</small></span><b>${shortDate(r[0])}</b><s>${last ? (rulerChanged ? '终局调整前' : alive0 ? '在位' : '末代') : G.HistoryDate.duration(r[0], rEnd(i), true)}</s><button class="tf-life-btn" data-life="${i}" title="生成这位君主的一生">生平</button></li>`; }).join('')}${list.length > 120 ? `<li class="none">……另有 ${list.length - 120} 位</li>` : ''}</ol></details>`;
+        <div data-house-page="${k}"></div></details>`;
         }).join('')}</div>`, 'tf-rulersec') : '';
         // 历代都城：迁都链
         const capName = (c: any) => c[1] >= 0 && H.cities[c[1]] ? escTl(cityName(c[1], c[0])) : nomadQ(q) && !(q.settled != null && c[0] >= q.settled) ? '王庭<small>逐水草而居</small>' : stageAt(c[2], c[0]) <= 2 ? '部落中心' : '<small>尚无城邑</small>';
         const capsHtml = sec('都城', q.caps.length > 1 ? `迁都 ${q.caps.length - 1} 次` : '始终未迁', `<ol class="tf-chain">${q.caps.map((c: any, i: any) => `<li data-year="${c[0]}" data-end="${i + 1 < q.caps.length ? q.caps[i + 1][0] : end + 1}"><b>${shortDate(c[0])}</b><span>${capName(c)}</span>${q.settled != null && c[0] === q.settled && q.settled > q.born ? '<em>入主定居</em>' : ''}</li>`).join('')}</ol>`);
         // 历代辖省：行省格子
-        const pvHtml = sec('行省', pv.length ? `${pv.length} 省` : '', pv.length ? `<ul class="tf-grid tf-fade">${pv.slice(0, 40).map(x => `<li data-year="${x[0]}" data-end="${x[1]}"><span>${escTl(x[2])}</span><b>${shortDate(x[0])}–${x[5] ? '今' : shortDate(x[1])}</b>${x[3] || x[4] ? `<small>${x[3]}${x[4] ? (x[3] ? ' · ' : '') + '后撤销' : ''}</small>` : ''}</li>`).join('')}</ul>` : '<p class="tf-none">未设行省（城邦或王国时代以都城直辖）</p>');
+        const pvHtml = sec('行省', provinceSummary, pv.length ? `<p class="tf-none">已展示全部 ${pv.length} 段隶属记录，点省名定位当年治所。</p>
+            <ul class="tf-grid tf-fade">${pv.map(x => `<li data-year="${x[0]}" data-end="${x[1]}">
+            <button class="tl-link" data-act="province-seat" data-province="${x[6]}" data-year="${x[0]}">${escTl(x[2])}</button>
+            <b>${shortDate(x[0])}–${x[5] ? '今' : shortDate(x[1])}</b>${x[3] || x[4] ? `<small>${x[3]}${x[4] ? (x[3] ? ' · ' : '') + '后撤销' : ''}</small>` : ''}</li>`).join('')}</ul>` : '<p class="tf-none">未设行省（城邦或王国时代以都城直辖）</p>');
         // 起义与民变：结局徽记
         const revHtml = sec('民变', revs.length ? `${revs.length} 起` : '', revs.length ? `<ul class="tf-revs tf-fade">${revs.map((e: any) => { const o = P[e.p].outcome; return `<li data-year="${e.time}"><b>${shortDate(e.time)}</b><span>${escTl(P[e.p].rebelName || '起义')}</span>${OUT[o] ? `<em class="o-${o}">${OUT[o]}</em>` : ''}</li>`; }).join('')}</ul>` : '<p class="tf-none">境内未发生起义</p>');
         // 大事：编年竖轴
-        const evHtml = sec('大事', evs.length ? `${evs.length} 件` : '', `<ul class="tf-annals tf-fade">${evs.map((e: any) => `<li data-year="${e.time}"><b>${shortDate(e.time)}</b><span>${escTl(unpre(e.text))}</span></li>`).join('') || '<li class="none">—</li>'}</ul>`);
+        const rulerNotes = evs.filter((e: {kind:string})=>e.kind==='ruler').length;
+        const evHtml = sec('大事', `精选 ${evs.length - rulerNotes} / 已记录 ${countryEvents.length}`,  `<button class="ch-records" data-ch-records>查看全部记录</button>${rulerNotes ? '<p class="tf-sub">另列君主记事 '+rulerNotes+' 件</p>':''}<ul class="tf-annals tf-fade">${evs.map((e: any) => `<li data-year="${e.time}"><b>${shortDate(e.time)}</b><span>${escTl(unpre(e.text))}</span></li>`).join('') || '<li class="none">—</li>'}</ul>`);
         const linNames = lin.map((i: any) => { const y = Math.min(P[i].peakYear, lifeEnd(i)); let house: any = ''; for (const h of P[i].houses) {
             if (h[0] > y)
                 break;
@@ -1245,16 +1521,23 @@
             + (worksHtml ? grp('build', '本朝营建', [myWonders.length ? `奇观 ${myWonders.length}` : '', myWorks.length ? `大工 ${myWorks.length}` : ''].filter(Boolean).join(' · '), worksHtml) : '')
             + grp('gov', '制度与思潮', [steps.length ? `官制 ${steps.length} 阶段` : '', nIdeas ? `思潮 ${nIdeas} 条` : ''].filter(Boolean).join(' · '), govHtml + ideasHtml)
             + grp('rulers', '君统', [R.length ? `${R.length} 位君主` : '', lin.length > 1 ? `${lin.length} 朝相承` : ''].filter(Boolean).join(' · ') || '世系未详', rulersHtml + linHtml)
-            + grp('land', '都城与行省', [q.caps.length > 1 ? `迁都 ${q.caps.length - 1} 次` : '未曾迁都', pv.length ? `${pv.length} 省` : ''].filter(Boolean).join(' · '), capsHtml + pvHtml)
-            + grp('annals', '编年', [evs.length ? `大事 ${evs.length}` : '', revs.length ? `民变 ${revs.length}` : ''].filter(Boolean).join(' · '), evHtml + revHtml);
-        el.innerHTML = `<button class="tl-icon tl-city-x" data-act="x" title="退出单国视角（Esc）"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
-      <header class="tf-head"><p class="tf-eyebrow" id="tlFocusKind"></p><h3 id="tlFocusName"></h3><p class="tf-sub">${dateLabel(q.born)} 立国 · ${alive0 ? '国祚延续至今' : dateLabel(q.died) + ' 亡'}</p></header>
+            + grp('land', '都城与行省', [q.caps.length > 1 ? `迁都 ${q.caps.length - 1} 次` : '未曾迁都', provinceSummary].filter(Boolean).join(' · '), capsHtml + pvHtml)
+            + grp('annals', '编年', `精选 ${evs.length-rulerNotes} / 已记录 ${countryEvents.length}`,
+                '<button type="button" class="ch-records" data-country-feed>查看本国近期大事</button>' + evHtml + revHtml);
+        el.innerHTML = `<button class="tl-icon tl-city-x" data-act="x" aria-label="关闭国家详情" title="退出单国视角（Esc）"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+      <header class="tf-head"><p class="tf-eyebrow" id="tlFocusKind"></p><h3 id="tlFocusName"></h3><p class="tf-sub">${dateLabel(q.born)} 立国 · ${alive0 ? '国祚延续至今' : dateLabel(q.died) + ' 亡'}</p>
+      <section class="ch-box" aria-label="国家历史档案"></section></header>
+      <section id="tlMonthlyCountry"></section>
       <div class="tf-kpis" id="tlFocusNow"></div>
       <div class="tf-span" title="在整部历史中的位置"><em style="left:${tOf(q.born) * 100}%;width:${Math.max(0.6, (tOf(end) - tOf(q.born)) * 100)}%"></em><u id="tlFocusMark"></u></div>
       <dl class="tf-fate"><div><dt>立国</dt><dd id="tlFocusOrigin">${focusOrigin(p, year)}</dd></div><div><dt>国运</dt><dd>${endTxt}</dd></div><div><dt>都城</dt><dd id="tlFocusCap">—</dd></div><div id="tlFocusReligionRow" hidden><dt>国教</dt><dd id="tlFocusReligion"></dd></div><div id="tlFocusLiegeRow" hidden><dt>宗藩</dt><dd id="tlFocusLiege"></dd></div><div id="tlFocusDjRow" hidden><dt>法理</dt><dd id="tlFocusDj"></dd></div><div id="tlFocusAllyRow" hidden><dt>盟约</dt><dd id="tlFocusAlly"></dd></div>${empTxt ? `<div><dt>帝号</dt><dd>${empTxt}</dd></div>` : ''}</dl>
       <div class="tf-chart"><canvas id="tlFocusCurve"></canvas><p class="tf-chart-cap"><span>疆域与户口</span><small>色块疆域 · 黑线户口</small></p></div>
       <div class="tf-grps">${groups}</div>
       <div class="tl-city-acts tf-acts"><button data-act="play" class="pri"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>从建国播放</button><button data-act="peak">跳到鼎盛</button><button data-act="fly">定位</button></div>`;
+        rulerReturnTl = null;
+        mountCountryHistory(el.querySelector('.ch-box'), p);
+        el.querySelector('[data-country-feed]').onclick = () => toggleFeedAll(true);
+        mountReignsTl(el, R, end, rulerChanged, alive0, enchanted, rName);
         sheetIn(el, 'f' + p);
         vig(el, 'palace');
         el.hidden = false;
@@ -1290,8 +1573,17 @@
         }
         const civ = cultureDef(rulingCultureAt(q, Math.max(q.born, Math.min(year, end))));
         tlDollar('tlFocusKind').innerHTML = '<i></i>' + (civ ? escTl(civ.name) + ' · ' : '') + (isRebel(p, year) ? (q.rebelGoal === 'independence' ? '争取独立的起义军' : '意在推翻朝廷的起义军') : (({ pastoral: '游牧', maritime: '海洋', highland: '山地', tribal: '部族', agrarian: '农耕', 'new-world': '新大陆' } as Record<string, string>)[q.type] || '') + '国家');
+        if (monthOnlyTl) {
+            renderMonthlyCountryTl(p,alive,n);
+            return;
+        }
         const nm0 = alive ? polName(p, year, n || 1) : nameWhen(p, q.peakYear);
-        tlDollar('tlFocusName').textContent = nm0;
+        const nameNode = tlDollar('tlFocusName');
+        nameNode.textContent = nm0;
+        const when = alive ? year : q.peakYear;
+        nameNode.title = polName0(p,when,alive?n||1:q.peakN||1)+' · '+shortDate(when);
+        nameNode.tabIndex = tlApp.noPrefix ? 0 : -1;
+        nameNode.setAttribute('aria-label',nameNode.title);
         tlDollar('tlFocusOrigin').innerHTML = focusOrigin(p, year);
         const mk = tlDollar('tlFocusMark');
         if (mk)
@@ -1324,7 +1616,7 @@
         const govStyle = tlDollar('tlFocusGovStyle'), gov = alive ? govAt(p, year) : null;
         if (govStyle)
             govStyle.textContent = gov ? G.AdminSys.NAME[sysAt(p,year)] : '';
-        tlDollar('tlFocus').querySelectorAll('li[data-end]').forEach((li: any) => li.classList.toggle('cur', year >= +li.dataset.year && year < +li.dataset.end));
+        tlDollar('tlFocus').querySelectorAll('li[data-end]').forEach((li: any) => li.classList.toggle('cur', year >= +(li.dataset.start ?? li.dataset.year) && year < +li.dataset.end));
         {
             const R = q.rulers || [], now = tlDollar('tlReignNow');
             if (now && R.length) {
@@ -1334,7 +1626,7 @@
                         break;
                     i = k;
                 }
-                const HS = q.houses;
+                const HS = q.houses ?? [];
                 if (!alive || i < 0)
                     now.innerHTML = `<span class="mute">${year < q.born ? '尚未建国' : '国已不存'}</span>`;
                 else if (q.creationCurrent?.rulerUnresolved && year >= q.creationCurrent.year)
@@ -1345,7 +1637,7 @@
                     const age=Math.floor(r[7]+(year-r[0])*(r[11]??1));
                     const origin=H.human?.species?.[r[10]]?.label;
                     const rank = mage ? '法师君主 · ' + escTl(tlApp.data.magic?.schools?.[mage.wind]?.name || mage.wind) : '在位';
-                    now.innerHTML = `<small>${dateLabel(year)} ${rank}</small><b>${escTl(r[1])}</b><span>${escTl(h)} · ${escTl(r[2])} · 第 ${i + 1} 位 · 已在位 ${G.HistoryDate.duration(r[0], year)}${origin?' · '+escTl(origin):''}${r[7] ? (mage?' · 生理年龄 ':' · ')+age+' 岁' : ''}</span>${r[6] ? `<span>上位：${escTl(G.RulerLife.ACC[G.RulerLife.accession(H, p, i)] || '')}${r[7] ? `（${r[7]} 岁即位）` : ''}</span>` : ''}<button class="tf-life-now" data-life="${i}">生成这位君主的一生</button>`;
+                    now.innerHTML = `<small>${dateLabel(year)} ${rank}</small><b>${escTl(r[1])}</b><span>${escTl(h)} · ${escTl(r[2])} · 第 ${i + 1} 位 · 已在位 ${G.HistoryDate.duration(r[0], year)}${origin?' · '+escTl(origin):''}${r[7] ? (mage?' · 生理年龄 ':' · ')+age+' 岁' : ''}</span>${r[6] ? `<span>上位：${escTl(G.RulerLife.ACC[G.RulerLife.accession(H, p, i)] || '')}${r[7] ? `（${r[7]} 岁即位）` : ''}</span>` : ''}<button class="tf-life-now" data-life="${i}">查看生平</button>`;
                 }
                 const mk = tlDollar('tlReignMark');
                 if (mk)

@@ -171,7 +171,29 @@
 .tl-focus .ml-tabs button.on { background: #fbf6ea; color: var(--t1); font-weight: 600; box-shadow: 0 1px 3px rgba(0, 0, 0,.1); }
 .tl-focus .ml-tabs button.on small { color: #9b2a1f; }
 .tl-focus .ml-sum { grid-template-columns: repeat(4, 1fr); margin: 10px 0 8px; }
-.tl-focus .ml-filter { display: grid; grid-template-columns: 1fr auto; gap: 6px; align-items: center; }
+.tl-focus .ml-filter { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; align-items: center; }
+#militaryPanel .ml-filter #mlQ { grid-column: 1 / -1; }
+#militaryPanel .ml-filter label { grid-column: auto; min-height: 36px; color: var(--ink-2); }
+#militaryPanel .ml-filter input[type=text] {
+    min-width: 0;
+    width: 100%;
+    padding: 0 10px;
+    height: 36px;
+    background: var(--plate-2);
+    color: var(--ink);
+    border-radius: var(--control-radius);
+    border: 1px solid var(--edge);
+    font: 400 13px var(--font);
+}
+#militaryPanel .mr-head .tf-sub { overflow-wrap: anywhere; }
+#militaryPanel .ml-row time small { display: block; font-size: 11px; font-weight: 400; color: var(--ink-2); }
+#militaryPanel #mlMore summary { padding: 10px 0; font: 500 13px/1.45 var(--font); color: var(--chrono); cursor: pointer; }
+#militaryPanel .ml-tools { margin: 6px 0; }
+#militaryPanel .ml-tools button { flex: 1; }
+#militaryPanel .ml-row:focus-visible { outline: 2px solid var(--chrono); outline-offset: -2px; }
+#militaryPanel .ml-item { scroll-margin-top: 122px; }
+#militaryPanel .ml-filter input:focus-visible { outline: 2px solid var(--chrono); }
+#militaryPanel .ml-count { line-height: 1.55; color: var(--ink-2); }
 .tl-focus .ml-filter input[type=search], .tl-focus .ml-filter select { height: 32px; border: 1px solid #eae0cd; border-radius: 8px; padding: 0 10px; font: 12.5px var(--font); background: #fbf6ea; color: var(--t1); min-width: 0; }
 .tl-focus .ml-filter input[type=search]:focus { outline: none; border-color: #b08a5a; background: #fbf6ea; }
 .tl-focus .ml-filter label { grid-column: 1 / -1; display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--t2); cursor: pointer; }

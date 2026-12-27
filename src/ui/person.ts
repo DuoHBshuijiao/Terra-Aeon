@@ -4,7 +4,7 @@ interface PersonScope {
     Life: any;
     City: any;
     MilitaryMap: any;
-    LifeText: any;
+    LifeText: LifeTextApi;
     LifePaths: any;
     HistoryDate: any;
     HistoryQuery: any;
@@ -39,7 +39,7 @@ interface PersonScope {
         } });
     }
     function reveal() { G.Timeline?.clearDetails?.(); G.City?.close(); G.MilitaryMap?.hide(); panel.hidden = false; }
-    function render(title: any, html: any, footer = '', head = '') { panel.innerHTML = `<button class="tl-icon tl-city-x" data-person-close aria-label="关闭人物面板"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>${head || `<header class="tf-head"><p class="tf-eyebrow"><i></i>人物人生</p><h3>${esc(title)}</h3></header>`}<div class="person-body">${html}</div>${footer ? `<footer class="tl-city-acts tf-acts">${footer}</footer>` : ''}`; panel.hidden = false; }
+    function render(title: string, html: string, footer = '', head = '') { panel.innerHTML = `<button class="tl-icon tl-city-x" data-person-close aria-label="关闭人物面板"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>${head || `<header class="tf-head"><p class="tf-eyebrow"><i></i>人物人生</p><h3>${esc(title)}</h3></header>`}<div class="person-body">${html}</div>${footer ? `<footer class="tl-city-acts tf-acts">${footer}</footer>` : ''}`; panel.hidden = false; }
     // 人生事件刻字：类别决定颜色，字决定一眼可辨的事
     const GLYPH: any = { birth: '生', death: '卒', partnership: '婚', child: '子', education: '学', aspiration: '志', occupation: '业', retirement: '老', migration: '行', return: '归', displacement: '徙', trial: '挫', illness: '病', hardship: '灾', foodPressure: '饥', war: '兵', service: '役', recovery: '愈', achievement: '成', legacy: '传', unfinished: '憾', ruleChange: '易', culture: '俗', religion: '信', office: '仕', battle: '战', mission: '使', deed: '事', trade: '商', revolt: '义', sight: '见', court: '朝', faith: '道', injury: '险', captivity: '囚' };
     const glyph = (e: any) => e.kind === 'migration' && e.result?.march ? '军' : GLYPH[e.kind] || '·';
@@ -64,7 +64,115 @@ interface PersonScope {
         app.map?.drawDynamic();
         return false;
     }
-    const option = (v: any, t: any) => `<option value="${esc(v)}">${esc(t)}</option>`;
+    const option = (v: unknown, t: unknown) => `<option value="${esc(v)}">${esc(t)}</option>`;
+    function personDialog(title: string, content: string, kind: string): HTMLDialogElement {
+        G.Timeline.pause();
+        stopJourney();
+        const dialog = document.createElement('dialog');
+        dialog.className = 'ch-dialog pp-dialog ' + kind;
+        dialog.setAttribute('aria-labelledby', 'personDialogTitle');
+        dialog.innerHTML = `<header><h2 id="personDialogTitle">${esc(title)}</h2><button type="button" data-ch-close aria-label="关闭">×</button></header>${content}`;
+        dialog.querySelector('header button')!.addEventListener('click', () => dialog.close());
+        dialog.addEventListener('keydown', event => event.stopPropagation());
+        dialog.addEventListener('close', () => dialog.remove(), { once: true });
+        document.body.append(dialog);
+        dialog.showModal();
+        return dialog;
+    }
+    interface PlaceRow {
+        name?: string;
+        names?: [number, string][];
+        founded?: number;
+        created?: number;
+        ruined?: number;
+        abolished?: number;
+    }
+    interface CountryRow {
+        short: string;
+        born: number;
+        died?: number;
+        rulers?: [number, string][];
+    }
+    function chooseOrigin(rulers: boolean): void {
+        const H = history();
+        if (!H) return;
+        const current = G.Timeline.year;
+        const placeholder = rulers ? '输入国名或君主姓名' : '输入城市或省份名称';
+        const dialog = personDialog(rulers ? '查历代君主' : '选出生地创建', `
+            <p>${rulers ? '选择国家查看历代君主。若该国当月尚未建立或已灭亡，将跳到建国月。' : '优先列出当月可选的地点。选择其他时期的地点会跳到标注的月份。'}</p>
+            <div class="pp-pick-query">${rulers ? '' : '<select aria-label="地点类型"><option value="city">城市</option><option value="province">省份</option></select>'}<input type="search" aria-label="${placeholder}" placeholder="${placeholder}"></div>
+            <div class="pp-pick-rows"></div><footer><button data-prev>上一页</button><small role="status"></small><button data-next>下一页</button></footer>`, 'pp-picker');
+        const input = dialog.querySelector('input')!, select = dialog.querySelector('select');
+        const body = dialog.querySelector<HTMLElement>('.pp-pick-rows')!;
+        const prev = dialog.querySelector<HTMLButtonElement>('[data-prev]')!, next = dialog.querySelector<HTMLButtonElement>('[data-next]')!;
+        const perPage = 24;
+        let page = 0;
+        const normalize = (s: string): string => s.replace(/\s+/g, '').toLowerCase();
+        type Row = { id: number; name: string; detail: string; time: number; search: string; rulers?: [number, string][] };
+        function rows(): Row[] {
+            const data: Row[] = [];
+            if (rulers) {
+                H.polities.forEach((p: CountryRow, id: number) => {
+                    if (!p.rulers?.length) return;
+                    const time = current < p.born || (p.died != null && current >= p.died) ? p.born : current;
+                    data.push({ id, time, name: p.short, search: normalize(p.short), rulers: p.rulers,
+                        detail: `第 ${Math.floor(p.born)} 年建国 · ${p.rulers.length} 位君主` });
+                });
+            } else {
+                const city = select!.value === 'city';
+                (city ? H.cities : H.provinces).forEach((item: PlaceRow, id: number) => {
+                    const first = item.founded ?? item.created ?? 0;
+                    const end = item.ruined ?? item.abolished;
+                    const last = end == null ? H.E + 11 / 12 : (monthKey(end) - 1) / 12;
+                    if (last < first) return;
+                    const time = Math.max(first, Math.min(current, last));
+                    const name = G.HistoryQuery.rowAt(item.names, time)?.[1] || item.name || (city ? '城市' : '省份') + id;
+                    const prefix = time < current ? (city ? '已毁弃' : '已撤销') : time > current ? (city ? '待建城' : '待设立') : '当月';
+                    const search = normalize([name, item.name, ...(item.names || []).map(r => r[1])].join('|'));
+                    data.push({ id, time, name, search, detail: prefix + ' · ' + monthText(time) });
+                });
+            }
+            return data.sort((a, b) => Number(a.time !== current) - Number(b.time !== current));
+        }
+        let all = rows();
+        function draw(): void {
+            const query = normalize(input.value);
+            const matches = query ? all.filter(row => row.search.includes(query) || row.rulers?.some(r => normalize(r[1]).includes(query))) : all;
+            const start = page * perPage, visible = matches.slice(start, start + perPage);
+            prev.disabled = page === 0;
+            next.disabled = start + perPage >= matches.length;
+            dialog.querySelector('small')!.textContent = matches.length ? `${start + 1}–${start + visible.length} / ${matches.length}` : '0 条';
+            body.innerHTML = visible.map(row => `<button data-origin="${row.id}"><b>${esc(row.name)}</b><span>${esc(row.detail)}</span></button>`).join('') || '<p>没有匹配的记录，请换个名称试试。</p>';
+            body.scrollTop = 0;
+            body.querySelectorAll('button').forEach((button, i) => button.onclick = () => {
+                const row = visible[i];
+                dialog.close();
+                if (history() !== H) return;
+                if (!rulers) {
+                    open({ kind: select!.value, id: row.id, year: row.time });
+                    return;
+                }
+                if (row.time !== current) G.Timeline.setYear(row.time);
+                G.Timeline.setFocus(row.id, false);
+                const group = document.querySelector<HTMLDetailsElement>('#tlFocus [data-fold="focus:rulers"]');
+                if (!group) return;
+                group.open = true;
+                const find = group.querySelector<HTMLInputElement>('[data-ruler-find]');
+                if (find && query && !row.search.includes(query)) {
+                    find.value = input.value.trim();
+                    find.dispatchEvent(new Event('input'));
+                }
+                group.scrollIntoView({ block: 'start' });
+                find?.focus({ preventScroll: true });
+            });
+        }
+        input.oninput = () => { page = 0; draw(); };
+        if (select) select.onchange = () => { page = 0; all = rows(); draw(); };
+        prev.onclick = () => { page--; draw(); };
+        next.onclick = () => { page++; draw(); };
+        draw();
+        input.focus();
+    }
     // ---------- 生成表单 ----------
     function pathCards() {
         const P: { id: string; icon: string; label: string; group: string }[] = G.LifePaths.PATHS, groups = [...new Set(P.map(x => x.group))];
@@ -86,7 +194,7 @@ interface PersonScope {
         render('在此生成人物', `<div class="pf-place"><span>出生地</span><b>${esc(place.name)}</b><small>${monthText(selection.year)}</small></div><form id="personForm" class="pf-form" autocomplete="off">
       <fieldset><legend>姓名</legend><div class="pf-name"><input id="personName" maxlength="24" placeholder="留空则按家庭文化起名" value="${esc(form.name)}"><button type="button" id="personNameRoll" title="按所选家庭文化随机起一个名字"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3.5"/><circle cx="9" cy="9" r="1.2"/><circle cx="15" cy="15" r="1.2"/><circle cx="15" cy="9" r="1.2"/><circle cx="9" cy="15" r="1.2"/></svg>起名</button></div></fieldset>
       <fieldset><legend>人生方向<small>大致走向，具体经历随时局展开</small></legend>${pathCards()}<p class="pf-path-desc" id="personPathDesc">${pathDesc()}</p></fieldset>
-      <fieldset><legend>性情</legend><div class="pf-temper">${[['', '随机'], ...T.map((t: any) => [t.id, t.short])].map(([v, l]) => `<button type="button" data-temper="${v}" class="${form.temperament === v ? 'on' : ''}" title="${esc(T.find((t: any) => t.id === v)?.label || '随机性情')}">${esc(l)}</button>`).join('')}</div></fieldset>
+      <fieldset><legend>性情</legend><div class="pf-temper">${[['', '随机'], ...T.map((t: any) => [t.id, t.short])].map(([v, l]) => `<button type="button" data-temper="${v}" aria-pressed="${form.temperament === v}" class="${form.temperament === v ? 'on' : ''}" title="${esc(T.find((t: any) => t.id === v)?.label || '随机性情')}">${esc(l)}</button>`).join('')}</div></fieldset>
       <details class="pf-more"><summary>出生与出身<small>年份、种族、文化、信仰、家境</small></summary>
       <div class="pf-grid">
       <label class="pf-wide">生成方式<select id="personMode"><option value="birth">在此年出生</option><option value="resident">所选月份在世的本地居民</option></select></label>
@@ -98,12 +206,19 @@ interface PersonScope {
       <label>家庭出身<select id="personClass">${option('', '随当地环境')}${Object.entries(G.Life.BACKGROUNDS as Record<string, { label: string }>).map(([k,v]) => option(k,v.label)).join('')}</select></label>
       <label>初始家境<small>0～100</small><input id="personWealth" type="number" min="0" max="100" step="1" placeholder="随机"></label>
       ${kind === 'city' ? '<label class="pf-check pf-wide"><input id="personRural" type="checkbox"> 改为同地区乡村出生（城市未建或已毁时可选）</label>' : ''}</div></details>
-      <p id="personEvidence" class="pf-evidence"></p><p id="personError" role="alert" class="pf-error"></p>
+      <p id="personEvidence" class="pf-evidence"></p><div id="personPreview" class="pf-preview" role="status"></div><p id="personError" role="alert" class="pf-error"></p>
       <button type="submit" class="btn primary pf-go" id="personGenerate">推演这一生</button>
       <p class="lm-note">人物随所选方向在固定历史中行动：随国出征、随朝迁都、投奔起义、遇上改宗与瘟疫，都读自这个世界已有的编年史，不改写战争与人口。一年 ${cal.daysPerYear} 世界日，每日 ${cal.hoursPerDay} 小时。</p></form>`, '<button class="btn ghost" id="personSaved">已保存人物</button>');
         $('personSaved').onclick = list;
         panel.querySelectorAll('[data-path]').forEach((b: any) => b.onclick = () => { form.path = b.dataset.path; panel.querySelectorAll('[data-path]').forEach((x: any) => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', x === b); }); $('personPathDesc').innerHTML = pathDesc(); });
-        panel.querySelectorAll('[data-temper]').forEach((b: any) => b.onclick = () => { form.temperament = b.dataset.temper; panel.querySelectorAll('[data-temper]').forEach((x: any) => x.classList.toggle('on', x === b)); });
+        const temperaments = (panel as HTMLElement).querySelectorAll<HTMLButtonElement>('[data-temper]');
+        temperaments.forEach(button => button.onclick = () => {
+            form.temperament = button.dataset['temper'] ?? '';
+            temperaments.forEach(choice => {
+                choice.classList.toggle('on', choice === button);
+                choice.setAttribute('aria-pressed', String(choice === button));
+            });
+        });
         $('personName').oninput = (e: any) => { form.name = e.target.value; };
         let namePlace = '', nameTime = selection.year;
         $('personNameRoll').onclick = () => { try {
@@ -121,40 +236,111 @@ interface PersonScope {
             $('personError').textContent = '起名失败：' + error.message;
         } };
         const request = () => ({ mode: $('personMode').value, place: { kind, id }, year: selection.year, birthYear: Number($('personBirthYear').value), age: $('personAge').value === '' ? null : Number($('personAge').value), birthDay: $('personBirthDay').value || null, species: $('personSpecies').value, culture: $('personCulture').value, religion: $('personReligion').value, sex: $('personSex').value, background: $('personClass').value, familyClass: G.Life.BACKGROUNDS[$('personClass').value]?.group || '', wealth: $('personWealth').value, rural: !!$('personRural')?.checked, name: $('personName').value.trim(), path: form.path, temperament: form.temperament });
-        function refresh() {
+        type Identity = 'species' | 'culture' | 'religion';
+        interface Group { species: number; culture: number; religion: number }
+        const fields: { key: Identity; node: HTMLSelectElement; name: (id: number) => string }[] = [
+            { key: 'species', node: $('personSpecies'), name: id => H.human.species[id].label },
+            { key: 'culture', node: $('personCulture'), name: id => {
+                if (id === -1) return '尚未形成文化';
+                const c = G.HistoryQuery.culture(H, id);
+                const label = H.human.species.find((s: { id: string }) => s.id === c.species)?.label;
+                return label ? label + ' · ' + c.name : c.name;
+            } },
+            { key: 'religion', node: $('personReligion'), name: id => id >= 0 ? H.religions[id].name : '原始宗教' },
+        ];
+        // 把手动选择与暂时可用的选项分开，避免联动刷新抹掉旧设定。
+        const preferred = { species: '', culture: '', religion: '' };
+        const remembered = new Map<string, string>();
+        const context = (key: Identity): string => {
+            const r = request();
+            return [key, r.mode, r.rural, r.birthYear, r.age, key !== 'species' ? r.species : '', key === 'religion' ? r.culture : ''].join(':');
+        };
+        for (const { key, node } of fields) {
+            const hint = document.createElement('small');
+            hint.className = 'pf-changed';
+            hint.id = node.id + 'Hint';
+            node.setAttribute('aria-describedby', hint.id);
+            node.after(hint);
+            node.onchange = () => {
+                preferred[key] = node.value;
+                remembered.set(context(key), node.value);
+                refresh();
+            };
+        }
+        function preview(): void {
+            if (!lastGroups.length) return;
+            const r = request(), resident = r.mode === 'resident', inferred = resident && r.age == null;
+            const by = inferred ? '出生年随机' : (resident ? '推算出生于第 ' : '生于第 ') + r.birthYear + ' 年';
+            const effect = resident ? monthText(r.year) + ' 在世' : r.birthDay ? monthText(nameTime) + ' 出生' : '出生月按生日确定';
+            const fixed: string[] = [], random: string[] = [];
+            const add = (label: string, value: string): void => {
+                if (value) fixed.push(label + ' ' + value);
+                else random.push(label);
+            };
+            add('姓名', r.name);
+            add('方向', G.LifePaths.BY[form.path]?.label);
+            add('性情', T.find((t: { id: string }) => t.id === form.temperament)?.label);
+            add('生日', r.birthDay ? '第 ' + r.birthDay + ' 日' : '');
+            for (const { key, node } of fields) add(({ species: '种族', culture: '文化', religion: '信仰' })[key],
+                node.value ? node.selectedOptions[0].text : '');
+            add('性别', r.sex);
+            add('出身', G.Life.BACKGROUNDS[r.background]?.label);
+            add('家境', r.wealth);
+            $('personPreview').innerHTML = `<b>${esc(namePlace)} · ${esc(by)} · ${esc(effect)}</b>` +
+                (fixed.length ? `<p>已指定　${esc(fixed.join('、'))}</p>` : '') +
+                (random.length ? `<p>随机　${esc(random.join('、'))}</p>` : '') +
+                (fields.some(({ node }) => $(node.id + 'Hint').textContent) ? '<p class="pf-changed">部分原选项暂不可用，详见“出生与出身”。</p>' : '');
+        }
+        function refresh(): void {
             const resident = $('personMode').value === 'resident';
             $('personAgeLabel').hidden = !resident;
             $('personBirthYear').disabled = resident;
-            if (resident && $('personAge').value !== '')
-                $('personBirthYear').value = String(Math.floor(selection.year) - Number($('personAge').value));
+            if (resident) $('personBirthYear').value = $('personAge').value === '' ? '' : String(Math.floor(selection.year) - Number($('personAge').value));
             try {
-                const r = request(), choices = G.Life.choices(H, cfg(), { ...r, species: null, culture: null, religion: null }), groups = choices.groups;
+                const r = request(), inferred = resident && r.age == null;
+                const choices = G.Life.choices(H, cfg(), { ...r, birthDay: inferred ? null : r.birthDay, species: null, culture: null, religion: null });
+                const groups: Group[] = choices.groups;
                 lastGroups = groups;
                 namePlace = choices.place.name;
                 nameTime = choices.birthTime;
-                for (const [field, node, name] of [['species', 'personSpecies', (id: any) => H.human.species[id].label], ['culture', 'personCulture', (id: any) => id === -1 ? '尚未形成文化' : H.human.species.find((s: any) => s.id === G.HistoryQuery.culture(H,id).species).label + ' · ' + G.HistoryQuery.culture(H,id).name], ['religion', 'personReligion', (id: any) => id >= 0 ? H.religions[id].name : '原始宗教']] as any[]) {
-                const eligible = groups.filter((g: any) => (field === 'species' || $('personSpecies').value === '' || g.species === Number($('personSpecies').value)) &&
-                    (field !== 'religion' || $('personCulture').value === '' || g.culture === Number($('personCulture').value)));
-                const old = $(node).value, ids = [...new Set(eligible.map((g: any) => g[field]))];
-                    $(node).innerHTML = option('', '按本地联合人口随机') + ids.map((id: any) => option(id, name(id))).join('');
-                $(node).value = old !== '' && ids.includes(Number(old)) ? old : '';
+                let eligible = groups;
+                for (const { key, node, name } of fields) {
+                    const ids = [...new Set(eligible.map(g => g[key]))];
+                    const old = remembered.get(context(key)) ?? preferred[key];
+                    node.innerHTML = option('', '按当地人口随机') + ids.map(id => option(id, name(id))).join('');
+                    node.value = old !== '' && ids.includes(Number(old)) ? old : '';
+                    if (node.value !== '') eligible = eligible.filter(g => g[key] === Number(node.value));
+                    $(node.id + 'Hint').textContent = !old || node.value ? '' :
+                        `“${name(Number(old))}”与当地该年人口或已选身份不符，暂按当地人口随机。恢复原条件后会自动选回。`;
                 }
-                $('personEvidence').textContent = `出身依据：第 ${choices.population.year} 年人口采样（计算至第 ${choices.population.calculatedThroughYear} 年），${groups.length} 个联合身份组。${resident ? '在世居民的远行从所选月份之后开始。' : ''}`;
+                $('personEvidence').textContent = `${inferred ? '年龄随机，先按所选月份预览。' : ''}第 ${choices.population.year} 年人口采样，推算至第 ${choices.population.calculatedThroughYear} 年。符合条件的当地身份组合有 ${eligible.length} 种。`;
                 $('personError').textContent = '';
+                preview();
             }
-            catch (error: any) {
+            catch (error) {
                 lastGroups = [];
                 namePlace = '';
-                $('personError').textContent = error.message;
+                $('personError').textContent = error instanceof Error ? error.message : String(error);
                 $('personEvidence').textContent = '请调整年份、地点或出生条件。';
-                for (const node of ['personSpecies', 'personCulture', 'personReligion'])
-                    if (!$(node).options.length)
-                        $(node).innerHTML = option('', '随机');
+                $('personPreview').textContent = '';
+                for (const {node} of fields) {
+                    node.innerHTML = option('', '请先调整出生条件');
+                    $(node.id + 'Hint').textContent = '';
+                }
             }
         }
-        for (const id of ['personMode', 'personBirthYear', 'personAge', 'personRural', 'personSpecies', 'personCulture'])
-            if ($(id))
-                $(id).onchange = refresh;
+        let birthYear = $('personBirthYear').value;
+        $('personMode').onchange = () => {
+            if ($('personMode').value === 'resident') birthYear = $('personBirthYear').value;
+            else $('personBirthYear').value = birthYear;
+            refresh();
+        };
+        for (const id of ['personBirthYear', 'personAge', 'personRural', 'personBirthDay'])
+            if ($(id)) $(id).oninput = refresh;
+        $('personForm').addEventListener('input', preview);
+        $('personForm').addEventListener('click', (e: MouseEvent) => {
+            if (e.target instanceof Element && e.target.closest('[data-temper],[data-path],#personNameRoll')) preview();
+        });
         $('personForm').onsubmit = async (e: any) => {
             e.preventDefault();
             const btn = $('personGenerate'), formEl = $('personForm'), token = ++requestToken, originYear = selection.year, currentForm = () => !panel.hidden && view === 'form' && $('personForm') === formEl && token === requestToken;
@@ -186,23 +372,44 @@ interface PersonScope {
         };
         refresh();
     }
-    async function create(base: any, replaceId = null) {
+    interface SavedLife {
+        id: string;
+        name: string;
+        nameParts?: { source: string };
+        request: { mode: string; name?: string };
+    }
+    const originals = new Map<string, SavedLife>();
+    async function saveRevision(list: SavedLife[]): Promise<void> {
+        const before = records(), world = app.worldKey(), source = app.data;
+        app.people = list;
+        try {
+            if (!await app.savePeople()) throw Error('未能写入本机存档。');
+            if (app.worldKey() !== world || app.data !== source) throw Error('保存期间已切换世界。');
+        } catch (error) {
+            if (app.worldKey() === world && app.data === source && app.people === list) app.people = before;
+            throw error;
+        }
+    }
+    async function create(base: object, revision?: { original: SavedLife; replace: boolean }) {
         const id = crypto.randomUUID(), r = { ...base, id, worldKey: app.worldKey(), seed: String(app.state.seed) + ':person:' + id };
         const person = await app.generatePerson(r);
         G.Life.validateRecord(person, r.worldKey);
         if (app.worldKey() !== r.worldKey)
             throw Error('生成期间已切换世界。');
-        const list = records().slice(), at = replaceId ? list.findIndex((x: any) => x.id === replaceId) : -1;
-        if (replaceId && at < 0)
-            return null;
-        if (at >= 0)
-            list[at] = person;
-        else
+        const list: SavedLife[] = records().slice();
+        if (revision) {
+            const at = list.indexOf(revision.original);
+            if (at < 0) throw Error('原人物已变更，请重新打开人物。');
+            if (revision.replace) list[at] = person;
+            else list.push(person);
+            await saveRevision(list);
+            if (revision.replace) originals.set(person.id, revision.original);
+        } else {
             list.push(person);
-        app.people = list;
-        const saved = await app.savePeople();
-        if (!saved)
-            throw Error('人物已保留在当前会话，但世界存档保存失败。请保存或导出世界后再关闭。');
+            app.people = list;
+            if (!await app.savePeople())
+                throw Error('人物已保留在当前会话，但世界存档保存失败。请保存或导出世界后再关闭。');
+        }
         return person;
     }
     // ---------- 人物视图 ----------
@@ -242,7 +449,63 @@ interface PersonScope {
         const W = 300, Hh = 58, fx = (t: any) => ((t - bt) / Math.max(1e-6, et - bt)) * W, maxF = Math.max(10, ...pts.map((x: any) => x[1])), line = (k: any, max: any) => pts.map(([t, ...v]: any, i: any) => `${i ? 'L' : 'M'}${fx(t).toFixed(1)},${(Hh - 2 - v[k - 1] / max * (Hh - 6)).toFixed(1)}`).join('');
         return `<figure class="pp-chart" title="点击曲线跳到那一年"><svg viewBox="0 0 ${W} ${Hh}" preserveAspectRatio="none" id="personChart"><path class="f" d="${line(1, maxF)}"/><path class="w" d="${line(2, 100)}"/><path class="h" d="${line(3, 100)}"/><line x1="${fx(nowT).toFixed(1)}" x2="${fx(nowT).toFixed(1)}" y1="0" y2="${Hh}"/></svg><figcaption><span class="f">声望</span><span class="w">家资</span><span class="h">健康</span></figcaption></figure>`;
     }
-    function show(id: any, { year = G.Timeline.year, full: all = false } = {}) {
+    async function copyLife(button: HTMLButtonElement, title: string, text: string): Promise<void> {
+        try {
+            await navigator.clipboard.writeText(text);
+            if (button.isConnected) {
+                button.textContent = '已复制';
+                button.title = title;
+                setTimeout(() => {
+                    if (button.isConnected) button.textContent = button.id === 'personCopy' ? '复制传记' : '复制人物小传';
+                }, 1800);
+            }
+        } catch {
+            if (!button.isConnected || panel.hidden) return;
+            const dialog = personDialog(title, `
+                <p role="status">无法直接复制。已选中全文，按 Ctrl+C 复制或保存为文本文件。</p>
+                <textarea readonly spellcheck="false" aria-label="人物文本"></textarea>
+                <footer><button data-select>全选</button><button class="ch-primary" data-save>保存文本</button></footer>`, 'pp-copy-fallback');
+            const area = dialog.querySelector('textarea')!;
+            area.value = text;
+            const pick = () => { area.focus(); area.select(); };
+            dialog.querySelector('[data-select]')!.addEventListener('click', pick);
+            dialog.querySelector('[data-save]')!.addEventListener('click', () => {
+                const a = document.createElement('a');
+                a.href = URL.createObjectURL(new Blob(['\ufeff', text], { type: 'text/plain;charset=utf-8' }));
+                a.download = title.replace(/[\\/:*?"<>|\x00-\x1f]/g, '_') + '.txt';
+                dialog.append(a);
+                a.click();
+                a.remove();
+                setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+            });
+            pick();
+        }
+    }
+    function chooseCopy(p: LifeTextPerson, year: number, end: number, shown: LifeTextEvent[], all: boolean): void {
+        const current = Math.min(year, p.endYear + 11 / 12);
+        const category = G.LifeText.CATEGORY_NAME[filter], preferred = filter !== 'all' ? 'events' : all ? 'full' : 'now';
+        const ranges = [
+            ['now', '截至本月', monthText(current) + ' · 全部类别'],
+            ['full', '完整人生', '记录至' + monthText(end) + ' · 全部类别'],
+            ['events', '已筛选事件', `${category} · ${shown.length} 条 · 截至${monthText(all ? end : current)}`],
+        ];
+        const dialog = personDialog('复制传记', `<p>${esc(p.name)} · 选择要复制的内容</p>
+            ${ranges.map(([key, label, detail]) => `<button class="pp-choice${key === preferred ? ' ch-primary' : ''}" data-copy-range="${key}"${key === 'events' && !shown.length ? ' disabled' : ''}><b>${label}</b><span>${esc(detail)}</span></button>`).join('')}`, 'pp-options');
+        dialog.querySelectorAll<HTMLButtonElement>('[data-copy-range]').forEach((b, i) => b.onclick = () => {
+            const [key, label] = ranges[i];
+            const cutoff = key === 'full' || (key === 'events' && all) ? end : current;
+            const title = `${p.name} · ${label}${key === 'events' ? ' · ' + category + ' ' + shown.length + ' 条' : ''}`;
+            const body = key !== 'events' ? G.LifeText.biography(p, { year, full: key === 'full' }) :
+                shown.map(e => {
+                    const text = G.LifeText.eventText(p, e), world = e.result?.world?.text;
+                    const date = e.date ? G.LifeText.dateText(p, e.date) : '';
+                    return `${date}【${G.LifeText.titleOf(e)}】${e.place.name}　${text}` + (world && !text.includes(world) ? '\n时局　' + world : '');
+                }).join('\n\n');
+            dialog.close();
+            void copyLife($('personCopy'), title, title + ' · 截至' + monthText(cutoff) + '\n\n' + body);
+        });
+    }
+    function show(id: string, { year = G.Timeline.year, full: all = false } = {}) {
         const p = records().find((x: any) => x.id === id);
         if (!p || !acceptVersion(p))
             return;
@@ -275,12 +538,12 @@ interface PersonScope {
         const lifebar = `<div class="pp-life" title="一生：点击圆点跳到该事件"><i class="pp-life-fill" style="width:${pos(nowT)}%"></i>${p.events.map((e: any) => { const t = G.Life.eventTime(p, e); return `<button class="pp-dot c-${cat(e)}${t > limit + 1e-9 ? ' later' : ''}" style="left:${pos(t)}%" data-person-event="${esc(e.id)}" title="${esc(G.LifeText.titleOf(e))} · 第 ${Math.floor(t)} 年"></button>`; }).join('')}<u style="left:${pos(nowT)}%"></u></div><div class="pp-life-axis"><span>${Math.floor(bt)}</span><span>${deathEv ? Math.floor(et) : Math.floor(et) + ' · 推演终点'}</span></div>`;
         const here = trip ? `在路上：${esc(trip.from.name)} → ${esc(trip.to.name)}` : esc(stop.name);
         const now = born && v3(p) ? `<section class="pp-now"><div class="pp-now-row"><span>${dead ? '终于' : '此刻'}</span><b>${here}</b><small>${esc(st.religionName)}${st.cultureName && st.cultureName !== '尚未形成文化' ? ' · ' + esc(st.cultureName) : ''}</small></div><div class="pp-meters">${meter('声望', st.fame, Math.max(20, st.fame), 'm-f')}${meter('家资', st.wealth, 100, 'm-w')}${meter('健康', st.health, 100, 'm-h')}</div>${chart(p, bt, et, nowT)}</section>` : `<dl class="pp-ident"><div><dt>文化</dt><dd>${esc(p.birth.cultureName)}</dd></div><div><dt>信仰</dt><dd>${esc(p.birth.religionName)}</dd></div><div><dt>家境</dt><dd><i class="mr-meter"><s style="width:${p.initialWealth}%"></s></i>${p.initialWealth}</dd></div></dl>`;
-        const counts: any = { all: visible.length };
+        const counts: Record<string, number> = { all: visible.length };
         for (const e of visible) {
             const c = cat(e);
             counts[c] = (counts[c] || 0) + 1;
         }
-        const shown = visible.filter((e: any) => filter === 'all' || cat(e) === filter);
+        const shown = visible.filter((e: LifeTextEvent) => filter === 'all' || cat(e) === filter);
         const chips = `<div class="pp-filter" role="tablist">${Object.entries(G.LifeText.CATEGORY_NAME).filter(([k]) => k === 'all' || counts[k]).map(([k, n]) => `<button role="tab" data-person-filter="${k}" class="c-${k}${filter === k ? ' on' : ''}" aria-selected="${filter === k}">${esc(n)}<em>${counts[k] || 0}</em></button>`).join('')}</div>`;
         const events = shown.map((e: any) => { const t = G.Life.eventTime(p, e), cur = monthKey(t) === shownMonth, text = G.LifeText.eventText(p, e), w = e.result?.world; return `<li class="c-${cat(e)}${cur ? ' cur' : ''}"><button class="pp-ev" data-person-event="${esc(e.id)}"><i>${glyph(e)}</i><span><b>${esc(G.LifeText.titleOf(e))}</b><small>第 ${e.date.year} 年 ${e.date.month} 月 · ${born ? ageAt(p, t) + ' 岁 · ' : ''}${esc(e.place.name)}</small></span></button><p>${esc(text)}</p>${w && !text.includes(w.text) ? `<blockquote class="pp-world"><em>时局</em>${esc(w.text)}</blockquote>` : ''}</li>`; }).join('');
         const sketch: string = born ? G.LifeText.sketch(p, visible) : '';
@@ -299,32 +562,26 @@ interface PersonScope {
         G.Timeline.personBand?.({ from: bt, to: et, name: p.name, marks: p.events.map((e: any) => G.Life.eventTime(p, e)) });
         $('personFull').onclick = () => show(id, { year, full: !all });
         $('personList').onclick = list;
-        if (sketch) {
-            const button = $('personSketchCopy');
-            button.onclick = async () => {
-                try {
-                    await navigator.clipboard.writeText(sketch);
-                    button.textContent = '已复制小传';
-                } catch {
-                    window.getSelection()?.selectAllChildren($('personSketchText'));
-                    button.textContent = '请按 Ctrl+C 复制';
-                }
-            };
-        }
-        $('personCopy').onclick = async () => { try {
-            await navigator.clipboard.writeText(bio);
-            $('personCopy').textContent = '已复制';
-        }
-        catch (_) {
-            $('personCopy').textContent = '请选中传记文字复制';
-        } };
+        if (sketch) $('personSketchCopy').onclick = () => {
+            const title = p.name + ' · 人物小传';
+            return copyLife($('personSketchCopy'), title, title + ' · 截至' + monthText(all ? et : limit) + '\n\n' + sketch);
+        };
+        $('personCopy').setAttribute('aria-haspopup', 'dialog');
+        $('personCopy').onclick = () => chooseCopy(p, year, et, shown, all);
         $('personMap').onclick = () => { const trip = activeJourney(), point = trip && G.Navigation.journeyAt(trip, journeyView.elapsedDays), position = mapState(p, G.Timeline.year).position; if (point && monthKey(dateTime(p, point.date)) === monthKey(G.Timeline.year))
             focusJourney(trip);
         else if (position)
             focusPoint(position, 4); app.map.drawDynamic(); };
         $('personRename').onclick = () => rename(p);
-        if ($('personReroll'))
+        if ($('personReroll')) {
+            $('personReroll').setAttribute('aria-haspopup', 'dialog');
             $('personReroll').onclick = () => reroll(p);
+        }
+        if (originals.has(id)) {
+            panel.querySelector('.person-body').insertAdjacentHTML('afterbegin',
+                '<div class="pp-undo"><span>已替换 · 本次会话可撤回</span><button id="personUndo">撤回替换</button></div>');
+            $('personUndo').onclick = () => reroll(p, true);
+        }
         panel.querySelectorAll('[data-person-event]').forEach((b: any) => b.onclick = () => focusEvent(id, b.dataset.personEvent));
         panel.querySelectorAll('[data-person-filter]').forEach((b: any) => b.onclick = () => { filter = b.dataset.personFilter; const keep = panel.scrollTop; show(id, { year, full: all }); panel.scrollTop = keep; });
         if ($('personFootMore'))
@@ -377,30 +634,60 @@ interface PersonScope {
         } };
         input.onblur = () => finish(true);
     }
-    async function reroll(p: any) {
-        const btn = $('personReroll');
-        if (!btn || btn.disabled)
-            return;
-        const token = ++requestToken, originWorld = app.worldKey();
-        btn.disabled = true;
-        btn.textContent = '推演中…';
-        try {
-            const { id, worldKey, seed, ...base } = p.request;
-            const req = { ...base, name: p.nameParts?.source === 'custom' ? p.name : base.name || '' };
-            const next = await create(req, p.id);
-            if (!next)
-                return;
-            if (!panel.hidden && view === 'person' && activeId === p.id && token === requestToken && app.worldKey() === originWorld)
-                show(next.id, { year: req.mode === 'birth' ? dateTime(next, next.birth) : G.Timeline.year, full: req.mode === 'birth' });
-        }
-        catch (error: any) {
-            if (btn.isConnected && token === requestToken) {
-                btn.textContent = '再推一次';
-                btn.disabled = false;
+    function reroll(p: SavedLife, undo = false): void {
+        const old = originals.get(p.id);
+        if (undo && !old) return;
+        const dialog = personDialog(undo ? '撤回替换' : '再推一次', undo ? `
+            <p>恢复“${esc(old?.name)}”原先的人生。当前这条新人生将被移除。</p>
+            <footer><button data-cancel>取消</button><button class="ch-primary" data-undo>恢复原人生</button></footer>` : `
+            <p>按“${esc(p.name)}”的设定重新推演。随机项将重新抽取。</p>
+            <button class="pp-choice ch-primary" data-duplicate><b>另存一条人生</b><span>保留原人物，新人生加入“我的人物”。</span></button>
+            <button class="pp-choice" data-replace><b>替换原人生…</b><span>本次会话内可撤回，离开世界后无法恢复。</span></button>
+            <footer hidden><button data-cancel>取消</button><button data-confirm>确认替换</button></footer>`, 'pp-options');
+        const status = dialog.querySelector('p')!;
+        status.setAttribute('role', 'status');
+        dialog.querySelector('[data-cancel]')!.addEventListener('click', () => dialog.close());
+        dialog.querySelector('[data-replace]')?.addEventListener('click', () => {
+            status.textContent = '将覆盖“' + p.name + '”原先的人生。确定继续吗？';
+            dialog.querySelectorAll<HTMLButtonElement>('.pp-choice').forEach(b => b.hidden = true);
+            dialog.querySelector('footer')!.hidden = false;
+            dialog.querySelector<HTMLButtonElement>('[data-cancel]')!.focus();
+        });
+        let busy = false;
+        dialog.addEventListener('cancel', event => { if (busy) event.preventDefault(); });
+        async function apply(replace: boolean): Promise<void> {
+            if (busy) return;
+            busy = true;
+            const token = ++requestToken;
+            const buttons = dialog.querySelectorAll('button');
+            buttons.forEach(b => b.disabled = true);
+            status.textContent = undo ? '正在恢复原人生…' : '正在推演新人生…';
+            try {
+                let next: SavedLife;
+                if (undo && old) {
+                    const list: SavedLife[] = records().slice(), at = list.indexOf(p);
+                    if (at < 0) throw Error('当前人物已变更，请重新打开人物。');
+                    list[at] = old;
+                    await saveRevision(list);
+                    originals.delete(p.id);
+                    next = old;
+                } else {
+                    const req = { ...p.request, name: p.nameParts?.source === 'custom' ? p.name : p.request.name || '' };
+                    next = await create(req, { original: p, replace });
+                }
+                dialog.close();
+                if (token !== requestToken || panel.hidden || activeId !== p.id || view !== 'person') return;
+                show(next.id, { year: G.Timeline.year, full });
+                app.toast?.(undo ? '已恢复原人生' : replace ? '已替换，本次会话可撤回' : '已另存，原人生仍在“我的人物”中');
+            } catch (error) {
+                status.textContent = '操作未完成，原记录已保留。' + (error instanceof Error ? error.message : String(error));
+                buttons.forEach(b => b.disabled = false);
+                busy = false;
             }
-            if (token === requestToken)
-                app.toast?.('推演失败：' + error.message.split('\n')[0]);
         }
+        dialog.querySelector('[data-duplicate]')?.addEventListener('click', () => apply(false));
+        dialog.querySelector('[data-confirm]')?.addEventListener('click', () => apply(true));
+        dialog.querySelector('[data-undo]')?.addEventListener('click', () => apply(false));
     }
     function storyHTML(p: any, _time: unknown, _all: any, st: any) {
         if (!st.goal)
@@ -492,7 +779,10 @@ interface PersonScope {
             const ok = p.version === G.Life.VERSION || p.version === G.Life.LEGACY_VERSION, d = ok && p.events.find((e: any) => e.kind === 'death'), path = p.version === G.Life.VERSION && G.LifePaths.BY[p.story.role || p.story.path], ep = path && G.LifePaths.epithetOf(p.story.role || p.story.path, p.state?.fame || 0);
             return `<li><button data-person-record="${esc(p.id)}"><i class="${path ? 'g-' + esc(path.group) : ''}">${esc(path ? path.icon : p.name.slice(0, 1))}</i><span><b>${esc(p.name)}${ep ? ` <em>「${esc(ep)}」</em>` : ''}</b><small>${ok ? `${p.birth.year}–${d ? d.date.year : '?'} · ${path ? esc(path.label) + ' · ' : ''}${esc(p.birth.place.name)}${p.footprint ? ` · ${p.footprint.cities.length} 城` : ''}` : '旧版人物 · 当前版本无法打开'}</small></span></button><button class="pp-del${pendingDelete === p.id ? ' armed' : ''}" data-person-delete="${esc(p.id)}" title="${pendingDelete === p.id ? '再点一次确认删除' : '删除这个人物'}" aria-label="删除">${pendingDelete === p.id ? '确认删除' : '<svg viewBox="0 0 24 24"><path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12"/></svg>'}</button></li>`;
         }).join('');
-        render('已保存人物', records().length ? `<p class="tf-none pp-count">${records().length} 位人物 · 点选查看一生</p><ul class="person-list">${items}</ul>` : '<p class="tf-none">在历史地图上点一座当年存在的城市或一个省份，就能在那里生成人物：选好方向，看他随时局走遍天下。</p>');
+        render('我的人物', records().length ? `<p class="tf-none pp-count">${records().length} 位人物 · 点选查看一生</p><ul class="person-list">${items}</ul>` : '<p class="tf-none">这里保存你创建的人物。选择出生地或在历史地图上点一座城市、一个省份，即可推演人生。历代君主可按国名或姓名查阅。</p>',
+            '<button class="pri" id="personNew" aria-haspopup="dialog">选出生地创建</button><button id="personRulers" aria-haspopup="dialog">查历代君主</button>');
+        $('personNew').onclick = () => chooseOrigin(false);
+        $('personRulers').onclick = () => chooseOrigin(true);
         panel.scrollTop = 0;
         panel.querySelectorAll('[data-person-record]').forEach((b: any) => b.onclick = () => { pendingDelete = null; show(b.dataset.personRecord); });
         panel.querySelectorAll('[data-person-delete]').forEach((b: any) => b.onclick = async () => { const id = b.dataset.personDelete; if (pendingDelete !== id) {
@@ -589,6 +879,11 @@ interface PersonScope {
         // 只画最近的四十段，避免一生的线路把地图涂满
         return { position, lines: lines.slice(-40), stops };
     }
-    function reset() { requestToken++; activeId = null; selection = null; view = null; shownYear = null; shownMonth = null; journeyView = null; pendingDelete = null; hide(); }
+    function reset() {
+        requestToken++;
+        originals.clear();
+        document.querySelector<HTMLDialogElement>('.pp-dialog[open]')?.close();
+        activeId = null; selection = null; view = null; shownYear = null; shownMonth = null; journeyView = null; pendingDelete = null; hide();
+    }
     G.Person = { init, open, show, list, draw, reset, hide, onYear, focusEvent, current };
 })(window as unknown as PersonScope);

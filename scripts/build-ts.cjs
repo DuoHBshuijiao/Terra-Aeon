@@ -135,6 +135,8 @@ const entries = [
   ["src/ui/pontiff-life.ts", "site/engine/app/pontiff-life.js"],
   ["src/ui/species-lib.ts", "site/engine/app/species-lib.js"],
   ["src/ui/ruler-life.ts", "site/engine/app/ruler-life.js"],
+  ["src/ui/place-search.ts", "site/engine/app/place-search.js"],
+  ["src/ui/country-history.ts", "site/engine/app/country-history.js"],
   ["src/ui/military-settings.ts", "site/engine/app/military-settings.js"],
   ["src/ui/mobile.ts", "site/engine/app/mobile.js"],
   ["src/ui/world-store.ts", "site/engine/app/world-store.js"],

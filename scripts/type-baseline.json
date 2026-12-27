@@ -993,15 +993,15 @@
       "doubleAssert": 1
     },
     "src/ui/military-map.ts": {
-      "colonAny": 65,
+      "colonAny": 42,
       "arrayAny": 5,
-      "asAny": 2,
+      "asAny": 1,
       "genericAny": 2
     },
     "src/ui/military-panel.ts": {
-      "colonAny": 98,
+      "colonAny": 95,
       "genericAny": 24,
-      "arrayAny": 4
+      "arrayAny": 3
     },
     "src/ui/military-settings.ts": {
       "colonAny": 34
@@ -1060,25 +1060,23 @@
       "colonAny": 174
     },
     "src/ui/parts/timeline/01-body.ts": {
-      "colonAny": 374,
+      "colonAny": 363,
       "asAny": 2
     },
     "src/ui/parts/timeline/02-body.ts": {
-      "colonAny": 344,
+      "colonAny": 311,
       "arrayAny": 1
     },
     "src/ui/parts/timeline/03-body.ts": {
-      "colonAny": 206,
+      "colonAny": 190,
       "asAny": 1
     },
     "src/ui/parts/timeline/04-body.ts": {
-      "colonAny": 357,
+      "colonAny": 342,
       "arrayAny": 1
     },
     "src/ui/person.ts": {
-      "colonAny": 144,
-      "asAny": 1,
-      "arrayAny": 1,
+      "colonAny": 122,
       "doubleAssert": 1
     },
     "src/ui/play-trace.ts": {
@@ -1101,12 +1099,12 @@
       "asAny": 1
     },
     "src/ui/power-rank.ts": {
-      "colonAny": 42,
+      "colonAny": 37,
       "asAny": 1,
       "arrayAny": 1
     },
     "src/ui/religion-card.ts": {
-      "colonAny": 63,
+      "colonAny": 53,
       "asAny": 1
     },
     "src/ui/religion-lib.ts": {

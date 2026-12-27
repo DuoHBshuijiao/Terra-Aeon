@@ -5,7 +5,7 @@
  * 拖动或播放时间轴时随之重排；与五十年前相比的名次升降标在名次旁。点一国进入单国视角。 */
 (function (G: any) {
     'use strict';
-    const $ = (id: any): any => document.getElementById(id);
+    const $ = (id: string) => document.getElementById(id);
     const esc = (s: any) => String(s).replace(/[&<>"]/g, (c: any) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' } as any)[c]);
     // 五项指标：权重、配色、说明
     const DIMS = [
@@ -158,6 +158,7 @@
         const L = sort === 'all' ? R.list : R.list.slice().sort((a: any, b: any) => b[sort] - a[sort] || b.score - a.score);
         const total = R.list.reduce((s: any, x: any) => s + x.score, 0), [pat, patWhy] = pattern(R.list);
         const top = R.list[0];
+        const scroll = el.scrollTop, listScroll = el.querySelector('.pr-list')?.scrollTop ?? 0;
         const dim = DIMS.find(d => d.k === sort);
         const rows = L.slice(0, more ? L.length : SHOW).map((x: any, i: any) => {
             const p = x.p, nm = nameOf(p, y, x);
@@ -168,31 +169,34 @@
             }
             const tag = x.liege >= 0 ? `<small class="pr-tag" title="奉${esc(nameOf(x.liege, y, R.byP.get(x.liege)))}为宗主">附庸</small>` : x.vassals.length ? `<small class="pr-tag lord" title="附庸国力的四分之一计入：+${x.bonus.toFixed(1)}">${x.vassals.length} 附庸</small>` : '';
             const sum = Math.max(1e-9, x.base);
-            const bar = x.parts.map((v: any, k: any) => `<i style="width:${(v / Math.max(1e-9, R.list[0].score) * 100).toFixed(2)}%;background:${DIMS[k].col}" title="${DIMS[k].name} ${(v / sum * 100).toFixed(0)}%"></i>`).join('') + (x.bonus ? `<i class="pr-bonus" style="width:${(x.bonus / Math.max(1e-9, R.list[0].score) * 100).toFixed(2)}%" title="附庸加成 +${x.bonus.toFixed(1)}"></i>` : '');
+            const bar = dim ? `<i style="width:${(x[sort] / Math.max(1e-9, L[0][sort]) * 100).toFixed(2)}%;background:${dim.col}" title="${dim.name} · 相对第一名"></i>`
+                : x.parts.map((v: number, k: number) => `<i style="width:${(v / Math.max(1e-9, R.list[0].score) * 100).toFixed(2)}%;background:${DIMS[k].col}" title="${DIMS[k].name} ${(v / sum * 100).toFixed(0)}%"></i>`).join('') + (x.bonus ? `<i class="pr-bonus" style="width:${(x.bonus / Math.max(1e-9, R.list[0].score) * 100).toFixed(2)}%" title="附庸加成 +${x.bonus.toFixed(1)}"></i>` : '');
             const val = dim ? dimValue(dim.k, x) : x.score.toFixed(1);
             const pos = sort === 'all' ? x.rank : i + 1;
-            return `<li data-p="${p}" class="${p === T.focus ? 'on' : ''}${pos <= 3 ? ' top' + pos : ''}">
+            return `<li role="button" tabindex="0" data-p="${p}" class="${p === T.focus ? 'on' : ''}${pos <= 3 ? ' top' + pos : ''}">
         <span class="pr-rank"><b>${pos}</b>${sort === 'all' ? tr : ''}</span>
         <div class="pr-main"><div class="pr-name"><i style="background:rgb(${H.polities[p].color})"></i><span>${esc(nm)}</span>${tag}</div>
         <div class="pr-bar">${bar}</div>
         <div class="pr-sub"><span>人口 ${big(x.pop)}</span><span>兵 ${big(x.standing)}<small>常备</small></span><span>${areaTxt(x.area)}</span><span>城 ${x.cities}</span></div></div>
         <span class="pr-val${dim ? ' dim' : ''}">${val}${dim ? `<small>${dim.k === 'all' ? '' : '指数 ' + x.score.toFixed(1)}</small>` : `<small>${(x.score / Math.max(1e-9, total) * 100).toFixed(1)}%</small>`}</span></li>`;
         }).join('');
-        const legend = DIMS.map(d => `<span title="${esc(d.desc)} · 权重 ${Math.round(d.w * 100)}%"><i style="background:${d.col}"></i>${d.name}<small>${Math.round(d.w * 100)}</small></span>`).join('') + `<span title="宗主另得附庸国力的四分之一"><i class="pr-bonus"></i>附庸</span>`;
-        el.innerHTML = `<header><div><b>综合国力排行</b><small>${esc(T.dateLabel(y))} · 当世 ${R.list.length} 国${T.regPopAt && T.H.regionPop ? ' · 户口取当年记账' : R.snapYear !== null ? ` · 户口取第 ${R.snapYear} 年` : ' · 尚无户口记录，人口按土地承载估算'}</small></div><button class="tl-icon" data-x="1" title="关闭"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></header>
-      ${top ? `<div class="pr-hero" data-p="${top.p}"><div><small>天下格局</small><b>${pat}</b><span>${esc(patWhy)}</span></div><div class="pr-lead"><small>当世第一</small><b>${esc(nameOf(top.p, y, top))}</b><span>国力 ${top.score.toFixed(1)} · 占天下 ${(top.score / Math.max(1e-9, total) * 100).toFixed(0)}%</span></div></div>` : ''}
-      <div class="pr-sort">${SORTS.map(([k, n]) => `<button data-sort="${k}" class="${sort === k ? 'on' : ''}">${n}</button>`).join('')}</div>
+        const legend = dim ? `<span>${dim.k === 'mil' ? '折算兵力' : dim.name} · 第一名为满格</span>` : DIMS.map(d => `<span title="${esc(d.desc)} · 权重 ${Math.round(d.w * 100)}%"><i style="background:${d.col}"></i>${d.name}<small>${Math.round(d.w * 100)}</small></span>`).join('') + `<span title="宗主另得附庸国力的四分之一"><i class="pr-bonus"></i>附庸</span>`;
+        el.innerHTML = `<header><div><b>${dim ? dim.name + '排行' : '综合国力排行'}</b><small>${esc(T.dateLabel(y))} · 当世 ${R.list.length} 国${T.regPopAt && T.H.regionPop ? ' · 户口取当年记账' : R.snapYear !== null ? ` · 户口取第 ${R.snapYear} 年` : ' · 尚无户口记录，人口按土地承载估算'}</small></div><button class="tl-icon" data-x="1" aria-label="关闭国力排行" title="关闭"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></header>
+      ${top ? `<div class="pr-hero" data-p="${top.p}"><div><small>天下格局</small><b>${pat}</b><span>${esc(patWhy)}</span></div><div class="pr-lead"><small>综合国力第一</small><b>${esc(nameOf(top.p, y, top))}</b><span>国力 ${top.score.toFixed(1)} · 占天下 ${(top.score / Math.max(1e-9, total) * 100).toFixed(0)}%</span></div></div>` : ''}
+      <div class="pr-sort">${SORTS.map(([k, n]) => `<button data-sort="${k}" aria-pressed="${sort === k}" class="${sort === k ? 'on' : ''}">${n}</button>`).join('')}</div>
       <div class="pr-legend">${legend}</div>
       <ol class="pr-list">${rows || '<li class="none">这一年还没有成形的国家——拖动时间轴到城邦出现之后再看</li>'}${L.length > SHOW ? `<li class="pr-more"><button data-more="1">${more ? '只看前 ' + SHOW + ' 名' : `展开其余 ${L.length - SHOW} 国`}</button></li>` : ''}</ol>
       <details class="pr-note"><summary>国力怎么算</summary><p>五项各以当年最强的国家为满分归一，再按权重相加，五项合计满分 100：${DIMS.map(d => `<b>${d.name}</b> ${Math.round(d.w * 100)}%（${esc(d.desc)}）`).join('；')}。宗主另加附庸国力的四分之一，所以有附庸的大国可以超过 100。名次旁的 ▲▼ 与 ${TREND_SPAN} 年前相比。右侧百分比为占当世各国国力总和的份额。点一国进入单国视角。</p></details>`;
+        el.scrollTop = scroll;
+        el.querySelector('.pr-list').scrollTop = listScroll;
     }
-    function dimValue(k: any, x: any) {
+    function dimValue(k: string, x: any) {
         if (k === 'pop')
             return big(x.pop);
         if (k === 'area')
             return areaTxt(x.area);
         if (k === 'mil')
-            return big(x.standing + x.mobil * 0.35) + '<em>兵</em>';
+            return big(x.mil) + '<em>兵</em>';
         if (k === 'econ')
             return (x.norm.econ * 100).toFixed(0);
         if (k === 'dev')
@@ -207,6 +211,13 @@
         el.id = 'tlPower';
         el.hidden = true;
         document.body.appendChild(el);
+        el.addEventListener('keydown', (event: KeyboardEvent) => {
+            if (event.isComposing || event.repeat || !['Enter', ' '].includes(event.key)) return;
+            if (event.target instanceof HTMLElement && event.target.matches('li[data-p]')) {
+                event.preventDefault();
+                event.target.click();
+            }
+        });
         el.addEventListener('click', (e: any) => {
             if (e.target.closest('[data-x]'))
                 return hide();
@@ -214,7 +225,9 @@
             if (s) {
                 sort = s.dataset.sort;
                 render(true);
+                el.scrollTop = 0;
                 el.querySelector('.pr-list').scrollTop = 0;
+                el.querySelector('[data-sort].on')?.focus({ preventScroll: true });
                 return;
             }
             if (e.target.closest('[data-more]')) {

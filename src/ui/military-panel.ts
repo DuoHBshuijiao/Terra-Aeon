@@ -656,10 +656,10 @@
       ${ideas.length ? `<p class="wr-ideas">${ideas.map(([k, t]: any) => `<span data-year="${t}">${esc(H.ideas[k].name)}</span>`).join('')}</p>` : ''}
       ${L.length > 1 ? `<ol class="tf-steps">${L.map((x: any, i: number) => `<li data-year="${x[0]}" class="${x[1] === key && (i + 1 >= L.length || L[i + 1][0] > year) && x[0] <= year ? 'cur' : ''}"><i>${String(i + 1).padStart(2, '0')}</i><span>${esc(sysName(x[1]))}</span><b>${dateShort(x[0])}</b></li>`).join('')}</ol>` : ''}</section>`;
     }
-    function render(H: any, { polityId, region, year }: any) {
+    function render(H: any, { polityId, region, year }: { polityId?: number; region?: number; year: number }) {
         if (!H.military)
             return '';
-        const through = cutoff(year), rows: any[] = [], matches = (p: any) => p === polityId;
+        const through = cutoff(year), rows = [], matches = (p: number) => p === polityId;
         let win = 0, lose = 0, dead = 0, sieges = 0, aidAttack = 0, aidDefense = 0;
         for (const c of H.military.campaigns) {
             if (!c.battle || c.startTime > through || (region !== undefined && c.source !== region && c.target !== region))
@@ -674,18 +674,21 @@
                 continue;
             if (c.siege)
                 sieges++;
-            if (side) {
+            if (side && polityId !== undefined) {
                 wonBy(c, side) ? win++ : lose++;
                 if (c.endTime <= through)
                     dead += nationalDeaths(c, side, polityId);
             }
         }
         const recent = rows.sort((a, b) => b.startTime - a.startTime).slice(0, 20);
-        const aid = aidAttack + aidDefense;
+        const aid = aidAttack + aidDefense, judged = win + lose;
+        const log = polityId === undefined ? '' : `<p class="wr-tiny">已决 ${judged} 场 · 胜率 ${judged ? (100 * win / judged).toFixed(1) + '%' : '—'}（按已决战役计算）</p>
+            <div class="tl-city-acts"><button data-act="war-log" class="pri">查看本国全部战役</button></div>`;
         return `${polityId !== undefined ? systemHtml(H, polityId, year) : ''}<section class="tf-sec mr-sec"><h4><span>战史</span><small>截至${date(year)}</small></h4>
       <div class="tf-kpis wr-kpis"><div><small>战役</small><b>${rows.length}</b></div><div><small>胜 / 负</small><b>${win}<em>/ ${lose}</em></b></div><div><small>攻守城</small><b>${sieges}</b></div><div title="仅统计已收兵的战役，含战死、病亡与饥亡"><small>本国损失</small><b>${short(dead)}</b></div></div>
       ${aid ? `<p class="wr-tiny">主力参战 ${rows.length - aid} 场 · 出兵援盟 ${aid} 场（援攻 ${aidAttack}，援守 ${aidDefense}）</p>` : ''}
-      ${recent.map(c => campaign(H, c, { time: year, perspective: polityId })).join('') || '<p class="tf-none">截至此月没有战役记录。</p>'}${rows.length > 20 ? '<p class="tf-none">只列最近 20 场；拖动时间轴可查看更早的战报。</p>' : ''}</section>`;
+      ${log}${rows.length > 20 ? `<p class="tf-none">下列最近 20 场，共 ${rows.length} 场。</p>` : ''}
+      ${recent.map(c => campaign(H, c, { time: year, perspective: polityId })).join('') || '<p class="tf-none">截至此月没有战役记录。</p>'}</section>`;
     }
     G.MilitaryUI = { render, campaign, involves, name, date, dateShort, phaseLabel, atMonth, timelineOf, title, placeName, short, colorOf, msysAt, armyAt, movesAt, siegesOf, garrisonOf, sysName, unitName, SIEGE_OUT, POSTURE };
 })(typeof window !== 'undefined' ? window : globalThis);

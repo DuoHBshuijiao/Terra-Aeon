@@ -170,6 +170,8 @@ site/engine/app/religion-card.js
 site/engine/app/pontiff-life.js
 site/engine/app/species-lib.js
 site/engine/app/ruler-life.js
+site/engine/app/place-search.js
+site/engine/app/country-history.js
 site/engine/app/military-settings.js
 site/engine/app/mobile.js
 site/engine/app/world-store.js

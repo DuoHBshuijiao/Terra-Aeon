@@ -1251,12 +1251,12 @@
     // 近事条只留三条：先政局大事，再是有得失的战争；边塞与行政琐事只进“查看全部”
     function feedList() {
         const L = capEvents, win = feedWindow();
-        let hi: any = lastEventIdx();
+        const hi = lastEventIdx();
         const big: any = [], wars = [];
         let total: any = 0;
         for (let i: any = hi; i >= 0 && L[i].time > year - win; i--) {
             const e = L[i];
-            if (!feedFocusOk(e))
+            if (NOISE_FEED.has(e.kind) || !feedFocusOk(e))
                 continue;
             total++;
             if (e.kind === 'campaign') {
@@ -1282,7 +1282,9 @@
         return { rows, idx: rows.map((r: any) => r.i), more: total - rows.length, win };
     }
     function feedRowText(row: any) { return briefText(capEvents[row.i]); }
-    let feedSig: any = '', feedAllOpen: any = false, faLock: any = false, legMore: any = false;
+    let feedSig = '', feedAllOpen = false, faLock = false, legMore = false;
+    let recentSpan = 25, detailSpan = 25, allPeriods = false, feedPage = 0;
+    let feedReturn: HTMLElement | null = null;
     let legMin: any;
     try {
         const choice = localStorage.getItem('terrain-tlleg-min');
@@ -1311,26 +1313,34 @@
     const CAT_NAME: any = { war: '征战', state: '政权', pact: '盟约', wonder: '奇观大工', revolt: '民变', idea: '思潮', faith: '宗教', city: '城市', woe: '灾异', people: '户口', civ: '文明' };
     function renderFeed() {
         const cap = tlDollar('tlTicker'), f = feedList(), sig = f.rows.map((r: any) => r.i).join(',') + '|' + f.more;
+        recentSpan = f.win;
         if (feedAllOpen && !faLock)
             renderFeedAll();
         if (sig === feedSig)
             return;
         const prev = new Set(feedSig.split('|')[0].split(','));
         feedSig = sig;
-        if (!f.idx.length) {
+        if (!f.idx.length && !f.more) {
             cap.hidden = true;
             cap.innerHTML = '';
             return;
         }
         cap.hidden = feedAllOpen;
         cap.innerHTML = f.rows.map((row: any) => { const i = row.i, e = capEvents[i], age = (year - e.time) / f.win, cat = EV_CAT[e.kind] || 'state'; return `<button class="tl-feed-row c-${cat}${prev.has(String(i)) ? '' : ' flash'}" data-e="${i}" title="${escTl(unpre(e.text))}" style="opacity:${(1 - 0.5 * Math.min(1, age)).toFixed(2)}"><i class="tl-feed-dot"></i><small>${shortDate(e.time)}</small><span>${escTl(feedRowText(row))}</span></button>`; }).join('')
-            + (f.rows.length + f.more > 3 ? `<button class="tl-feed-more" data-all="1" title="展开这段时间各地发生的全部大事">同期 ${f.rows.length + f.more} 件<b>全部</b><svg viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></svg></button>` : '');
+            + (f.more > 0 ? `<button class="tl-feed-more" data-all="1" title="展开这段时间${focusP>=0?'本国相关':'各地'}大事">同期 ${f.rows.length + f.more} 件<b>全部</b><svg viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></svg></button>` : '');
     }
     // 同期大事的完整列表：按时间倒序，带类别；点一条跳过去
-    function feedAllList() { const L = capEvents, win = feedWindow(), out = []; for (let i: any = lastEventIdx(); i >= 0 && L[i].time > year - win; i--)
-        if (feedFocusOk(L[i]) && !NOISE_FEED.has(L[i].kind))
-            out.push(i); return { out, win }; }
-    let feedAllSig: any = '';
+    function feedAllList() {
+        const out: number[] = [];
+        const start = allPeriods ? 0 : Math.max(0, monthIndex(year - detailSpan) + 1);
+        for (let i = allPeriods ? capEvents.length - 1 : lastEventIdx(); i >= 0; i--) {
+            const record = capEvents[i];
+            if (monthIndex(record.time) < start) break;
+            if (!NOISE_FEED.has(record.kind) && feedFocusOk(record)) out.push(i);
+        }
+        return { out, start: start / 12 };
+    }
+    let feedAllSig = '';
     let magicEvents: any = [], magicFeed: any = false, magicFilter: any='', magicPage: any=0;
     const feedClose = '<button class="tl-icon" data-x="1" title="收起"><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>';
     function renderFeedAll() {
@@ -1369,31 +1379,55 @@
             el.innerHTML = `<header><div><b>魔潮纪事</b><small>共 ${indexes.length} 件 · 点选可回到当年</small></div>${feedClose}</header><div class="tl-arc-filter">${pick}</div><ul>${rows||'<li>本世界没有这类事件</li>'}</ul>${pager}`;
             return;
         }
-        const { out, win } = feedAllList(), sig = out.length + ':' + (out[0] ?? -1) + ':' + monthIndex(year);
-        if (sig === feedAllSig)
-            return;
+        const sig = [focusP, monthIndex(year), allPeriods, feedCatFilter, feedPage, tlApp.noPrefix].join(':');
+        if (sig === feedAllSig) return;
         feedAllSig = sig;
-        const n: any = {};
-        out.forEach((i: any) => { const c = EV_CAT[capEvents[i].kind] || 'state'; n[c] = (n[c] || 0) + 1; });
-        const sum = Object.keys(CAT_NAME).filter((c: any) => n[c]).map((c: any) => `<span class="c-${c}${feedCatFilter === c ? ' on' : ''}" data-cat="${c}" title="点击只看「${CAT_NAME[c]}」类别">${CAT_NAME[c]} ${n[c]}</span>`).join('');
-        const filtered = feedCatFilter ? out.filter((i: any) => (EV_CAT[capEvents[i].kind] || 'state') === feedCatFilter) : out;
-        let lastY: any = null;
-        const rows = filtered.map((i: any) => {
-            const e = capEvents[i], c = EV_CAT[e.kind] || 'state', head = e.time !== lastY ? `<b>${shortDate(e.time)}</b>` : '<b class="same"></b>';
+        const { out, start } = feedAllList(), n: Record<string,number> = {};
+        const category = (i: number): string => EV_CAT[capEvents[i].kind] || 'state';
+        for (const i of out) n[category(i)] = (n[category(i)] || 0) + 1;
+        const chip = (cat: string, title: string, amount: number) =>
+            `<button data-cat="${cat}" aria-pressed="${feedCatFilter===cat}">${title} ${amount}</button>`;
+        const sum = chip('', '全部', out.length) + Object.keys(CAT_NAME).filter(c => n[c] || c===feedCatFilter)
+            .map(c => chip(c, CAT_NAME[c], n[c] || 0)).join('');
+        const filtered = feedCatFilter ? out.filter(i => category(i) === feedCatFilter) : out;
+        const size = 80, pages = Math.max(1,Math.ceil(filtered.length / size));
+        feedPage = Math.min(Math.max(0,feedPage),pages-1);
+        let lastY: number | null = null;
+        const rows = filtered.slice(feedPage*size,(feedPage+1)*size).map(i => {
+            const e = capEvents[i], c = category(i), head = e.time !== lastY ? `<b>${shortDate(e.time)}</b>` : '<b class="same"></b>';
             lastY = e.time;
-            return `<li data-e="${i}" title="${escTl(unpre(e.text))}">${head}<i class="c-${c}">${CAT_NAME[c]}</i><span>${escTl(briefText(e))}</span></li>`;
+            return `<li role="button" tabindex="0" data-e="${i}" title="${escTl(unpre(e.text))}">${head}<i class="c-${c}">${CAT_NAME[c]}</i><span>${escTl(briefText(e))}</span></li>`;
         }).join('');
-        el.innerHTML = `<header><div><b>第 ${Math.max(0, Math.round(year - win))}–${Math.floor(year)} 年 · 各地大事${feedCatFilter ? ` · ${CAT_NAME[feedCatFilter]}` : ''}</b><small>${filtered.length} 件 · 点分类筛选，点一件事地图飞到那里</small></div>${feedClose}</header><div class="tl-fa-sum">${sum}</div><ul>${rows || '<li class="none">这段时间暂无此类大事</li>'}</ul>`;
+        const pager = pages<2 ? '' : `<nav class="tl-fa-pager"><button data-feed-page="-1"${feedPage?'':' disabled'}>上一页</button>
+            <span>${feedPage+1} / ${pages}</span><button data-feed-page="1"${feedPage+1<pages?'':' disabled'}>下一页</button></nav>`;
+        const place = focusP<0 ? '各地大事' : escTl(nameWhen(focusP,Math.max(H.polities[focusP].born,Math.min(year,lifeEnd(focusP)))))+'相关大事';
+        const span = allPeriods ? '全部年代' : shortDate(start)+' 至 '+shortDate(year);
+        el.innerHTML = `<header><div><b>${place} · ${filtered.length} 件</b><small>${span}${feedCatFilter?' · '+CAT_NAME[feedCatFilter]:''}</small></div>${feedClose}</header>
+            <div class="tl-fa-sum"><button data-feed-period aria-pressed="${allPeriods}">${allPeriods?'回到同期':'全部年代'}</button>${sum}</div>
+            <ul>${rows || '<li class="none">当前范围暂无'+(feedCatFilter?CAT_NAME[feedCatFilter]:'相关')+'大事。可选择全部类别、换年代或调整月份。</li>'}</ul>${pager}`;
     }
-    function toggleFeedAll(force: any, magic: any = false) {
-        feedAllOpen = force === undefined ? !feedAllOpen : force;
+    function toggleFeedAll(force?: boolean, magic = false) {
+        const opening = force === undefined ? !feedAllOpen : force;
+        if (opening) {
+            detailSpan = recentSpan;
+            feedPage = 0;
+            allPeriods = false;
+            feedCatFilter = '';
+            feedReturn = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        }
+        feedAllOpen = opening;
         magicFeed = feedAllOpen && magic;
         if(magicFeed){magicFilter='';magicPage=0;}
         tlDollar('tlMagic').setAttribute('aria-expanded', String(magicFeed));
         tlDollar('tlMagic').classList.toggle('on', magicFeed);
         const el = tlDollar('tlFeedAll');
         el.hidden = !feedAllOpen;
-        tlDollar('tlTicker').hidden = feedAllOpen || !feedSig.split('|')[0];
+        tlDollar('tlFocus').inert = feedAllOpen && focusP >= 0;
+        tlDollar('tlTicker').hidden = feedAllOpen || (!feedSig.split('|')[0] && !Number(feedSig.split('|')[1]));
+        if (!opening && feedReturn?.isConnected) {
+            feedReturn.focus({preventScroll:true});
+            feedReturn = null;
+        }
         if (feedAllOpen) {
             G.Person?.hide();
             G.PowerRank?.hide();
@@ -1403,6 +1437,7 @@
             feedAllSig = '';
             renderFeedAll();
             el.querySelector('ul').scrollTop = 0;
+            el.querySelector('[data-x]')?.focus({preventScroll:true});
         }
     }
     /* 事件发生地的涟漪：时间走到一件事时在那里荡开一圈，一秒多就消失；暂停时不会停在地图上 */
