@@ -19,7 +19,7 @@ interface WizardScope {
     'use strict';
     const { Q, PAGES } = G.Config;
     const $ = (id: string): any => document.getElementById(id);
-    const esc = (value: any) => String(value).replace(/[&<>"']/g, (c: string) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' } as Record<string, string>)[c]);
+    const esc = (value: unknown) => String(value).replace(/[&<>"']/g, (c: string) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' } as Record<string, string>)[c]);
     let st: any = null, page = -2, mapMode = false, onDone: any = null;
     const BLANK_SIZE = -3;
     let blankState: any, geographyOnly = false;
@@ -28,7 +28,7 @@ interface WizardScope {
     function randomWorldName() {
         let libs = [];
         try {
-            libs = G.NameGen && G.CULTURE_LIBRARIES ? G.NameGen.libraries({}) : [];
+            libs = G.NameGen && G.CULTURE_LIBRARIES ? G.NameGen.libraries({ cultureSelection: [], customLibraries: G.Home.snapshot().custom }) : [];
         }
         catch (_) {
             libs = [];

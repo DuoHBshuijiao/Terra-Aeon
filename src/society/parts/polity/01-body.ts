@@ -1,5 +1,5 @@
     const TICK = 10;
-    const THEOCRACY_TYPE: any = { monotheist: 1.5, dualist: 1.3, dharmic: 1.2, polytheist: 1, ancestral: 0.6, shamanic: 0.6, philosophy: 0.3 };
+    const THEOCRACY_TYPE: Record<string, number> = { monotheist: 1.5, dualist: 1.3, dharmic: 1.2, polytheist: 1, ancestral: 0.6, shamanic: 0.6, philosophy: 0.3 };
     function theocracyProbability(religion: any, style: any) {
         return Math.min(1, 0.03 * (THEOCRACY_TYPE[religion.type] || 1) * (style === 'temple' ? 2 : 1) * G.HumanRules.multiplier(G.HumanRules.effects(religion).theocracyChance));
     }
@@ -26,7 +26,7 @@
     } return value; }
     // 历史用名集合只增不删。按本次推演的集合与冻结名单隔离游标。
     const placeCursorsPol = new WeakMap<Set<string>, WeakMap<string[], number>>();
-    function drawRulingName(lib: NameLib, kind: NameKind, used: Set<string>, rnd: NameRng) {
+    function drawRulingName(lib: NameLib, kind: NameKind, used: Set<string>, rnd: NameRng, nearby?: readonly string[]): string {
         if (lib['unnamed'])
             return kind === 'state' ? '未命名政权' : kind === 'city' ? '未命名城邑' : '未命名地区';
         const key = kind === 'state' ? 'states' : kind === 'city' ? 'cities' : 'provinces';
@@ -36,6 +36,15 @@
             if (!cursors) placeCursorsPol.set(used, cursors = new WeakMap());
             let i = cursors.get(list) ?? 0;
             while (i < list.length && (!list[i] || used.has(list[i]))) i++;
+            if (i < list.length && kind === 'state' && nearby?.length) {
+                const chosen = G.NameGen.stateIndex(list, i, used, nearby);
+                // 未取用的候选留给其他国家，不能随游标一起丢弃。
+                if (chosen >= 0) {
+                    cursors.set(list, chosen === i ? i + 1 : i);
+                    used.add(list[chosen]);
+                    return list[chosen];
+                }
+            }
             cursors.set(list, Math.min(i + 1, list.length));
             if (i < list.length) {
                 used.add(list[i]);
@@ -43,7 +52,7 @@
             }
         }
         const source = kind === 'state' && lib.c && Array.isArray(lib.c.prefixes) ? { ...lib, c: { ...lib.c, prefixes: lib.c.prefixes.filter((x: string) => !x.startsWith('后')) } } : lib;
-        return G.NameGen.make(source, kind, used, rnd, { listExhausted: true });
+        return G.NameGen.make(source, kind, used, rnd, { listExhausted: true, neighbors: nearby });
     }
     function advancePlaceName(state: any, year: number, civ: any, owner: any, firstKind: any, libKeyOf: any, draw: any) {
         const key = libKeyOf(civ);
@@ -81,34 +90,68 @@
             return splitStateName({ civ, cap: q.cap }, { civ: prior, cap: A.cap, short: prev[1], bare: prev[2] }, libKeyOf, cx, cy, width, used);
         return null;
     }
-    function buildDynastyHouses(q: any, polities: any, libAt: any, rnd: any, CE: any) {
+    interface DynastyHousePolity {
+        born: number;
+        died: number | null;
+        parents: { kind: string; id: number }[];
+        restoreYear?: number;
+        dyn?: number[];
+        republic?: boolean;
+        houses: HistoricHouse[];
+        house: string;
+        houseName: string;
+    }
+    interface DynastyHouseStyle {
+        people: { surnames: string[] };
+        house: string;
+    }
+    function buildDynastyHouses(
+        q: DynastyHousePolity,
+        polities: DynastyHousePolity[],
+        libAt: (realm: DynastyHousePolity, year: number) => CultureLibraryInput,
+        rnd: () => number,
+        CE: { ext(lib: CultureLibraryInput): DynastyHouseStyle },
+        histV = 0
+    ): void {
         q.houses = [];
-        const cultureAt = (y: number) => rulingCultureAtPol(q, y), culture = cultureAt(q.born), X = CE.ext(libAt(q, q.born));
-        const S = X.people.surnames, rp = q.parents.find((x: any) => x.kind === 'restore' && q.restoreYear !== undefined && q.restoreYear <= q.born), dp = q.parents.find((x: any) => x.kind === 'dynasty');
-        const parent = rp && polities[rp.id], prior = parent && datedName(parent.houses || [], q.born), inherited = !!(prior && culture !== -1 && rulingCultureAtPol(parent, Math.min(q.born, parent.died === null ? q.born : parent.died)) !== -1 && libAt(parent, Math.min(q.born, parent.died === null ? q.born : parent.died)).id === libAt(q, q.born).id);
-        const other = (old: any, pool: any) => { if (pool.length <= 1)
-            return old && pool.includes(old) ? old : pool[0]; const i = pool.indexOf(old); return i < 0 ? pool[Math.floor(rnd() * pool.length)] : pool[(i + 1 + Math.floor(rnd() * (pool.length - 1))) % pool.length]; };
+        const engine: PersonNameEngine | undefined = G.Anthroponymy;
+        const cultureAt = (y: number): number => rulingCultureAtPol(q, y);
+        const culture = cultureAt(q.born), firstLib = libAt(q, q.born), X = CE.ext(firstLib);
+        const S = engine?.surnamePool(firstLib, histV) ?? X.people.surnames;
+        const rp = q.parents.find(x => x.kind === 'restore' && q.restoreYear !== undefined && q.restoreYear <= q.born);
+        const dp = q.parents.find(x => x.kind === 'dynasty');
+        const parent = rp && polities[rp.id];
+        const prior: HistoricHouse | undefined = parent && datedName(parent.houses || [], q.born);
+        const at = Math.min(q.born, parent?.died ?? q.born);
+        const inherited = !!(prior && parent && culture !== -1 && rulingCultureAtPol(parent, at) !== -1 && libAt(parent, at).id === firstLib.id);
+        const other = (old: string, pool: readonly string[]): string => {
+            if (pool.length <= 1) return old && pool.includes(old) ? old : pool[0];
+            const i = pool.indexOf(old);
+            return i < 0 ? pool[Math.floor(rnd() * pool.length)] : pool[(i + 1 + Math.floor(rnd() * (pool.length - 1))) % pool.length];
+        };
         let house = inherited ? prior[1] : S[Math.floor(rnd() * S.length)];
         const dynastyParent = dp && polities[dp.id];
         if (!rp && dynastyParent) { // 同一法统里近几朝用过的家族不再重复（不会出现第四个“阿契美尼德王朝”）
             const recent = new Set();
-            let a = dynastyParent;
+            let a: DynastyHousePolity | undefined = dynastyParent;
             for (let g = 0; a && g < 8; g++) {
                 for (const hh of a.houses || [])
                     recent.add(hh[1]);
-                const up = a.parents.find((x: any) => x.kind === 'dynasty');
-                a = up ? polities[up.id] : null;
+                const up: { id: number } | undefined = a.parents.find(x => x.kind === 'dynasty');
+                a = up ? polities[up.id] : undefined;
             }
             for (let t = 0; t < 12 && recent.has(house); t++)
                 house = other(house, S);
         }
         if (culture === -1)
             house = '未详';
-        const formatted = (name: any, x: any, c: any) => q.republic ? '' : c === -1 ? '家族未详' : x.house.replace('{s}', name);
+        const formatted = (name: string, x: DynastyHouseStyle, c: number): string => q.republic ? '' : c === -1 ? '家族未详' : x.house.replace('{s}', name);
         q.houses.push([q.born, house, inherited ? prior[2] : formatted(house, X, culture), 0, undefined, inherited ? prior[5] : culture, inherited]);
         const Dy = q.dyn || [];
         for (let i = 0; i < Dy.length; i += 2) {
-            const year = Dy[i], civ = cultureAt(year), x = CE.ext(libAt(q, year)), pool = x.people.surnames, recent = new Set(q.houses.slice(-3).map((v: any) => v[1]));
+            const year = Dy[i], civ = cultureAt(year), lib = libAt(q, year), x = CE.ext(lib);
+            const pool = engine?.surnamePool(lib, histV) ?? x.people.surnames;
+            const recent = new Set(q.houses.slice(-3).map(v => v[1]));
             let next = other(house, pool);
             for (let t = 0; t < 6 && recent.has(next); t++)
                 next = other(house, pool);
@@ -126,25 +169,49 @@
             return;
         const HS = q.houses;
         let hk = 0, house = HS[0][1];
-        const years = new Set<any>(q.rulingCulture.map((x: any) => x[0]).filter((y: any) => y >= q.born && y <= end));
+        const years = new Set<number>(q.rulingCulture.map((x: [number, number]) => x[0]).filter((y: number) => y >= q.born && y <= end));
         if (q.settled !== undefined && q.settled >= q.born && q.settled <= end)
             years.add(q.settled);
-        for (let y = q.born; y <= end; y += 20)
+        // 按列国实际轮次复核版图、宗藩、文明阶段及置省条件；旧版保留从建国起的二十年采样。
+        const step: number = context.governmentStep || 20;
+        years.add(q.born);
+        for (let y = context.governmentStep ? Math.ceil(q.born / step) * step : q.born; y <= end; y += step)
             years.add(y);
+        if (context.governmentHistory) {
+            // 轮次之间独立、定居或转为神权时，官制跟随事件日期。
+            for (const y of [q.rebelUntil, q.looseUntil, q.theo])
+                if (typeof y === 'number' && y >= q.born && y <= end) years.add(y);
+            for (const [y] of context.governmentHistory.get(q.id) || [])
+                if (y >= q.born && y <= end) years.add(y);
+        }
         let last = '';
-        for (const year of [...years].sort((a: any, b: any) => a - b)) {
+        for (const year of [...years].sort((a, b) => a - b)) {
             const k = govKey(q, year), civ = rulingCultureAtPol(q, year), X = CE.ext(libAt(q, year));
-            const label = civ === -1 ? '制度未详' : (X.gov.org && X.gov.org[k]) || k, style = civ === -1 ? null : context.governmentStyle ? context.governmentStyle(q, year, X) : X.gov.style, marker = JSON.stringify([k, label, style]);
+            const label = civ === -1 ? '制度未详' : k === 'tribal-loose' ? '部落联盟' : (X.gov.org && X.gov.org[k]) || k, style = civ === -1 ? null : context.governmentStyle ? context.governmentStyle(q, year, X) : X.gov.style, marker = JSON.stringify([k, label, style]);
             if (marker !== last) {
                 q.gov.push([G.HistoryDate.ceil(year), label, k, style]);
                 last = marker;
             }
         }
-        const RKEY: any = { clan: 'king', rebel: 'rebel', theo: 'theo', republic: 'republic', vassal: 'vassal', nomad: 'nomad', chief: 'chief', city: 'city', central: 'king', feudal: 'king', empire: 'empire', king: 'king' };
+        const RKEY: Record<string, string> = { 'tribal-loose': 'chief', clan: 'king', rebel: 'rebel', theo: 'theo', republic: 'republic', vassal: 'vassal', nomad: 'nomad', chief: 'chief', city: 'city', central: 'king', feudal: 'king', empire: 'empire', king: 'king' };
         let y = q.born, idx = 0;
         if (!regCount.has(q.lin))
             regCount.set(q.lin, new Map());
         const RC = regCount.get(q.lin);
+        const engine: PersonNameEngine | undefined = G.Anthroponymy;
+        // 保留同一法统的序号计数。新版须等继承关系明确后再取个人名、统计同名君主。
+        const deferred = new Map<number, string>();
+        function regnalName(id: string, given: string, index: number): string {
+            const nameKey = id + ':' + given, count = (RC.get(nameKey) || 0) + 1;
+            RC.set(nameKey, count);
+            const key = q.lin + ':' + nameKey;
+            if (count === 1) firstOf.set(key, [q.rulers, index]);
+            else if (count === 2) {
+                const first = firstOf.get(key);
+                if (first) first[0][first[1]][1] += CE.NUM[1];
+            }
+            return given + (count >= 2 ? CE.NUM[Math.min(15, count)] : '');
+        }
         while (y < end || idx === 0) {
             const year = Math.min(end, G.HistoryDate.ceil(y));
             while (hk + 1 < HS.length && year >= HS[hk + 1][0])
@@ -158,26 +225,22 @@
                 len = Math.min(len, q.rebelUntil - y);
             if (hk + 1 < HS.length && y + len > HS[hk + 1][0])
                 len = Math.max(1, HS[hk + 1][0] - y);
-            let nm: any = CE.personName(lib, rnd, { surname: rep || k === 'rebel' ? undefined : house });
+            let nm: { given: string; surname: string } = CE.personName(lib, rnd, { surname: rep || k === 'rebel' ? undefined : house });
             if (X.regnal !== 'number')
-                for (let t = 0; t < 6 && q.rulers.slice(-8).some((r: any) => r[1].endsWith(nm.given)); t++)
+                for (let t = 0; t < 6 && q.rulers.slice(-8).some((r: { 1: string; 5: string }) => r[5] === nm.given || r[1].endsWith(nm.given)); t++)
                     nm = CE.personName(lib, rnd, { surname: rep || k === 'rebel' ? undefined : house });
-            let disp: any;
+            let disp: string;
             if (civ === -1)
                 disp = '姓名未详';
             else if (rep || k === 'rebel')
-                disp = X.regnal === 'number' ? nm.given : nm.surname + nm.given;
+                disp = G.Toponymy?.get(lib.id)?.mode === 'phonographic'
+                    ? CE.fullName(X.family, nm)
+                    : X.regnal === 'number' ? nm.given : nm.surname + nm.given;
             else if (X.regnal === 'number') {
-                const nameKey = lib.id + ':' + nm.given, c = (RC.get(nameKey) || 0) + 1;
-                RC.set(nameKey, c);
-                disp = nm.given + (c >= 2 ? CE.NUM[Math.min(15, c)] : '');
-                if (c === 1)
-                    firstOf.set(q.lin + ':' + nameKey, [q.rulers, q.rulers.length]);
-                else if (c === 2) {
-                    const f0 = firstOf.get(q.lin + ':' + nameKey);
-                    if (f0)
-                        f0[0][f0[1]][1] += CE.NUM[1];
-                }
+                if (engine?.tradition(lib, context.histV)?.numbered) {
+                    deferred.set(idx, lib.id);
+                    disp = nm.given;
+                } else disp = regnalName(lib.id, nm.given, idx);
             }
             else if (X.regnal === 'temple')
                 disp = (CE.TEMPLE[idx] || '') + ' ' + nm.surname + nm.given;
@@ -198,21 +261,28 @@
                 L[1] = '末帝 ' + (temple ? L[1].slice(temple.length + 1) : L[1]);
             }
         }
-        rulerLives(q, polities || [], context.rnd, context.govKey, end, context.warAt, context.terms);
+        const nephews = new Set<number>();
+        const grandsons = rulerLives(q, polities || [], context.rnd, context.govKey, end, context.warAt, context.terms, nephews);
+        if (context.histV >= 9) engine?.rulers(q, (y: number) => libAt(q, y), context.histV, context.seed, grandsons, nephews, deferred);
+        for (const [i, id] of deferred) {
+            const row = q.rulers[i];
+            row[1] = regnalName(id, row[5], i);
+        }
     }
     // 君主怎样上位、怎样结束：[6] 上位方式 [7] 即位年龄 [8] 结局 [9] 退位或被废后又活了几年。
     // 由世系推出：开国之君看建国方式；同一王朝里多半父死子继，偶有兄终弟及、叔侄相承、幼主即位；换王朝看是政变还是绝嗣入继；
     // 结局由下一位怎样上位反推（被篡、被废、禅让），末代之君看国家怎样终结；其余寿终或病逝，偶有遇刺、战殁、意外。
-    function rulerLives(q: any, _polities: unknown, rnd: any, govKey: any, end: number, warAt: any, terms: any) {
+    function rulerLives(q: any, _polities: unknown, rnd: () => number, govKey: any, end: number, warAt: any, terms: any, nephews?: Set<number>) {
         const R = q.rulers;
+        const grandsons = new Set<number>();
         if (!R || !R.length)
-            return;
-        const pk = (kind: any) => q.parents.find((x: any) => x.kind === kind), HS = q.houses || [];
-        const nomad = (y: number) => govKey(q, y) === 'nomad' || govKey(q, y) === 'chief';
+            return grandsons;
+        const pk = (kind: string) => q.parents.find((x: { kind: string }) => x.kind === kind), HS = q.houses || [];
+        const nomad = (y: number) => ['nomad', 'chief', 'tribal-loose'].includes(govKey(q, y));
         const between = (a: number, b: number) => a + rnd() * (b - a);
         for (let i = 0; i < R.length; i++) {
             const r = R[i], y = r[0], prev = i ? R[i - 1] : null, k = govKey(q, y);
-            let acc: any, age: any;
+            let acc: string, age: number;
             if (i === 0) {
                 if (q.rtype) {
                     acc = 'rebel';
@@ -298,6 +368,7 @@
                     age = Math.max(16, pEnd - between(-4, 12));
                 }
                 else if (u < 0.92) {
+                    nephews?.add(i); // 幼侄也记为 regency，但不能把叔父当作生父。
                     acc = 'nephew';
                     age = pEnd - between(14, 30);
                     if (age < 15) {
@@ -306,6 +377,8 @@
                     }
                 }
                 else if (u < 0.95) {
+                    // 幼孙的公开继位类型仍是 regency，取名时保留跨两代的信息。
+                    grandsons.add(i);
                     acc = 'grandson';
                     age = pEnd - between(38, 56);
                     if (age < 15) {
@@ -376,6 +449,7 @@
             r[8] = fate;
             r[9] = after;
         }
+        return grandsons;
     }
     function alignCultureYear(original: any, refined: any, year: number, proposed: number) {
         let i = 0;

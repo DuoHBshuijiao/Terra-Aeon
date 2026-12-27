@@ -1,23 +1,55 @@
         // ---------- 重新划省：人口繁盛的省析置新省；接收来的省，新主人（尤其异族）过些年按自己的意思重划，旧省撤销 ----------
         const rndD = mulberry32Pol((h.seed | 0) + 5353); // 独立随机流
         let PCAP = 0;
-        {
+        if (!historicalProvinces) {
             let s = 0;
             for (const c of CPol.cities)
                 if (!c.lost && !c.fort)
                     s += c.final || 0;
             PCAP = 1.6 * s / Math.max(1, nPP);
         } // 一省城市人口的上限：今天一个省平均水平的 1.6 倍
-        function regroup(list: any, p: any, y: any) {
-            const old = new Set(list.map((X: any) => X.id)), regs = [];
+        function regroup(list: { id: number; n: number; abolished: number | null; abolishWhy?: string }[], p: number, y: number, mergeOnly = false): boolean {
+            const old = new Set(list.map(X => X.id)), regs: number[] = [];
             for (let r = 1; r <= nR; r++)
                 if (old.has(prov[r]) && owner[r] === p)
                     regs.push(r);
             if (regs.length < 2)
                 return false;
+            const plans = historicalProvinces ? provinceGroups(regs, p, y) : null;
+            if (mergeOnly && plans?.length !== 1) return false;
+            // 重划不能无故丢掉已设治的辖区，交通中断由可达性校验处理。
+            if (plans && plans.reduce((total, g) => total + g.regions.length, 0) !== regs.length) return false;
+            const groups = plans ? plans.map(g => g.regions) : legacyGroups(regs, p, y);
+            if (groups.length === list.length && groups.every(g => { const v = prov[g[0]]; return g.every(r => prov[r] === v) && PV[v].n === g.length; }))
+                return false; // 与原来的划分一样
+            const news: number[] = [];
+            for (const [index, g] of groups.entries()) {
+                const pa = [...new Set(g.map(r => prov[r]))].filter(v => v >= 0);
+                const seat = plans ? plans[index].seat : seatRegion(g, y);
+                if (seat < 0) {
+                    for (const r of g)
+                        setProv(r, -1, y);
+                    continue;
+                }
+                const v = newProv(y, p, seat, 'redraw', pa);
+                for (const r of g)
+                    setProv(r, v, y);
+                news.push(v);
+            }
+            const olds = [];
+            for (const X of list)
+                if (X.n === 0 && X.abolished === null) {
+                    X.abolished = y;
+                    X.abolishWhy = 'redraw';
+                    olds.push(X.id);
+                }
+            ev(y, 'provRedraw', { p, olds, news, r: PPol[p].cap });
+            return true;
+        }
+        function legacyGroups(regs: number[], p: number, y: number): number[][] {
             const { byU, uOf } = connectedUnits(regs), inSet = new Set(regs);
             const st = Math.max(4, Math.min(8, stageAtPol(PPol[p].cap, y))), ts = Math.max(2, Math.round(TS[st] * (0.8 + 0.7 * rndD())));
-            const units = [...byU.keys()].sort((a: any, b: any) => regionPop(bigRegion(byU.get(b), y), y) - regionPop(bigRegion(byU.get(a), y), y) || a - b);
+            const units = [...byU.keys()].sort((a: number, b: number) => regionPop(bigRegion(byU.get(b), y), y) - regionPop(bigRegion(byU.get(a), y), y) || a - b);
             const done = new Set(), groups = [];
             for (const u0 of units) {
                 if (done.has(u0))
@@ -40,40 +72,17 @@
                         }
                 groups.push(grp.flatMap(u => byU.get(u)));
             }
-            if (groups.length === list.length && groups.every((g: any) => { const v = prov[g[0]]; return g.every((r: any) => prov[r] === v) && PV[v].n === g.length; }))
-                return false; // 与原来的划分一样
-            const news = [];
-            for (const g of groups) {
-                const pa = [...new Set(g.map((r: any) => prov[r]))].filter(v => v >= 0), seat = seatRegion(g, y);
-                if (seat < 0) {
-                    for (const r of g)
-                        setProv(r, -1, y);
-                    continue;
-                }
-                const v = newProv(y, p, seat, 'redraw', pa);
-                for (const r of g)
-                    setProv(r, v, y);
-                news.push(v);
-            }
-            const olds = [];
-            for (const X of list)
-                if (X.n === 0 && X.abolished === null) {
-                    X.abolished = y;
-                    X.abolishWhy = 'redraw';
-                    olds.push(X.id);
-                }
-            ev(y, 'provRedraw', { p, olds, news, r: PPol[p].cap });
-            return true;
+            return groups;
         }
         let maxPP = 0;
-        function redivide(y: any) {
+        function redivide(y: number) {
             const pp = new Float64Array(PV.length), pn = new Int32Array(PV.length);
             for (let r = 1; r <= nR; r++) {
                 const v = prov[r];
                 if (v < 0)
                     continue;
                 pn[v]++;
-                pp[v] += regionPop(r, y);
+                pp[v] += historicalProvinces ? districtWeight(r, y) : regionPop(r, y);
             }
             for (let v = 0; v < PV.length; v++)
                 if (pn[v] >= 2 && pp[v] > maxPP)
@@ -81,12 +90,33 @@
             const nPV = PV.length;
             for (let v = 0; v < nPV; v++) {
                 const X = PV[v];
-                if (X.abolished !== null || pn[v] < 2 || pp[v] < PCAP || y - Math.max(X.created, X.lastSplit === undefined ? -1e9 : X.lastSplit) < 60)
+                if (X.abolished !== null || pn[v] < 2 || (!historicalProvinces && pp[v] < PCAP) || y - Math.max(X.created, X.lastSplit === undefined ? -1e9 : X.lastSplit) < 60)
                     continue;
                 const o = X.owner;
                 if (o < 0 || !PPol[o].org || PPol[o].rebel || PPol[o].died !== null)
                     continue;
+                if (historicalProvinces && pp[v] < provincePolicy(o, y).target * 1.6) continue;
                 splitProv(v, y, 2, 'pop');
+            }
+            // 两个相邻省份长期人口稀少时才考虑合并。新旧负担阈值分开，避免拆并往复。
+            if (historicalProvinces) {
+                const stable = (v: number) => v >= 0 && v < nPV && PV[v].abolished === null && PV[v].n > 0 &&
+                    y - Math.max(PV[v].created, PV[v].gotAt ?? 0, PV[v].lastSplit ?? 0) >= 100;
+                const checked = new Set<number>();
+                for (let r = 1; r <= nR; r++) {
+                    const a = prov[r], p = owner[r];
+                    if (!stable(a) || p < 0 || PPol[p].rebel || !PPol[p].org) continue;
+                    const policy = provincePolicy(p, y);
+                    if (pp[a] > policy.target * 0.4) continue;
+                    for (let k = RPol.off[r]; k < RPol.off[r + 1]; k++) {
+                        const b = prov[RPol.nbr[k]];
+                        if (a === b || !stable(b) || PV[b].owner !== p || eSea[k]) continue;
+                        const key = Math.min(a, b) * nPV + Math.max(a, b);
+                        if (checked.has(key) || pp[a] + pp[b] > policy.target * 0.8) continue;
+                        checked.add(key);
+                        if (regroup([PV[a], PV[b]], p, y, true)) break;
+                    }
+                }
             }
             const cand = new Map();
             for (const X of PV) {
@@ -103,12 +133,12 @@
             for (const [o, list] of cand) {
                 if (list.length < 2)
                     continue;
-                const alien = list.some((X: any) => X.gotCiv !== PPol[o].civ);
+                const alien = list.some((X: { gotCiv: number }) => X.gotCiv !== PPol[o].civ);
                 if (rndD() < (alien ? 0.5 : 0.12))
                     regroup(list, o, y);
             }
         }
-        function admin(y: any) {
+        function admin(y: number) {
             const order = Array.from({ length: nR }, (_: any, i: any) => i + 1).sort((a: any, b: any) => Number(prevProv[b] >= 0 && PV[prevProv[b]].seat === b) - Number(prevProv[a] >= 0 && PV[prevProv[a]].seat === a));
             for (const r of order) {
                 const p = owner[r];
@@ -154,14 +184,28 @@
                 let best = -1, bn = 1e9;
                 for (let k = RPol.off[r]; k < RPol.off[r + 1]; k++) {
                     const b = RPol.nbr[k];
-                    if (!eSea[k] && owner[b] === p && prov[b] >= 0 && PV[prov[b]].owner === p && PV[prov[b]].n < bn) {
-                        bn = PV[prov[b]].n;
-                        best = prov[b];
+                    const adjacent = prov[b];
+                    if (eSea[k] || owner[b] !== p || adjacent < 0 || PV[adjacent].owner !== p) continue;
+                    const province = PV[adjacent];
+                    let cost = province.n;
+                    if (historicalProvinces) {
+                        const rule = provincePolicy(p, y);
+                        const distances = administration.reachable({ seat: province.seat, id: adjacent, annex: r,
+                            owner, prov, year: y, limit: rule.limit });
+                        const days = distances.get(r);
+                        if (days === undefined) continue;
+                        cost = days * (1 + province.n / rule.target);
+                    }
+                    if (cost < bn) {
+                        bn = cost;
+                        best = adjacent;
                     }
                 }
                 if (best >= 0) {
                     setProv(r, best, y);
-                    if (PV[best].n > MAXN[Math.max(4, Math.min(8, stageAtPol(PPol[p].cap, y)))])
+                    const limit = historicalProvinces ? Math.max(3, provincePolicy(p, y).target * 2)
+                        : MAXN[Math.max(4, Math.min(8, stageAtPol(PPol[p].cap, y)))];
+                    if (PV[best].n > limit)
                         splitProv(best, y);
                     continue;
                 }
@@ -174,6 +218,13 @@
                             regs.push(b);
                         }
                     }
+                if (historicalProvinces) {
+                    for (const group of provinceGroups(regs, p, y)) {
+                        const v = newProv(y, p, group.seat, 'establish');
+                        for (const k of group.regions) setProv(k, v, y);
+                    }
+                    continue;
+                }
                 const seat = seatRegion(regs, y);
                 if (seat >= 0) {
                     const v = newProv(y, p, seat, 'establish');
@@ -229,7 +280,7 @@
                 }
             }
         }
-        function enforceProvinces(y: any, daysOut: any, changedSea: any) {
+        function enforceProvinces(y: number, daysOut?: Float64Array | null, changedSea?: Set<number>) {
             const groups = new Map();
             for (let r = 1; r <= nR; r++) {
                 const v = prov[r];
@@ -257,9 +308,11 @@
                     if (X.seatCities[X.seatCities.length - 1]?.[1] !== city)
                         X.seatCities.push([y, city]);
                 }
-                if (!daysOut && X._checked === X._rev && !(changedSea && regs.some((r: any) => changedSea.has(r))))
+                const limit = historicalProvinces ? provincePolicy(X.owner, y).limit : administration.budget;
+                if (!daysOut && X._checked === X._rev && (!historicalProvinces || X._limit === limit) && !(changedSea && regs.some((r: number) => changedSea.has(r))))
                     continue;
-                const distances = administration.reachable({ seat, id: v, owner, prov, year: y });
+                if (historicalProvinces) X._limit = limit;
+                const distances = administration.reachable({ seat, id: v, owner, prov, year: y, limit });
                 for (const r of regs) {
                     const d = distances.get(r);
                     if (d === undefined)

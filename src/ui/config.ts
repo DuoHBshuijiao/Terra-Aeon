@@ -196,7 +196,7 @@
     const CLIMATE_V = 8; // 暖湿环境下的大陆水汽输送。
     const CLIMATE_VERSIONS = [2, 3, 4, 5, 6, 7, CLIMATE_V];
     // 1.6.5：参照地球史校准的通用人口、城市与列国史规则；1.6.5.2：按政体分省（hv=3）；1.6.6：重大工程实时反哺历史数值（hv=4）。旧世界按它自己的版本重放。
-    const HISTORY_V = 4;
+    const HISTORY_V = 12; // 按历史月份关联家名、人物和城邑初名。
     const HISTORY_V_MIN = 2;
     const POI_DEFAULTS: Record<string, string> = { workScale: 'normal', wonderDensity: 'normal', wonderSurvival: 'normal', wonderMyth: 'legend' };
     const POI_OPTS: Record<string, string[][]> = {
@@ -205,11 +205,12 @@
         wonderSurvival: [['low', '多毁于历史', '劫难频繁，遗址众多'], ['normal', '默认', '约半数留存至今（默认）'], ['high', '多数留存', '更多古构完好传世']],
         wonderMyth:     [['realistic', '写实', '纯史实考据句式'], ['legend', '传说', '写实原型配民间志异传说（默认）'], ['fantasy', '奇幻', '开放浮空城与神异词条']]
     };
-    function normalizePoi(p: any) {
+    function normalizePoi(p: Record<string, unknown> | null | undefined) {
         const o = { ...POI_DEFAULTS };
         if (p && typeof p === 'object') {
             for (const k of Object.keys(POI_DEFAULTS)) {
-                if (POI_OPTS[k].some(x => x[0] === p[k])) o[k] = p[k];
+                const value = p[k];
+                if (typeof value === 'string' && POI_OPTS[k].some(x => x[0] === value)) o[k] = value;
             }
         }
         return o;
@@ -263,15 +264,15 @@
             if (r.outlet !== undefined) {
                 const o = r.outlet;
                 if (r.k !== 'draw' || !o || !['sea', 'lake', 'river'].includes(o.kind) ||
-                    !Array.isArray(o.cell) || o.cell.length !== 2 || !o.cell.every((v: any) => unit(v) && v < 1) ||
+                    !Array.isArray(o.cell) || o.cell.length !== 2 || !o.cell.every((v: unknown) => typeof v === 'number' && unit(v) && v < 1) ||
                     (o.river !== undefined && (o.kind !== 'river' || typeof o.river !== 'string' || o.river === r.id || !unit(o.at))))
                     throw new Error('河流下游连接无效');
             }
             if (r.j === undefined && r.w === undefined)
                 continue;
             if (r.k !== 'draw' || !Array.isArray(r.j) || r.j.length < 2 || r.j.length > 400 || r.j[0] !== 0 || r.j[r.j.length - 1] !== r.p.length / 2 - 1 ||
-                r.j.some((v: any, i: number) => !Number.isInteger(v) || i && v <= r.j[i - 1]) ||
-                !Array.isArray(r.w) || r.w.length !== r.j.length - 1 || r.w.some((v: any) => !Number.isFinite(v) || (v !== 0 && v < 0.1) || v > 50000) || (!r.w[0] && !r.channel))
+                r.j.some((v: number, i: number) => !Number.isInteger(v) || i && v <= r.j[i - 1]) ||
+                !Array.isArray(r.w) || r.w.length !== r.j.length - 1 || r.w.some((v: unknown) => typeof v !== 'number' || !Number.isFinite(v) || (v !== 0 && v < 0.1) || v > 50000) || (!r.w[0] && !r.channel))
                 throw new Error('手绘河流记录无效');
         }
         const byId = new Map(list.map(r => [r.id,r])), done = new Set();
@@ -395,14 +396,14 @@
         if (st.rolls !== undefined && st.rolls !== null) {
             if (typeof st.rolls !== 'object' || Array.isArray(st.rolls))
                 throw new Error('专题重摇记录无效');
-            for (const [k, v] of Object.entries(st.rolls) as any[])
-                if (!ROLL_KEYS.includes(k) || !Number.isInteger(v) || v < 0 || v > 9999)
+            for (const [k, v] of Object.entries(st.rolls))
+                if (!ROLL_KEYS.includes(k) || typeof v !== 'number' || !Number.isInteger(v) || v < 0 || v > 9999)
                     throw new Error('专题重摇记录无效：' + k);
         }
         if (st.soloRolls !== undefined && st.soloRolls !== null) {
             if (typeof st.soloRolls !== 'object' || Array.isArray(st.soloRolls))
                 throw new Error('单图重摇记录无效');
-            for (const [k, v] of Object.entries(st.soloRolls) as any[])
+            for (const [k, v] of Object.entries(st.soloRolls) as [string, number][])
                 if (!Number.isInteger(v) || v < 0 || v > 9999)
                     throw new Error('单图重摇记录无效：' + k);
         }
@@ -412,14 +413,20 @@
     const ROLL_KEYS = ['t', 'c', 's', 'h', 'm'];
     // 能单独重摇的图：地形与水系是整颗星球的底座，重大工程内嵌于列国历史；奇观拥有独立种子（poi）支持单独重摇
     const SOLO_ROLL_TOPICS = ['plates', 'koppen', 'biome', 'soil', 'agri', 'habit', 'veg', 'sprecip', 'stemp', 'smonsoon', 'scurrent', 'pop', 'species', 'culture', 'language', 'religion', 'province', 'poi'];
-    const rollsOf = (st: any) => { const r: Record<string, number> = {}; for (const k of ROLL_KEYS) {
+    const rollsOf = (st: { magic?: unknown; rolls?: Record<string, number> }) => { const r: Record<string, number> = {}; for (const k of ROLL_KEYS) {
         if (k === 'm' && !st?.magic) continue;
-        const v = st && st.rolls && st.rolls[k];
+        const v = st?.rolls?.[k] ?? 0;
         if (Number.isInteger(v) && v > 0)
             r[k] = v;
     } return r; };
-    const soloRollsOf = (st: any) => { const r: Record<string, number> = {}; for (const k of SOLO_ROLL_TOPICS) {
-        const v = st && st.soloRolls && st.soloRolls[k];
+    function historyTopic(st: { hv?: number; earthReference?: boolean }, topic: string): boolean {
+        const version = st?.earthReference ? HISTORY_V : st?.hv ?? 0;
+        return topic === 'province' ? version >= 6 :
+            version >= 7 && (topic === 'pop' || topic === 'culture' || topic === 'religion');
+    }
+    const soloRollsOf = (st: { hv?: number; earthReference?: boolean; soloRolls?: Record<string, number> }) => { const r: Record<string, number> = {}; for (const k of SOLO_ROLL_TOPICS) {
+        if (historyTopic(st, k)) continue;
+        const v = st?.soloRolls?.[k] ?? 0;
         if (Number.isInteger(v) && v > 0)
             r[k] = v;
     } return r; };
@@ -750,7 +757,7 @@
         return st;
     }
     // 选项查找：含只为旧存档保留的档位（问卷只显示 q.o）
-    function optOf(q: any, v: string) { return q.o.find((x: readonly string[]) => x[0] === v) || null; }
+    function optOf(q: { o: readonly string[][] }, v: string) { return q.o.find((x: readonly string[]) => x[0] === v) || null; }
     // 用旧存档的设置重新打开问卷时，把旧档位换成新问卷里对应的档位（重新推演会生成新世界，原存档不变）
-    G.Config = { TERRAIN_V, SOIL_V, CLIMATE_V, HISTORY_V, HISTORY_V_MIN, POI_DEFAULTS, POI_OPTS, normalizePoi, validateRivers, optOf, ROLL_KEYS, SOLO_ROLL_TOPICS, rollsOf, soloRollsOf, Q, PAGES, CUSTOM, HINTS, hintOf, VERSION, APP_VERSION, verOf, verCmp, validateState, defaults, randomize, toCfg, encode, decode, tileKey, ERA_RANGE, AGE, ageLabel, CLIMATE, GRID_WIDTHS, gridFor, gridOf };
+    G.Config = { TERRAIN_V, SOIL_V, CLIMATE_V, HISTORY_V, HISTORY_V_MIN, POI_DEFAULTS, POI_OPTS, normalizePoi, validateRivers, optOf, ROLL_KEYS, SOLO_ROLL_TOPICS, rollsOf, soloRollsOf, historyTopic, Q, PAGES, CUSTOM, HINTS, hintOf, VERSION, APP_VERSION, verOf, verCmp, validateState, defaults, randomize, toCfg, encode, decode, tileKey, ERA_RANGE, AGE, ageLabel, CLIMATE, GRID_WIDTHS, gridFor, gridOf };
 })(window);

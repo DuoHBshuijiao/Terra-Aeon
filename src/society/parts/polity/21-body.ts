@@ -1,7 +1,13 @@
         // ---------- 民怨、灾年与起义 ----------
-        function redirectRebels(oldTarget: any, newTarget: any, y: any, except: any) {
-            for (const q of PPol)
-                if (q.id !== except && q.rebel && q.died === null && q.target === oldTarget) {
+        function redirectRebels(oldTarget: number, newTarget: number, y: number, except: number): void {
+            for (const id of rebelIdsPol) {
+                const q = PPol[id];
+                // Defeat and independence are permanent. Prune on the next redirect.
+                if (!q.rebel || q.died !== null) {
+                    rebelIdsPol.delete(id);
+                    continue;
+                }
+                if (id !== except && q.target === oldTarget) {
                     if (q.n > 0)
                         trackCountry(q, -1);
                     q.target = newTarget;
@@ -9,6 +15,7 @@
                         trackCountry(q, 1);
                     q.rebelTargets.push([y, newTarget]);
                 }
+            }
         }
         function overthrow(rb: any, q: any, y: any, capR: any) {
             const Q = PPol[q], Rb = PPol[rb], city = bigCity(capR, y);

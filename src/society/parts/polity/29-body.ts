@@ -69,7 +69,7 @@
         const sameRealm = (q: any) => { const pa = q.parents.find((x: any) => x.kind === 'dynasty'); if (!pa)
             return null; const A = PPol[pa.id], a = rulingCultureAtPol(A, q.born), b = rulingCultureAtPol(q, q.born); return libKeyOf(a) === libKeyOf(b) && succOf(a) === 'house' && succOf(b) === 'house' ? A : null; };
         const orderPol = PPol.map((q: any) => q.id).sort((a: any, b: any) => PPol[a].born - PPol[b].born || a - b);
-        const namingEvents = [];
+        const namingEvents: [number, number, number][] = [];
         for (const q of PPol) {
             q.names = [];
             q.rulingCulture = [[q.born, rulingCultureAtPol(q, q.born)]];
@@ -86,7 +86,43 @@
                     namingEvents.push([year, q.id, 1]);
             }
         }
-        namingEvents.sort((a: any, b: any) => a[0] - b[0] || b[2] - a[2] || a[1] - b[1]);
+        namingEvents.sort((a, b) => a[0] - b[0] || b[2] - a[2] || a[1] - b[1]);
+        // 命名发生在推演之后。只在表音库首次取名时建立索引，按命名年份回放领土变更。
+        let nameOwners: Int32Array | undefined, nameOrder: number[] | undefined, nameCursor = 0;
+        const nameLands = new Map<number, Set<number>>();
+        function neighborNames(id: number, year: number, libId: string): string[] {
+            if (!nameOwners) {
+                nameOwners = new Int32Array(nR + 1).fill(-1);
+                for (let i = 3; i < log.length; i += 3) {
+                    if (log[i + 1] >= log[i - 2]) continue;
+                    nameOrder = Array.from({ length: log.length / 3 }, (_, j) => j * 3)
+                        .sort((a, b) => log[a + 1] - log[b + 1]);
+                    break;
+                }
+            }
+            while (nameCursor < log.length) {
+                const i = nameOrder ? nameOrder[nameCursor / 3] : nameCursor;
+                if (log[i + 1] > year) break;
+                const r: number = log[i], next: number = log[i + 2];
+                nameLands.get(nameOwners[r])?.delete(r);
+                nameOwners[r] = next;
+                if (next >= 0) {
+                    if (!nameLands.has(next)) nameLands.set(next, new Set());
+                    nameLands.get(next)?.add(r);
+                }
+                nameCursor += 3;
+            }
+            const names = new Set<string>();
+            for (const r of nameLands.get(id) ?? []) {
+                for (let k = RPol.off[r]; k < RPol.off[r + 1]; k++) {
+                    const other = nameOwners[RPol.nbr[k]];
+                    if (other < 0 || other === id || eSea[k]) continue;
+                    const q = PPol[other];
+                    if (q.short && libOf(rulingCultureAtPol(q, year)).id === libId) names.add(q.short);
+                }
+            }
+            return [...names];
+        }
         for (const [year, id, settled] of namingEvents) {
             const q = PPol[id], civ = rulingCultureAtPol(q, year), lib = libOf(civOr(civ, q.caps[0] && q.caps[0].r));
             if (settled === 1 && q.restoreYear === year)
@@ -96,7 +132,8 @@
             if (!name && settled === 2 && q.names.length && libKeyOf(rulingCultureAtPol(q, year - 1)) === libKeyOf(civ))
                 continue;
             if (!name) {
-                const short = drawRulingName(lib, 'state', used, rndName);
+                const nearby = G.Toponymy?.get(lib.id)?.mode === 'phonographic' ? neighborNames(id, year, lib.id) : undefined;
+                const short = drawRulingName(lib, 'state', used, rndName, nearby);
                 name = { short, bare: bareOf(short) };
             }
             q.names.push([year, name.short, name.bare]);
@@ -181,10 +218,18 @@
             if (y >= L[i] && (L[i + 1] === null || y < L[i + 1]))
                 return true; return false; };
         const kingAt = (q: any, y: any) => q.king !== undefined && (y === undefined || y >= q.king);
-        const formOf = (q: any, n: any, cs: any, vas: any, y: any) => looseAt(q, y) === 'tribal' ? 'tribal' : looseAt(q, y) === 'primitive' ? 'primitive' : looseAt(q, y) === 'nomadic' && nomadAt(q, y) ? 'nomad' : q.theo !== undefined && (y === undefined || y >= q.theo) ? 'theo' : empAtPol(q, y) ? 'empire' : nomadAt(q, y) ? (cs >= 3 ? 'nomad' : 'chief') : n <= 2 && cs <= 3 ? 'city' : vas && cs >= 3 ? 'vassal' : cs <= 2 ? 'chief' : 'kingdom';
+        const formOf = (q: typeof PPol[number], n: number, cs: number, vas: boolean | number, y: number) => {
+            const lo = recordedGovernment(q.id, y) ?? looseAt(q, y);
+            if (lo === 'tribal' || lo === 'primitive') return lo;
+            if (lo === 'nomadic' && nomadAt(q, y)) return 'nomad';
+            if (q.theo !== undefined && (y === undefined || y >= q.theo)) return 'theo';
+            if (empAtPol(q, y)) return 'empire';
+            if (nomadAt(q, y)) return cs >= 3 ? 'nomad' : 'chief';
+            return n <= 2 && cs <= 3 ? 'city' : vas && cs >= 3 ? 'vassal' : cs <= 2 ? 'chief' : 'kingdom';
+        };
         // 政体（与等级分开）：君主制 / 封建 / 集权 / 游牧 / 神权 / 共和 / 城邦 / 酋邦 / 附庸
         const regimeOf = (q: any, y: any) => { const n = nAt(q, y), cs = stageAtPol(capAtPol(q, y).r, y); {
-            const lo = looseAt(q, y);
+            const lo = recordedGovernment(q.id, y) ?? looseAt(q, y);
             if (lo === 'tribal' || lo === 'primitive')
                 return lo;
         } if (q.theo !== undefined && y >= q.theo)

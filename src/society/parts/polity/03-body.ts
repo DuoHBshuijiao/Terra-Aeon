@@ -87,7 +87,7 @@ declare const opt: any;
             return pasture >= 0.43 ? 'nomadic' : forestLand / land > 0.45 || stage >= 2 ? 'tribal' : 'primitive';
         }
         const pastureFit0 = (r: number) => clampPol((RPol.pasture[r] - 0.3) / 0.5, 0, 1);
-        const nomadAt = (q: any, y: any) => !!q.nomad && !(q.settled !== undefined && (y === undefined || y >= q.settled));
+        const nomadAt = (q: { nomad?: boolean; settled?: number }, y: number | undefined) => !!q.nomad && !(q.settled !== undefined && (y === undefined || y >= q.settled));
         // 松散政体（部落联盟、游牧部族、落后诸部）：looseUntil 起出现城邑、诸部归一，成为有都城的国家（同一政权，国统延续）
         const looseAt = (q: any, y: any) => q.loose && !(q.looseUntil !== undefined && q.looseUntil !== null && (y === undefined || y >= q.looseUntil)) ? q.loose : null;
         const pastureFit = (r: number) => clampPol((RPol.pasture[r] - 0.12) / 0.43, 0.3, 1);
@@ -125,13 +125,34 @@ declare const opt: any;
                 b = i;
             }
         } return b; };
+        // 只记正常轮次发生的变化，编年和当代投影都读同一条时间线。
+        type MobileGovernment = 'nomadic' | 'tribal' | 'primitive' | null;
+        const governmentHistory = h.histV >= 7 ? new Map<number, [number, MobileGovernment][]>() : null;
+        function recordedGovernment(id: number, year: number): MobileGovernment {
+            const log = governmentHistory?.get(id);
+            if (log) for (let i = log.length - 1; i >= 0; i--)
+                if (log[i][0] <= year) return log[i][1];
+            return null;
+        }
         const PPol: any[] = []; // 政权（前置声明供重大工程因果核绑定）
         const worksSim = G.HistoryWorksSim ? G.HistoryWorksSim.create({ h, R: RPol, D, C: CPol, P: PPol, opt }) : null;
         const administration = G.HistoryAdministration.create({ h, R: RPol, D, C: CPol, admin: Object.assign({}, opt.admin, { response: opt.admin.response * geographicScale }), workEdgeSpeed: worksSim && worksSim.enabled ? worksSim.edgeSpeed : null });
         const routesAtSea=G.HumanEconomy.harborRoutes(h,CPol,opt.admin.sea);
         const tradingPorts=G.HistoryAdministration.tradingPorts(h,CPol);
-        let terminalCityPopulation: any = null;
-        const seatPopulation = (i: number, y: number) => y === E && terminalCityPopulation ? terminalCityPopulation[CPol.cities[i].idx] || 0 : popAtPol(i, y);
+        const { townCapacity } = G.HistoryAdministration;
+        const continuousHistory = h.histV >= 8;
+        const adminDays = new Float64Array(nR + 1).fill(Infinity);
+        let terminalCityPopulation: Float64Array = new Float64Array(0), cityCensusYear = -1;
+        // 可设治的陆地只由地形、气候和已占用的城址决定，轮次之间复用。
+        const availableSites = new Uint8Array(nR + 1);
+        if (continuousHistory) {
+            const site = G.HistoryAdministration.townSites(h, RPol, CPol, 0, opt.fullTerrain.P, opt.fullTerrain.Hy);
+            for (let cell = 0; cell < h.N; cell++) {
+                const r = RPol.regionOf[cell];
+                if (r > 0 && !availableSites[r] && site(cell)) availableSites[r] = 1;
+            }
+        }
+        const seatPopulation = (i: number, y: number) => (y === cityCensusYear || y === E) && cityCensusYear >= 0 ? terminalCityPopulation[CPol.cities[i].idx] || 0 : popAtPol(i, y);
         const seatCity = (r: number, y: number) => administration.city(r, y, seatPopulation), seatRegion = (regs: any, y: number, preferred: number = -1) => administration.seat(regs, y, seatPopulation, preferred);
         const regionPop = (r: number, y: number) => { let s = 0; for (const i of cityIn[r])
             if (alivePol(CPol.cities[i], y))

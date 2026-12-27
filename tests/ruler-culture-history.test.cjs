@@ -83,3 +83,20 @@ test('refined settlement boundary retains pre-settlement government before the s
 });
 
  test('a later restoration does not rewrite the founding dynasty',()=>{ const old=polity();old.died=80;old.houses=[[0,'卡佩','卡佩王朝',0,undefined,0,false]];old.rulingCulture=[[0,0]];old.initialCiv=old.civ=0;old.settled=undefined;old.settledCiv=undefined; const child={...polity(),id:1,born:100,restoreYear:200,initialCiv:0,civ:0,settled:undefined,settledCiv:undefined,rulingCulture:[[100,0]],parents:[{id:0,kind:'restore'}],dyn:[]}; G.HistoryPolity.buildDynastyHouses(child,[old,child],libAt,random,G.CultureExt);assert.equal(child.houses[0][6],false); });
+
+test('government follows the organization tick independently of the simulation cutoff', () => {
+    const dates = (end, governmentStep) => {
+        const q = { ...polity(), born: 1, org: 110, dyn: [], died: null, rulingCulture: [[1, 0]] };
+        G.HistoryPolity.buildDynastyHouses(q, [q], libAt, random, G.CultureExt);
+        G.HistoryPolity.buildDynastyRulers(q, {
+            CE: G.CultureExt, libAt, rnd: random, accessionRnd: () => 0.5, end, governmentStep,
+            govKey: (p, y) => y >= p.org ? 'central' : 'king', formAt: () => 'kingdom',
+            religions: [], regCount: new Map(), firstOf: new Map()
+        });
+        return Array.from(q.gov, row => row[0]);
+    };
+    assert.deepEqual(dates(109, 10), [1]);
+    assert.deepEqual(dates(111, 10), [1, 110]);
+    assert.deepEqual(dates(131, 10), [1, 110]);
+    assert.deepEqual(dates(131, 0), [1, 121]);
+});

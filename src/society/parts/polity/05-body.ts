@@ -1,12 +1,13 @@
-        // ---------- 省份：以“现在的省”为积木（区块不跨现在的省界），历史上的省由若干积木拼成 ----------
+        // hv6 按历史区块直接设治。旧规则仍用人文底稿的省份拼成行政区。
+        const historicalProvinces = h.histV >= 6;
         const presentProv = opt.provinces || [], nPP = presentProv.length;
         const unitOf = new Int32Array(nR + 1).fill(-1);
         let nU = nPP;
         for (let r = 1; r <= nR; r++)
-            if (RPol.prov[r] >= 0)
+            if (!historicalProvinces && RPol.prov[r] >= 0)
                 unitOf[r] = RPol.prov[r];
         for (let r = 1; r <= nR; r++) {
-            if (unitOf[r] >= 0 || RPol.weight[r] <= 0)
+            if (historicalProvinces || unitOf[r] >= 0 || RPol.weight[r] <= 0)
                 continue;
             const u = nU++, q = [r];
             unitOf[r] = u; // 边疆：同一分区里 4 块一组
@@ -118,8 +119,11 @@
                 const X = PV[old];
                 X.n--;
                 X._rev = (X._rev || 0) + 1;
-                if (!X.n)
+                if (!X.n) {
                     X.zeroSince = y;
+                    // pvLog 下一条就是失去最后辖区的记录，定月后与区块沿革共用其日期。
+                    if (historicalProvinces) X.lastLoss = pvLog.length + 1;
+                }
             }
             prov[r] = v;
             if (v >= 0) {
@@ -145,13 +149,13 @@
                 }
             }
         }
-        function provOwner(v: number, p: number, y: number, kind: any) { const X = PV[v]; if (X.owner === p)
+        function provOwner(v: number, p: number, y: number, kind: string) { const X = PV[v]; if (X.owner === p)
             return; const o0 = X.owner; X.owner = p; X._rev = (X._rev || 0) + 1; X.hist.push(y, p, kind); if ((kind === 'conquer' || kind === 'inherit') && o0 >= 0 && PPol[o0]) {
             X.gotAt = y;
             X.gotCiv = PPol[o0].civ;
             X.rdDone = false;
         } } // 记下易主：新主人日后可能重划
-        function newProv(y: number, p: number, seat: number, kind: any, parents?: any, extra?: any) {
+        function newProv(y: number, p: number, seat: number, kind: string, parents?: number[], extra?: object): number {
             const city = seatCity(seat, y);
             if (city < 0)
                 throw Error('建省缺少当年有效治所');
@@ -162,7 +166,7 @@
                     PV[pa].children.push(id);
             return id;
         }
-        const bigRegion = (list: any, y: number) => { let b = list[0], bv = -1; for (const r of list) {
+        const bigRegion = (list: number[], y: number) => { let b = list[0], bv = -1; for (const r of list) {
             const v = regionPop(r, y) + RPol.weight[r] * 1e-3;
             if (v > bv) {
                 bv = v;
@@ -170,7 +174,7 @@
             }
         } return b; };
         // 同一现今省份也可能包含不相邻区块；按陆路连通分量构造积木。
-        function connectedUnits(regs: any) {
+        function connectedUnits(regs: number[]) {
             const remaining = new Set(regs), byU = new Map(), unit = new Map();
             let id = 0;
             for (const start of regs) {
@@ -192,11 +196,72 @@
             }
             return { byU, uOf: (r: number) => unit.get(r) };
         }
-        function organize(p: number, y: number, quiet: any) {
+        interface ProvinceGroup { seat: number; regions: number[] }
+        // 只用本轮已知的政权、人口与交通，不向后读取终年城市人口或最终省数。
+        function provinceKind(p: number, y: number): string {
+            const q = PPol[p], style = polStyle(q);
+            if (q.theo !== undefined && q.theo <= y) return 'theo';
+            if (q.republic) return 'republic';
+            if (q.n <= 2 && stageAtPol(q.cap, y) <= 3) return 'city';
+            if (q.settled !== undefined && y - q.settled < 200) return 'clan';
+            if (style === 'tribal' || style === 'clan') return 'clan';
+            if (style === 'bureaucratic' || stageAtPol(q.cap, y) >= 7) return 'admin';
+            if (style === 'feudal' || stageAtPol(q.cap, y) === 6) return 'feudal';
+            return 'monarchy';
+        }
+        function provincePolicy(p: number, y: number) {
+            const profile: { q: number; cap: number; max: number } = G.RegimeProvinces.PROFILE[provinceKind(p, y)];
+            const stage = clampPol(stageAtPol(PPol[p].cap, y), 4, 8);
+            return { target: Math.max(1, TS[stage] * profile.q), max: profile.max,
+                limit: Math.min(administration.budget, profile.cap * geographicScale) };
+        }
+        let censusYear = -1, meanPopulation = 1, meanArea = 1;
+        function districtWeight(r: number, y: number): number {
+            if (censusYear !== y) {
+                censusYear = y;
+                let people = 0, area = 0, settled = 0;
+                for (let i = 1; i <= nR; i++) {
+                    const residents = human.total(i);
+                    if (residents <= 0) continue;
+                    people += residents;
+                    area += RPol.area?.[i] || 1;
+                    settled++;
+                }
+                meanPopulation = Math.max(1, people / Math.max(1, settled));
+                meanArea = Math.max(1, area / Math.max(1, settled));
+            }
+            return 0.75 * human.total(r) / meanPopulation + 0.25 * (RPol.area?.[r] || 1) / meanArea;
+        }
+        function provinceGroups(regs: number[], p: number, y: number, splitSeat?: number): ProvinceGroup[] {
+            const core = new Set(regs), rule = provincePolicy(p, y);
+            return G.RegimeProvinces.historicalPlan({
+                districts: regs.map(region => {
+                    const city = seatCity(region, y);
+                    return { region, weight: districtWeight(region, y), town: city < 0 ? 0 : seatPopulation(city, y) };
+                }),
+                preferred: splitSeat ?? PPol[p].cap,
+                target: rule.target, minSeats: splitSeat === undefined ? 1 : 2,
+                maxSeats: splitSeat === undefined ? rule.max : 2,
+                travel: (seat: number) => administration.reachable({ core, owner, seat, year: y, limit: rule.limit })
+            });
+        }
+        function organize(p: number, y: number, quiet = false): void {
             const own: number[] = [];
             for (let r = 1; r <= nR; r++)
-                if (owner[r] === p)
+                if (owner[r] === p && (!(h.histV >= 5) || y - occSince[r] >= 20))
                     own.push(r);
+            if (h.histV >= 5 && own.length < 3) return;
+            if (historicalProvinces) {
+                const groups = provinceGroups(own, p, y);
+                if (!groups.length) return;
+                for (const { seat, regions } of groups) {
+                    const id = newProv(y, p, seat, 'establish');
+                    for (const r of regions) setProv(r, id, y);
+                }
+                PPol[p].org = y;
+                if (!quiet) ev(y, 'organize', { p, n: groups.length, r: PPol[p].cap });
+                return;
+            }
             const { byU, uOf } = connectedUnits(own);
             const units = [...byU.keys()].sort((a: any, b: any) => (regionPop(bigRegion(byU.get(b), y), y)) - (regionPop(bigRegion(byU.get(a), y), y)) || a - b);
             const done = new Set(), ts = TS[Math.max(4, Math.min(8, stageAtPol(PPol[p].cap, y)))];
@@ -211,7 +276,7 @@
                     for (const r of byU.get(grp[i])) {
                         for (let k = RPol.off[r]; k < RPol.off[r + 1] && size < ts; k++) {
                             const b = RPol.nbr[k];
-                            if (owner[b] !== p || eSea[k])
+                            if (owner[b] !== p || eSea[k] || (h.histV >= 5 && y - occSince[b] < 20))
                                 continue;
                             const ub = uOf(b);
                             if (done.has(ub))
@@ -229,11 +294,13 @@
                     setProv(r, v, y);
                 made++;
             }
+            // 无合格治所时留待下轮重试，不能仅凭疆域大小记为已建制。
+            if (h.histV >= 5 && !made) return;
             PPol[p].org = y;
             if (made >= 2 && !quiet)
                 ev(y, 'organize', { p, n: made, r: PPol[p].cap });
         }
-        function splitProv(v: number, y: number, minRegs?: any, why?: any) {
+        function splitProv(v: number, y: number, minRegs?: number, why?: string) {
             const X = PV[v], regs: number[] = [];
             for (let r = 1; r <= nR; r++)
                 if (prov[r] === v)
@@ -241,6 +308,15 @@
             if (regs.length < (minRegs || 4))
                 return;
             X.lastSplit = y;
+            if (historicalProvinces) {
+                const groups = provinceGroups(regs, X.owner, y, X.seat);
+                if (groups.length !== 2 || groups[0].seat !== X.seat) return;
+                const { seat, regions } = groups[1];
+                const nv = newProv(y, X.owner, seat, 'split', [v], { why });
+                for (const r of regions) setProv(r, nv, y);
+                ev(y, 'provSplit', { pv: v, nv, p: X.owner, r: seat, pop: why === 'pop' });
+                return;
+            }
             let s2 = -1, bv = -1;
             for (const r of regs) {
                 if (r === X.seat || seatCity(r, y) < 0)

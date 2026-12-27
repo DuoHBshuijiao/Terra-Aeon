@@ -1,7 +1,9 @@
         // ---------- 状态 ----------
         // 起义军是军事控制方，独立之前仍计入其反叛的国家。
-        const activeCountryActors = new Map();
-        function trackCountry(q: any, delta: number) {
+        const activeCountryActors = new Map<number, number>();
+        // Rebellions enter in polity ID order, including those temporarily without land.
+        const rebelIdsPol = new Set<number>();
+        function trackCountry(q: { id: number; rebel?: boolean; target: number }, delta: number) {
             const id = q.rebel ? q.target : q.id, count = (activeCountryActors.get(id) || 0) + delta;
             if (count < 0)
                 throw new Error('国家与起义军计数不一致');

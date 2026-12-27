@@ -345,7 +345,17 @@ interface Window {
         return {};
     } };
     const setOvr = (v: Record<string, unknown>) => localStorage.setItem(OVR_KEY, JSON.stringify(v));
-    const getSel = (): string[] | null => readSelection() ?? (builtin ? allLibs().map((l: { id: string }) => l.id).filter(id => !(window as { Toponymy?: ToponymyRegistry }).Toponymy?.isOptIn(id)) : null);
+    const presetIds = (original = false): string[] => G.NameGen.builtinIds(original);
+    const getSel = (): string[] => {
+        const saved = readSelection();
+        if (saved?.length) {
+            const known = new Set((builtin || G.CULTURE_LIBRARIES || []).map((l: CultureLibraryInput) => l.id));
+            for (const lib of getCustom()) known.add(lib.id);
+            const valid = saved.filter(id => known.has(id));
+            if (valid.length) return [...new Set(valid)];
+        }
+        return presetIds();
+    };
     const readSelection = (): string[] | null => { try {
         const v: unknown = JSON.parse(localStorage.getItem(SEL_KEY) || 'null');
         return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : null;
@@ -355,19 +365,19 @@ interface Window {
     } };
     const setSel = (v: string[]) => localStorage.setItem(SEL_KEY, JSON.stringify(v));
     // 冻结每个所选库的完整定义，避免内置库变化改变既有世界。
-    function snapshot() {
+    function snapshot(original = false) {
         if (!builtin)
             builtin = G.CULTURE_LIBRARIES;
         if (!builtin)
             throw new Error('文化库尚未载入');
-        const libs = allLibs(), sel = getSel() || libs.map((l: any) => l.id);
+        const libs = allLibs(), sel = original ? presetIds(true) : getSel();
         const custom = libs.filter(l => sel.includes(l.id)).map(({ builtin, edited, ...l }) => JSON.parse(JSON.stringify(l)));
         if (!custom.length)
             throw new Error('至少选择一个文化库');
-        custom.forEach((l: any) => G.HumanRules.validateLibrary(l, 'culture'));
+        custom.forEach((l: CultureLibraryInput) => G.HumanRules.validateLibrary(l, 'culture'));
         return { ids: [], custom };
     }
-    function selectedCount() { const sel = getSel(); return sel ? sel.length : (builtin ? builtin.length : 32); }
+    function selectedCount(): number { return getSel().length; }
     // ---------- 首页 ----------
     interface HomeOrphanSummary {
         contents: string[];
@@ -475,14 +485,16 @@ interface Window {
                 el.querySelector('b')!.textContent = n; });
         renderSavedFoot();
     }
-    function settingsHtml(st: { a: Record<string, string>; custom?: Record<string, { on?: boolean; v?: Record<string, unknown> }>; libs?: { ids: string[] | null; custom?: unknown[] }; rlibs?: { ids: string[] | null; custom?: unknown[] }; slibs?: { libraries?: unknown[] }; magic?: unknown; seed: number }) {
+    function settingsHtml(st: { hv?: number; a: Record<string, string>; custom?: Record<string, { on?: boolean; v?: Record<string, unknown> }>; libs?: { ids: string[] | null; custom?: unknown[] }; rlibs?: { ids: string[] | null; custom?: unknown[] }; slibs?: { libraries?: unknown[] }; magic?: unknown; seed: number }) {
         const Q: Array<{ id: string; t: string; o: string[][]; legacy?: string[][] }> = G.Config.Q, cu = st.custom || {};
         const rows = Q.map((q, i: number) => {
             const o = G.Config.optOf(q, st.a[q.id]) || q.o[0];
             const c = cu[q.id] && cu[q.id].on ? ' · 自定义：' + Object.entries(cu[q.id].v || {}).map(([k, v]) => { const f = (G.Config.CUSTOM[q.id] || []).find((x: { key: string; label: string }) => x.key === k); return esc(f ? f.label : k) + ' ' + esc(v); }).join('，') : '';
             return `<tr><td>${i + 1}</td><td>${q.t}</td><td><b>${'ABCDE'[Math.max(0, q.o.indexOf(o), (q.legacy || []).indexOf(o))]}</b> ${o[1]}${o[2] ? ' · ' + o[2] : ''}${c}</td></tr>`;
         }).join('');
-        const libs = st.libs ? (st.libs.ids === null ? '全部内置文化库' : `${(st.libs.ids || []).length + (st.libs.custom || []).length} 个库`) : '全部内置文化库';
+        const libs = st.libs && st.libs.ids !== null
+            ? `${(st.libs.ids || []).length + (st.libs.custom || []).length} 个库`
+            : (st.hv ?? 0) < 10 ? '原版文化库' : '新版默认文化库';
         const magic = st.magic ? G.MagicSettings.summary(st).map((r: { n: string; t: string; b: string; s: string }) => `<tr><td>${r.n}</td><td>${esc(r.t)}</td><td>${esc(r.b)} · ${esc(r.s)}</td></tr>`).join('') : '';
         return `<table class="settings">${rows}${magic}<tr><td>⚙</td><td>种子 / 网格</td><td>${st.seed} · ${((g: { W: number; H: number }) => g.W + '×' + g.H)(G.Config.gridOf(st))}（由星球大小决定）</td></tr><tr><td>📚</td><td>文化库</td><td>${libs}</td></tr><tr><td>✦</td><td>宗教库</td><td>${st.rlibs ? (st.rlibs.ids === null ? '全部内置宗教库' : `${(st.rlibs.ids || []).length + (st.rlibs.custom || []).length} 个库`) : '全部内置宗教库'}</td></tr><tr><td>◉</td><td>种族库</td><td>${st.slibs ? (st.slibs.libraries || []).length + ' 个种族' : '默认种族'}</td></tr></table>`;
     }
@@ -523,7 +535,7 @@ interface Window {
         }).concat(getCustom().map((l: CultureLibraryInput) => ({ ...l, builtin: false })));
     }
     function renderLibrary() {
-        const libs = allLibs(), sel = getSel() || libs.map((l: any) => l.id);
+        const libs = allLibs(), sel = getSel();
         $('libTabs').innerHTML = [['all', '全部']].concat(CATS.map(c => [c[0], c[1]])).map(([k, n]) => `<button class="${libCat === k ? 'on' : ''}" data-cat="${k}">${n} <small>${k === 'all' ? libs.length : libs.filter(l => l.cat === k).length}</small></button>`).join('');
         $('libSummary').textContent = `已选 ${sel.length} / ${libs.length} 个文化库 · 生成时按文明的生计大类（农耕、游牧、海洋、山地、部族、新大陆）匹配所选库，至少选择一个库。`;
         const shown = libs.filter((l: any) => libCat === 'all' || l.cat === libCat);
@@ -531,19 +543,25 @@ interface Window {
             const on = sel.includes(l.id), n = l.n || {};
             const total = KEYS.reduce((s, [k]) => s + (n[k] || []).length, 0);
             return `<div class="lcard${on ? ' on' : ''}"><label class="lcheck"><input type="checkbox" data-sel="${esc(l.id)}" ${on ? 'checked' : ''}><span></span></label>
-        <div class="lmain"><b>${esc(l.label)}</b><small>${esc(CAT_LABEL[l.cat] || l.cat)} · ${l.builtin ? (MODE_LABEL[l.mode] || '内置') + (l.edited ? ' · 已修改' : '') : '自定义'} · ${total} 个名称</small>
+        <div class="lmain"><b>${esc(l.label)}</b><small>${esc(CAT_LABEL[l.cat] || l.cat)} · ${l.builtin ? (MODE_LABEL[l.mode ?? ''] || '内置') + (l.edited ? ' · 已修改' : '') : '自定义'} · ${total} 个名称</small>
         <p>${esc(((n.states || []).slice(0, 4).concat((n.cities || []).slice(0, 4))).join('、'))}…</p>
         ${G.TraitEditor.chips('culture', l.traits, 4)}
         <div class="lact"><button data-view="${esc(l.id)}">查看</button><button data-edit="${esc(l.id)}">编辑</button><button data-copy="${esc(l.id)}">复制为自定义</button>${l.builtin ? (l.edited ? `<button data-reset="${esc(l.id)}">恢复默认</button>` : '') : `<button class="danger" data-del="${esc(l.id)}">删除</button>`}</div></div></div>`;
         }).join('');
     }
     function viewLib(l: any) { modal(esc(l.label), viewHtml(l)); }
-    function viewHtml(l: any) {
+    function viewHtml(l: CultureLibraryInput & { builtin?: boolean; mode?: string; cat: string; traits?: unknown; t?: Record<string, string[]> }) {
         const n = l.n || {}, t = l.t || {};
         const note = l.id === 'han-classical'
             ? '<p class="lm-note">山河、湖岸与地势参与城邑命名，行政区可沿用治所名。下列为候选词库，推演时还会结合位置生成新名。复制为自定义库后只保留词库。</p>'
-            : `<p class="lm-note">${CAT_LABEL[l.cat] || ''} · ${l.builtin ? MODE_LABEL[l.mode] || '' : '自定义'}库。名称用尽后按本库的组合词根生成新名称；没填组合词根时，拆分本库已有的名称重新组合，不借用其他文化的字词。</p>`;
-        return (note
+            : `<p class="lm-note">${CAT_LABEL[l.cat] || ''} · ${l.builtin ? MODE_LABEL[l.mode ?? ''] || '' : '自定义'}库。名称用尽后按本库的组合词根生成新名称；没填组合词根时，拆分本库已有的名称重新组合，不借用其他文化的字词。</p>`;
+        const names: PersonNameEngine | undefined = G.Anthroponymy;
+        const personNote = names?.steppe(l, 10)
+            ? '<p class="lm-note">新世界的个人名和氏族名按草原音系生成。父亲已知时，父名放在两者之间。下方的姓名表供旧版和王朝使用，编辑姓名表后会优先用你的名单。</p>'
+            : names?.tradition(l, 11)
+                ? '<p class="lm-note">新世界按本文化的独立人名词库生成姓名。下方的姓名表供旧版和王朝使用，编辑后会优先用你的名单。</p>'
+                : '';
+        return (note + personNote
             + G.TraitEditor.view('culture', l.traits)
             + KEYS.map(([k, lab]) => `<h5>${lab} <small>${(n[k] || []).length}</small></h5><p class="names">${esc((n[k] || []).join('、')) || '—'}</p>`).join('')
             + `<h5>国家后缀</h5><p class="names">${TITLE_KEYS.map(([k, lab]) => `${lab}：${esc(((t[k] && t[k].length ? t[k] : LOOSE_KEYS.has(k) && window.CultureExt ? window.CultureExt.looseTitles(l, k) : t[k]) || []).join('、'))}`).join('<br>')}</p>`
@@ -602,7 +620,7 @@ interface Window {
             const custom = getCustom().filter((x: any) => x.id !== lib.id);
             custom.push(lib);
             setCustom(custom);
-            const sel = getSel() || allLibs().map((x: any) => x.id);
+            const sel = getSel();
             if (!sel.includes(lib.id))
                 sel.push(lib.id);
             setSel(sel);
@@ -681,7 +699,7 @@ interface Window {
             renderLibrary();
         } });
         $('libGrid').addEventListener('change', (e: any) => { const c = e.target.closest('[data-sel]'); if (!c)
-            return; const libs = allLibs(); let sel = getSel() || libs.map((l: any) => l.id); if (c.checked) {
+            return; let sel = getSel(); if (c.checked) {
             if (!sel.includes(c.dataset.sel))
                 sel.push(c.dataset.sel);
         }
@@ -717,13 +735,13 @@ interface Window {
             if (b.dataset.del && confirm('删除这个自定义文化库？已推演的世界不受影响（保存时已冻结文化快照）。')) {
                 setCustom(getCustom().filter((l: any) => l.id !== b.dataset.del));
                 const sel = (getSel() || []).filter((x: any) => x !== b.dataset.del);
-                setSel(sel.length ? sel : libs.filter((l: any) => l.builtin).map((l: any) => l.id));
+                setSel(sel.length ? sel : presetIds());
                 renderLibrary();
             }
         });
         $('libAll').onclick = () => { setSel(allLibs().map((l: any) => l.id)); renderLibrary(); };
         $('libNew').onclick = () => editLib({ cat: 'agrarian', n: {}, t: { monarchy: ['王国'], empire: ['帝国'], republic: ['共和国'], cityRepublic: ['城邦共和国'], nomadic: ['部族邦联'], tribal: ['部落联盟'], primitive: ['诸部'], chiefdom: ['酋邦'], league: ['联盟'], jimi: ['羁縻州', '土司'], nomad: ['部', '旗', '盟'], tribe: ['部落', '寨'], clan: ['氏族'] }, c: { roots: [], prefixes: [], suffixes: [] } }, true);
-        $('libExport').onclick = () => { const sel = getSel() || allLibs().map((l: any) => l.id); const data = { schema: 'planet-culture-libraries-v1', libraries: allLibs().filter((l: any) => sel.includes(l.id)).map(({ builtin: b, ...l }: any) => l) }; const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: 'application/json' })); a.download = '文化库.json'; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 30000); };
+        $('libExport').onclick = () => { const sel = getSel(); const data = { schema: 'planet-culture-libraries-v1', libraries: allLibs().filter((l: any) => sel.includes(l.id)).map(({ builtin: b, ...l }: any) => l) }; const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: 'application/json' })); a.download = '文化库.json'; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 30000); };
         $('libImport').onclick = () => $('libFile').click();
         $('libFile').onchange = async (e: any) => {
             const f = e.target.files[0];
@@ -741,7 +759,7 @@ interface Window {
                     seen.add(l.id);
                     G.HumanRules.validateLibrary(l, 'culture');
                 }
-                const custom = getCustom(), sel = getSel() || allLibs().map((l: any) => l.id);
+                const custom = getCustom(), sel = getSel();
                 for (const { builtin, edited, ...l } of arr) {
                     custom.push(l);
                     sel.push(l.id);
@@ -768,9 +786,13 @@ interface Window {
         kind: 'culture', title: '文化库', unit: '个文化库',
         note: '推演时按文明的生计大类（农耕、游牧、海洋、山地、部族、新大陆）匹配已启用的库；至少启用一个。',
         load: () => loadBuiltin(),
-        list: () => allLibs(),
-        enabled: () => getSel() || allLibs().map((l: { id: string }) => l.id),
-        setEnabled(id: string, on: boolean) { const libs = allLibs(); let sel = getSel() || libs.map((l: { id: string }) => l.id); if (on) {
+        list() {
+            // 仅调整面板顺序，快照与推演仍沿用内置顺序。
+            const modern = new Set(presetIds());
+            return allLibs().sort((a, b) => Number(modern.has(b.id)) - Number(modern.has(a.id)));
+        },
+        enabled: () => getSel(),
+        setEnabled(id: string, on: boolean) { let sel = getSel(); if (on) {
             if (!sel.includes(id))
                 sel.push(id);
         }
@@ -786,11 +808,12 @@ interface Window {
         enableOnly(id: string) {
             if (allLibs().some((lib: { id: string }) => lib.id === id)) setSel([id]);
         },
+        enablePreset(original: boolean) { setSel(presetIds(original)); },
         enableAll() { setSel(allLibs().map((l: { id: string }) => l.id)); },
         filters: () => CATS.map(c => [c[0], c[1]]),
         filterOf: (l: { cat?: string }) => l.cat,
-        row(l: any) { const n = l.n || {}; return { tag: CAT_LABEL[l.cat] || l.cat || '—', origin: l.builtin ? (MODE_LABEL[l.mode] || '内置') + (l.edited ? ' · 已改' : '') : '自定义', size: KEYS.reduce((s, [k]) => s + (n[k] || []).length, 0) + ' 名', sample: (n.states || []).slice(0, 3).concat((n.cities || []).slice(0, 3)).join('、') }; },
-        meta: (l: any) => `${CAT_LABEL[l.cat] || ''} · ${l.builtin ? (MODE_LABEL[l.mode] || '内置') + (l.edited ? ' · 已修改' : '') : '自定义'}`,
+        row(l: any) { const n = l.n || {}; return { tag: CAT_LABEL[l.cat] || l.cat || '—', origin: l.builtin ? (MODE_LABEL[l.mode ?? ''] || '内置') + (l.edited ? ' · 已改' : '') : '自定义', size: KEYS.reduce((s, [k]) => s + (n[k] || []).length, 0) + ' 名', sample: (n.states || []).slice(0, 3).concat((n.cities || []).slice(0, 3)).join('、') }; },
+        meta: (l: any) => `${CAT_LABEL[l.cat] || ''} · ${l.builtin ? (MODE_LABEL[l.mode ?? ''] || '内置') + (l.edited ? ' · 已修改' : '') : '自定义'}`,
         detail: (l: any) => viewHtml(l),
         edit: (l: any) => editLib(l, false),
         copy: (l: any) => editLib({ ...JSON.parse(JSON.stringify(l)), id: null, label: l.label.replace(/（.*?）$/, '') + '（副本）' }, true),
@@ -800,7 +823,7 @@ interface Window {
             return false; const o = getOvr(); delete o[l.id]; setOvr(o); return true; },
         canDelete: (l: any) => !l.builtin,
         remove(l: any) { if (!confirm('删除这个自定义文化库？已推演的世界不受影响（保存时已冻结文化快照）。'))
-            return false; const libs = allLibs(); setCustom(getCustom().filter((x: any) => x.id !== l.id)); const sel = (getSel() || []).filter((x: any) => x !== l.id); setSel(sel.length ? sel : libs.filter((x: any) => x.builtin).map((x: any) => x.id)); return true; },
+            return false; setCustom(getCustom().filter((x: any) => x.id !== l.id)); const sel = (getSel() || []).filter((x: any) => x !== l.id); setSel(sel.length ? sel : presetIds()); return true; },
         importFile: () => $('libFile').click(),
         exportEnabled: () => $('libExport').onclick(null),
     };

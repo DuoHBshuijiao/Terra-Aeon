@@ -34,7 +34,7 @@
     const MYTH_LEVEL: Record<string, number> = { realistic: 0, legend: 1, fantasy: 2 };
 
     // 文化建筑圈映射
-    function archCultureOf(civLib: any, idx: number) {
+    function archCultureOf(civLib: readonly CultureLibraryInput[] | undefined, idx: number) {
         const lib = civLib && civLib[idx];
         const id = (lib && lib.id) || '';
         if (/east|chinese|han|tang|song|ming|jp|japan|korea|sinic|viet/i.test(id)) return 'east';
@@ -48,11 +48,20 @@
     }
 
     // 派生本地风味的总营造师（大匠）姓名
-    function makeArchitect(civLib: any, civIdx: number, rnd: () => number) {
+    function makeArchitect(civLib: readonly (CultureLibraryInput & { rulers?: string[]; cities?: string[] })[] | undefined,
+        civIdx: number, rnd: () => number, histV: number, seed: string): { name: string; note: string } {
         const lib = civLib && civLib[civIdx];
+        const names: PersonNameEngine | undefined = G.Anthroponymy;
+        const fates = ['工成之日以功封赏，名垂青史', '倾尽半生心血，落成未几即溘然长逝', '因巧思绝伦被后世匠作奉为祖师', '工程浩大耗资巨万，晚年竟因谏言下狱'];
+        if (lib && G.Toponymy?.get(lib.id)?.mode === 'phonographic' && G.CultureExt) {
+            const family = G.CultureExt.ext(lib).family;
+            const person = G.CultureExt.personName(lib, rnd);
+            const full = names?.draw(lib, { histV, seed, background: 'craft' })?.full ?? G.CultureExt.fullName(family, person);
+            return { name: '总营造师 ' + full, note: fates[Math.floor(rnd() * fates.length)] };
+        }
         const titles = ['大匠', '将作大监', '总营造师', '首席石匠', '御前巧匠', '大司工'];
         const title = titles[Math.floor(rnd() * titles.length)];
-        const pool = (lib && lib.n && (lib.n.rulers || lib.n.people || lib.n.cities)) || (lib && (lib.rulers || lib.cities)) || [];
+        const pool = (lib && lib.n && (lib.n['rulers'] || lib.n['people'] || lib.n['cities'])) || (lib && (lib.rulers || lib.cities)) || [];
         let baseName = '';
         if (pool.length) {
             baseName = String(pool[Math.floor(rnd() * pool.length)]).replace(/(城|镇|市|港|堡|帝国|王国)$/, '');
@@ -62,8 +71,8 @@
             const s2 = ['班', '恺', '春', '诚', '铎', '蒙', '基', '尔', '克', '伦', '达', '明'];
             baseName = s1[Math.floor(rnd() * s1.length)] + s2[Math.floor(rnd() * s2.length)];
         }
-        const fates = ['工成之日以功封赏，名垂青史', '倾尽半生心血，落成未几即溘然长逝', '因巧思绝伦被后世匠作奉为祖师', '工程浩大耗资巨万，晚年竟因谏言下狱'];
-        return { name: title + ' ' + baseName, note: fates[Math.floor(rnd() * fates.length)] };
+        const person = names?.draw(lib ?? null, { histV, seed, background: 'craft' });
+        return { name: title + ' ' + (person?.full ?? baseName), note: fates[Math.floor(rnd() * fates.length)] };
     }
 
     function build(world: any, Hc: any, shortFn: any, soloCount: number) {
@@ -319,7 +328,7 @@
                     if (t.risk.neglect) negR *= t.risk.neglect;
                 }
             }
-            const mends = magic && traits.some((t: any) => t.id === 'tr-mend');
+            const mends = magic && traits.some((t: { id: string }) => t.id === 'tr-mend');
             const cityEvs = cityObj ? (cityEvents.get(C.cities.indexOf(cityObj)) || []) : [];
             const initRel = r > 0 ? relAt(r, startY) : -1;
             let curRel = initRel;
@@ -635,7 +644,7 @@
                 // 白城 / 金城分色：抽中鎏金词条或 38% 概率呈现鎏金金城，其余为汉白玉白城
                 const cityForm = proto.cityForm ? Object.assign({}, proto.cityForm) : null;
                 if (proto.id === 'city-gleam' && cityForm) {
-                    const isGold = traits.some((t: any) => t.id === 'tr-gold') || rnd() < 0.38;
+                    const isGold = traits.some((t: { id: string }) => t.id === 'tr-gold') || rnd() < 0.38;
                     cityForm.nick = isGold ? '金城' : '白城';
                 }
                 const effProto = cityForm ? Object.assign({}, proto, { cityForm }) : proto;
@@ -652,7 +661,7 @@
                         p: o >= 0 ? o : -1, q: o >= 0 ? o : -1, lin: qObj ? qObj.lin : -1,
                         country: polityShort(qObj, yRef) || '古邦',
                         ruler: qObj?.rulers?.length ? dated(qObj.rulers, yRef)[1] : '',
-                        architect: makeArchitect(h && h.civLib, qObj ? qObj.civ : 0, rnd)
+                        architect: makeArchitect(h && h.civLib, qObj ? qObj.civ : 0, rnd, cfg?.histV ?? 0, seedWonder + '/' + wid)
                     },
                     start: yRef, done: yRef, size: { w: 0, d: 0, h: 0 }, labor: 0, mat: 'stone',
                     log: [], now: c.lost ? 'ruin' : 'whole', legend: '',
@@ -932,7 +941,7 @@
                     p: polityId, q: polityId, lin: q.lin,
                     country: polityShort(q, y) || '古国',
                     ruler: rulerObj ? (rulerObj[2] ? rulerObj[2] + rulerObj[1] : rulerObj[1]) : '',
-                    architect: makeArchitect(h && h.civLib, q.civ, rnd)
+                    architect: makeArchitect(h && h.civLib, q.civ, rnd, cfg?.histV ?? 0, seedWonder + '/' + wid)
                 },
                 start: y, done: Math.min(E, y + dur),
                 size: sz,
@@ -1062,7 +1071,7 @@
         }
 
         if (magic) {
-            for (const w of wonders) if (w.traits.some((t: any) => t.id === 'tr-shifting')) w.legendary = true;
+            for (const w of wonders) if (w.traits.some((t: { id: string }) => t.id === 'tr-shifting')) w.legendary = true;
             G.MagicCivil.cities(world,locateMagic,wonders);
         }
         return { wonders, wonderLists, extraEvents, seedWonder };

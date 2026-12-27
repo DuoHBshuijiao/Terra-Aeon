@@ -44,13 +44,14 @@
             }
             if (y < E) peoples.census(y);
         };
-        const recPopAt = (r: any, y: any) => popRec[r * nTp + pIdx(y)];
+        const recPopAt = (r: number, y: number) => popRec[r * nTp + pIdx(y)];
         // Sparse tribal leagues can emerge before the first city-state.
         for (let y = 0; y < ys; y += TICK) {
             stepStage(y);
             stepHuman(y);
             stepCR(y, 0);
             if (y > 0 && y % 30 === 0) formLoose(y, false);
+            recordGovernments(y);
             flushShocks(y);
             recordPop(y);
             if (y % 100 === 0 || peoples.changed(y))

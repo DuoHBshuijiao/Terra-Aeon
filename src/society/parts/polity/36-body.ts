@@ -1,5 +1,5 @@
         // ---------- 终局：现在的国家与省份（写回现在的地图） ----------
-        const FORMS: any = { city: 'cityRepublic', kingdom: 'monarchy', empire: 'empire', nomad: 'nomadic', chief: 'chiefdom', theo: 'theocracy', vassal: 'vassal', tribal: 'tribal', primitive: 'primitive' };
+        const FORMS: Record<string, string> = { city: 'cityRepublic', kingdom: 'monarchy', empire: 'empire', nomad: 'nomadic', chief: 'chiefdom', theo: 'theocracy', vassal: 'vassal', tribal: 'tribal', primitive: 'primitive' };
         const aliveNow = PPol.filter(q => q.died === null && q.n > 0 && !q.rebel).sort((a, b) => b.n - a.n || a.id - b.id);
         const countryOfP = new Int32Array(PPol.length).fill(-1);
         aliveNow.forEach((q, i) => countryOfP[q.id] = i);
@@ -11,13 +11,15 @@
                     throw new Error('起义军缺少存续的所属国家');
                 countryOfP[q.id] = country;
             }
-        const settleIdx = (ci: any) => ci >= 0 && CPol.cities[ci] ? CPol.cities[ci].idx : -1;
+        const settleIdx = (ci: number) => ci >= 0 && CPol.cities[ci] ? CPol.cities[ci].idx : -1;
         const nowCountries = aliveNow.map(q => {
             const f = q.republic ? 'republic' : FORMS[formOf(q, nAt(q, E), stageAtPol(capAtPol(q, E).r, E), vasAt(q, E), E)] || 'monarchy'; // 与国名（nameAt）用同一套输入，国名与政体一致
-            const lk = looseKind(q);
-            return { p: q.id, loose: lk, name: nameAt(q.id, E), short: q.short, bare: q.bare && q.bare !== q.short ? q.bare : undefined, form: f, formLabel: f === 'republic' ? '共和国' : formLabelOf(q, E), regime: regimeOf(q, E), imperial: empAtPol(q, E), capRegion: q.cap, capital: settleIdx(q.caps.at(-1).city), civ: rulingCultureAtPol(q, E), religion: q.theoRel !== undefined ? q.theoRel : rel[q.cap], n: q.n, liegeP: q.liege >= 0 && PPol[q.liege].died === null ? topLiege(q.id) : -1, liegeD: q.liege >= 0 && PPol[q.liege].died === null ? q.liege : -1, gov: q.gov.length ? q.gov[q.gov.length - 1][1] : '', govKey: q.gov.length ? q.gov[q.gov.length - 1][2] : '', govStyle: q.govStyle, ruler: q.rulers.length ? q.rulers[q.rulers.length - 1] : null, house: q.houseName, rulers: q.rulers.length, ideas: D.IDEAS.map((I: any, k: any) => D.ideaA[k * NN + q.cap] <= E ? I.name : null).filter(Boolean), mil: milAt(q.cap, E), adm: admAt(q.cap, E) };
+            const lk = governmentHistory ? recordedGovernment(q.id, E) : looseKind(q, E);
+            const gov = q.gov.at(-1);
+            return { p: q.id, loose: lk, name: nameAt(q.id, E), short: q.short, bare: q.bare && q.bare !== q.short ? q.bare : undefined, form: f, formLabel: f === 'republic' ? '共和国' : formLabelOf(q, E), regime: regimeOf(q, E), imperial: empAtPol(q, E), capRegion: q.cap, capital: settleIdx(q.caps.at(-1).city), civ: rulingCultureAtPol(q, E), religion: q.theoRel !== undefined ? q.theoRel : rel[q.cap], n: q.n, liegeP: q.liege >= 0 && PPol[q.liege].died === null ? topLiege(q.id) : -1, liegeD: q.liege >= 0 && PPol[q.liege].died === null ? q.liege : -1, gov: gov?.[1] ?? '', govKey: gov?.[2] ?? '', govStyle: governmentHistory && gov ? gov[3] : q.govStyle, ruler: q.rulers.length ? q.rulers[q.rulers.length - 1] : null, house: q.houseName, rulers: q.rulers.length, ideas: D.IDEAS.map((I: any, k: any) => D.ideaA[k * NN + q.cap] <= E ? I.name : null).filter(Boolean), mil: milAt(q.cap, E), adm: admAt(q.cap, E) };
         });
         const provIdx = new Int32Array(PV.length).fill(-1), nowProvinces = [];
+        const provinceHolders = new Set<string>(), holderRandom = mulberry32Pol((h.seed | 0) ^ 0x51ed3f21);
         for (const X of PV) {
             if (X.n <= 0 || X.abolished !== null)
                 continue;
@@ -31,7 +33,18 @@
             if (!regs.includes(seatR) || seatCity(seatR, E) < 0)
                 throw Error('终局省份缺少有效治所');
             provIdx[X.id] = nowProvinces.length;
-            nowProvinces.push({ pv: X.id, name: X.name, country: own >= 0 ? countryOfP[own] : -1, seatRegion: seatR, seat: settleIdx(seatCity(seatR, E)) });
+            const city = seatCity(seatR, E), country = own >= 0 ? countryOfP[own] : -1;
+            const record = { pv: X.id, name: X.name, country, seatRegion: seatR, seat: settleIdx(city) };
+            if (historicalProvinces) {
+                // 记录实际选中的城市。时间线与当代地图分别用历史城市号与当代聚落号。
+                const archive = provincesPol[X.id];
+                Object.assign(archive, { creationSeat: [E, city] });
+                const kind = G.AdminSys?.classOfCountry(nowCountries[country]) ?? provinceKind(own, E);
+                const royal = prov[PPol[own].cap] === X.id;
+                const holder = royal ? null : G.RegimeProvinces.holderOf(kind, libOf(PPol[own].civ), provinceHolders, holderRandom);
+                Object.assign(record, { kind, royal, holder, rank: X.rank, color: X.color });
+            }
+            nowProvinces.push(record);
         }
         const religionsOut = RELS.map((F0: any, _f: unknown) => ({ ...(F0.creation != null && { creation: F0.creation }), name: F0.name, lib: F0.lib, libLabel: F0.libLabel, type: F0.type, spread: F0.spread, color: F0.color, symbol: F0.symbol, relic: F0.relic, holy: F0.holy, holyList: F0.holyList, clergy: F0.clergy, branches: F0.branches, heresies: F0.heresies, traits: F0.traits, doctrines: F0.doctrines, pontiffs: F0.pontiffs, kind: F0.kind || (F0.parent >= 0 ? 'branch' : 'root'), root: F0.root, diff: F0.diff, extinct: F0.extinct, overtook: F0.overtook, founded: G.HistoryDate.ceil(F0.founded), origin: F0.origin, parent: F0.parent }));
         const end = { cityPopulation: terminalCityPopulation, religions: religionsOut, owner: Int32Array.from(owner), prov: Int32Array.from(prov), adminDays, adminBudget: administration.budget, cult: Int32Array.from(cult), rel: Int32Array.from(rel), countryOfP, provIdx, countries: nowCountries, provinces: nowProvinces };

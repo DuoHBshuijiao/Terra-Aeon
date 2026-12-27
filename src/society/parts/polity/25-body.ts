@@ -1,9 +1,24 @@
         // ---------- 松散政体：到现在仍无国家统治的可居之地，由当地诸部结成游牧部族、部落联盟或落后政体——它们也是有明确疆界的国家，
         //            只是内部松散，不设省份。种类看地理：草原牧地为游牧政体；已有酋邦、村社的为部落政体；仍以采集渔猎为生的为落后政体 ----------
-        function looseKind(q: any) { const lo = looseAt(q, E); if (lo)
-            return lo; if (q.republic || q.theo !== undefined || q.rebel)
-            return null; if (nomadAt(q, E))
-            return 'nomadic'; return stageAtPol(q.cap, E) <= 2 && bigCity(q.cap, E) < 0 ? 'tribal' : null; } // 有城邑的小国（城邦）不算
+        function looseKind(q: typeof PPol[number], y: number): MobileGovernment {
+            const lo = looseAt(q, y);
+            if (lo) return lo;
+            if (q.republic || q.theo !== undefined || q.rebel) return null;
+            if (nomadAt(q, y)) return 'nomadic';
+            return stageAtPol(q.cap, y) <= 2 && bigCity(q.cap, y) < 0 ? 'tribal' : null;
+        }
+        function recordGovernments(y: number) {
+            if (!governmentHistory) return;
+            for (const q of PPol) {
+                if (q.died !== null || !q.n) continue;
+                const kind = q.rebel ? null : looseKind(q, y);
+                const log = governmentHistory.get(q.id);
+                if ((log?.at(-1)?.[1] ?? null) === kind) continue;
+                if (log) log.push([y, kind]);
+                else governmentHistory.set(q.id, [[y, kind]]);
+            }
+            removeLooseProvinces(y, q => !!governmentHistory.get(q.id)?.at(-1)?.[1]);
+        }
         // 松散政体在历史里自然生成：无主之地上的诸部，到了酋邦阶段（或在草原上放牧、在山林水泽渔猎）便会结成部落联盟、游牧部族或落后诸部，
         // 与城邦、王国一同参与历史——会扩张、被征服、分裂，出现城邑后归于一统、成为有都城的国家。快要自行发展出城邦的地方留给城邦。
         // 群岛上的诸部可以隔着不远的海峡结盟（南岛式的跨岛酋邦）。final：终局只把零星的无主小块并入邻国，不再凭空新立政体
@@ -32,7 +47,7 @@
             // 一两块的零星无主地紧邻国家：并入接壤最长的邻国
             const cand = [];
             for (const g of comps) {
-                const folk = g.reduce((a: any, r: any) => a + human.total(r), 0);
+                const folk = g.reduce((a: number, r: number) => a + human.total(r), 0);
                 if (g.length < 3) {
                     const touch = new Map();
                     for (const a of g)
@@ -63,7 +78,7 @@
                 let st = 0;
                 for (const r of g)
                     st = Math.max(st, sg[r]);
-                const localEconomy = g.reduce((v: any, r: any) => v + Math.max(RPol.pasture[r], forestCommunity(r)), 0) / g.length;
+                const localEconomy = g.reduce((v: number, r: number) => v + Math.max(RPol.pasture[r], forestCommunity(r)), 0) / g.length;
                 if (rndL() > (st >= 2 ? 0.3 : st === 1 ? 0.1 : 0.05) + 0.28 * localEconomy * economyPrior)
                     continue; // 酋邦阶段的诸部很快结盟；仍以采集渔猎为生的散居部族要久得多
                 const nwG = g.filter(isNW).length * 2 > g.length, islG = g.every(isle); // 群岛上的诸部结成的联盟更大（跨岛酋邦），一岛一部的情形少
@@ -232,7 +247,7 @@
             }
         }
         // 部落联盟出现城邑：诸部归于一统，首领定居城中，成为有都城的国家（酋邦 / 城邦 / 王国，同一政权）；游牧部族筑城定居时同理
-        function looseRise(y: any) {
+        function looseRise(y: number) {
             for (const q of PPol) {
                 if (q.died !== null || !q.n || !looseAt(q, y))
                     continue;
@@ -242,8 +257,9 @@
                     continue;
                 }
                 let best = -1, bp = 0;
-                for (let r = 1; r <= nR; r++) {
-                    if (owner[r] !== q.id || sg[r] < 3)
+                // ownedRegions filters historical holdings and preserves ascending tie order.
+                for (const r of ownedRegions(q.id)) {
+                    if (sg[r] < 3)
                         continue;
                     const c = bigCity(r, y);
                     if (c < 0)
@@ -271,13 +287,12 @@
                 ev(y, 'looseRise', { p: q.id, r: best, lt: q.loose, city: bigCity(best, y) });
             }
         }
-        function disperseRebel(p: any, y: any, target: any) {
+        function disperseRebel(p: number, y: number, target: number): void {
             const q = PPol[p];
-            for (let r = 1; r <= nR; r++)
-                if (owner[r] === p) {
-                    setOwner(r, target, y);
-                    unrest[r] *= .4;
-                }
+            for (const r of ownedRegions(p)) {
+                setOwner(r, target, y);
+                unrest[r] *= .4;
+            }
             q.died = y;
             q.rebelUntil = y;
             q.outcome = 'dissolve';
@@ -421,6 +436,7 @@
                 const rb = newPolity(y, seat, [{ id: p, kind: 'revolt' }], civ);
                 const Rb = PPol[rb];
                 Rb.rebel = true;
+                rebelIdsPol.add(rb);
                 Rb.rtype = rtype;
                 Rb.rebelGoal = rtype === 'ethnic' || rtype === 'loyalist' ? 'independence' : 'overthrow';
                 Rb.target = p;
@@ -492,93 +508,115 @@
             }
         }
         enforceRuinsThrough(E);
-        // 树中城在终局留足常住人口。若本区曾因战乱等凋敝，先从近邻迁入真实住户，保留来源族群。
-        const treeTown = h.settlements.find((s: any) =>s.treeCity);
-        if (treeTown) {
-            const home = RPol.regionOf[treeTown.cell];
-            const needed = G.HistoryAdministration.residentsNeeded;
-            let missing = needed(treeTown.pop) - human.total(home);
-            if (missing>0) {
-                const sources = [];
-                let available = 0;
-                for (let r=1; r<=nR; r++) {
-                    if (r===home || human.total(r)<=1) continue;
-                    sources.push(r);
-                    available += human.total(r)-1;
-                }
-                // 人口稀少时，未达到普通建镇门槛的乡村也可迁入；每处来源都保留原居民。
-                const share = Math.min(1,Math.max(.1,missing/Math.max(1,available)));
-                sources.sort((a: any,b: any)=>kmBetween(home,a)-kmBetween(home,b));
-                for (const r of sources) {
-                    let spare = Math.min(missing,Math.ceil((human.total(r)-1)*share));
-                    for (const g of human.groups(r)) {
-                        const n = human.move(r, home, g.species, g.culture, g.religion, Math.min(spare,g.population));
-                        migrated += n;
-                        missing -= n;
-                        spare -= n;
-                        if (spare<=0) break;
+        function censusTowns(y: number) {
+            // 树中城在推演中留足常住人口。若本区曾因战乱等凋敝，先从近邻迁入真实住户，保留来源族群。
+            const treeTown = h.settlements.find((s: { treeCity?: boolean }) =>s.treeCity);
+            if (treeTown) {
+                const home = RPol.regionOf[treeTown.cell];
+                const needed = G.HistoryAdministration.residentsNeeded;
+                let missing = needed(treeTown.pop) - human.total(home);
+                if (missing>0) {
+                    const sources = [];
+                    let available = 0;
+                    for (let r=1; r<=nR; r++) {
+                        if (r===home || human.total(r)<=1) continue;
+                        sources.push(r);
+                        available += human.total(r)-1;
                     }
-                    sync(r,E);
-                    if (missing<=0) break;
+                    // 人口稀少时，未达到普通建镇门槛的乡村也可迁入；每处来源都保留原居民。
+                    const share = Math.min(1,Math.max(.1,missing/Math.max(1,available)));
+                    sources.sort((a: number,b: number)=>kmBetween(home,a)-kmBetween(home,b));
+                    for (const r of sources) {
+                        let spare = Math.min(missing,Math.ceil((human.total(r)-1)*share));
+                        for (const g of human.groups(r)) {
+                            const n = human.move(r, home, g.species, g.culture, g.religion, Math.min(spare,g.population));
+                            recordClanPol?.(y, r, home, g.culture, n);
+                            migrated += n;
+                            missing -= n;
+                            spare -= n;
+                            if (spare<=0) break;
+                        }
+                        sync(r,y);
+                        if (missing<=0) break;
+                    }
+                    sync(home,y);
                 }
-                sync(home,E);
             }
+            terminalCityPopulation = G.HistoryAdministration.cityPopulations(h, RPol, Float64Array.from({ length: nR + 1 }, (_, r) => human.total(r)),tradingPorts,y);
+            cityCensusYear = y;
         }
-        terminalCityPopulation = G.HistoryAdministration.cityPopulations(h, RPol, Float64Array.from({ length: nR + 1 }, (_: any, r: any) => human.total(r)),tradingPorts,E);
-        // 终局：仍在进行的起义一并了结——据地成片、有城可守者割据成国，其余散去、土地归还朝廷（现在的地图上不留起义军控制区）
-        for (const q of PPol)
-            if (q.rebel && q.died === null) {
-                if (q.n > 0)
-                    settleRebel(q.id, E, 'end', true);
-                if (q.rebel) {
+        if (!continuousHistory) {
+            censusTowns(E);
+            // 终局：仍在进行的起义一并了结——据地成片、有城可守者割据成国，其余散去、土地归还朝廷（现在的地图上不留起义军控制区）
+            for (const q of PPol)
+                if (q.rebel && q.died === null) {
                     if (q.n > 0)
-                        disperseRebel(q.id, E, PPol[q.target].died === null ? q.target : -1);
-                    else {
-                        q.died = E;
-                        q.rebelUntil = E;
-                        q.outcome = 'suppress';
+                        settleRebel(q.id, E, 'end', true);
+                    if (q.rebel) {
+                        if (q.n > 0)
+                            disperseRebel(q.id, E, PPol[q.target].died === null ? q.target : -1);
+                        else {
+                            q.died = E;
+                            q.rebelUntil = E;
+                            q.outcome = 'suppress';
+                        }
                     }
                 }
-            }
-        nwTrim(E, 0); // 新大陆本土政权到现在也不过十个上下
-        // 终局：被别国或湖海围住的零星无主小块，就近并入接壤最多的国家（部族与荒野的大片土地照旧）
-        absorbEnclosedPockets(E);
-        resolveExclaves(E, true);
+            nwTrim(E, 0); // 新大陆本土政权到现在也不过十个上下
+            // 终局：被别国或湖海围住的零星无主小块，就近并入接壤最多的国家（部族与荒野的大片土地照旧）
+            absorbEnclosedPockets(E);
+        }
+        // 终局强行结清飞地会另立政权并拆省，hv5 只在正常轮次处理飞地。
+        const legacyFinalization = !(h.histV >= 5);
+        if (legacyFinalization) resolveExclaves(E, true);
         // 终点只校验现有国土与行政结构，不按国家数量吞并或结清战争。
         for (const q of PPol)
             if (q.died === null && q.n === 0)
                 q.died = E;
-        looseRise(E);
-        formLoose(E, true);
-        const looseNow = (q: any) => !!looseKind(q); // 游牧、部落与仍在酋邦阶段的政权都是松散政体
-        for (const q of PPol)
-            if (q.died === null && q.n > 0 && !q.rebel && !q.org && !looseNow(q))
-                organize(q.id, E, true);
-        for (let r = 1; r <= nR; r++)
-            occSince[r] = -1e9;
-        admin(E);
-        separateFragments(E);
-        (allianceStep as any)(E);
+        if (legacyFinalization) looseRise(E);
+        if (!continuousHistory) formLoose(E, true);
+        const looseNow = (q: typeof PPol[number]) => !!looseKind(q, E); // 游牧、部落与仍在酋邦阶段的政权都是松散政体
+        // hv5 只校验已有省份的治所与可达性，直辖地和仍在军管的土地保留原状。
+        if (legacyFinalization) {
+            for (const q of PPol)
+                if (q.died === null && q.n > 0 && !q.rebel && !q.org && !looseNow(q))
+                    organize(q.id, E, true);
+            for (let r = 1; r <= nR; r++)
+                occSince[r] = -1e9;
+            admin(E);
+            separateFragments(E);
+        }
+        if (!continuousHistory) (allianceStep as any)(E);
         // 松散政体（游牧部族、部落联盟、落后政体）不设省份：境内各部各领其地，现在的地图上只标“某某部、某某旗、某某盟”
-        {
-            const hit = new Set<any>();
+        if (!governmentHistory) removeLooseProvinces(E, looseNow);
+        function removeLooseProvinces(y: number, isLoose: (q: typeof PPol[number]) => boolean) {
+            const hit = new Set<number>();
             for (let r = 1; r <= nR; r++) {
                 const o = owner[r];
-                if (o >= 0 && prov[r] >= 0 && looseNow(PPol[o])) {
+                if (o >= 0 && prov[r] >= 0 && isLoose(PPol[o])) {
                     hit.add(prov[r]);
-                    setProv(r, -1, E);
+                    setProv(r, -1, y);
                 }
             }
             for (const v of hit) {
                 const X = PV[v];
                 if (X.abolished === null && X.n === 0) {
-                    X.abolished = E;
+                    X.abolished = y;
                     X.abolishWhy = 'loose';
                 }
             }
         }
-        const adminDays = new Float64Array(nR + 1).fill(Infinity);
-        (enforceProvinces as any)(E, adminDays);
+        if (!continuousHistory) enforceProvinces(E, adminDays);
+        else {
+            // 截止日只读取路程，不以绘图需要为由再迁治所或改省界。
+            for (const X of PV) {
+                if (X.n <= 0 || X.abolished !== null) continue;
+                const days: Map<number, number> = administration.reachable({
+                    seat: X.seat, id: X.id, owner, prov, year: E, limit: X._limit ?? administration.budget
+                });
+                for (const [r, d] of days) if (prov[r] === X.id) adminDays[r] = d;
+            }
+        }
         if (worksSim && worksSim.enabled) worksSim.finish(E, owner, ev);
         if (worksSim && G.HistoryWorksSim)
             RPol.improvements = G.HistoryWorksSim.shapeLand(h, RPol, worksSim.exportRaw());
@@ -588,115 +626,122 @@
                 if (plough.cell[i] && ironAt(RPol.regionOf[i], E))
                     agriculture[i] += (1 - agriculture[i]) * plough.cell[i];
         }
-        const { minTownPopulation, seatLand, townCapacity, residentsNeeded } = G.HistoryAdministration;
-        const landPol = seatLand(h, RPol, CPol, E, opt.fullTerrain.P, opt.fullTerrain.Hy);
-        const urbanPol = new Float64Array(nR + 1);
-        const localSeat = new Int32Array(nR + 1).fill(-1);
-        h.settlements.forEach((s: {cell: number}, i: number) => { urbanPol[RPol.regionOf[s.cell]] += terminalCityPopulation[i]; });
-        const canSeat = (c: any) => c && !peoples.closed[c.r] && c.idx >= 0 && !c.lost && G.HistoryCities.cityExists(c, E) && G.Society.settlementClimateAt(h, c.x, c.y);
-        CPol.cities.forEach((c: any, i: any) => {
-            if (!canSeat(c))
-                return;
-            const last = localSeat[c.r];
-            if (last < 0 || terminalCityPopulation[c.idx] > terminalCityPopulation[CPol.cities[last].idx])
-                localSeat[c.r] = i;
-        });
-        const otherTowns = (r: any) => urbanPol[r] - (localSeat[r] < 0 ? 0 : terminalCityPopulation[CPol.cities[localSeat[r]].idx]);
-        const capacity = (r: any) => townCapacity(human.total(r)) - otherTowns(r);
-        let concentrated = false;
-        // 保护存续省份的唯一治所聚落不被 concentrate 扣空。
-        const protectedSeatCity = new Set<number>();
-        for (const X of PV) {
-            if (X.abolished != null || X.seat == null || X.seat < 0) continue;
-            const c = seatCity(X.seat, E);
-            if (c >= 0 && CPol.cities[c] && CPol.cities[c].idx >= 0)
-                protectedSeatCity.add(CPol.cities[c].idx);
-        }
-        // 小国迁民设治时，迁出地和接收地都要给乡村留足人口。
-        function concentrate(regions: any, seat: any) {
-            concentrated = true;
-            const nearest = regions.filter((r: any) => r !== seat).sort((a: any, b: any) => kmBetween(a, seat) - kmBetween(b, seat));
-            const need = () => Math.max(0, residentsNeeded(minTownPopulation + otherTowns(seat)) - human.total(seat));
-            function transfer(r: any) {
-                const n = Math.min(need(), human.total(r) - residentsNeeded(urbanPol[r]));
-                if (n <= 0) return;
-                let left = n;
-                for (const group of human.groups(r)) {
-                    left -= human.move(r, seat, group.species, group.culture, group.religion, Math.min(left, group.population));
-                    if (!left) break;
+        // 迁民、迁都及失去立国条件的判定与人口、政体在同一轮入账。
+        function checkCapitals(y: number) {
+            const { minTownPopulation, seatLand, residentsNeeded } = G.HistoryAdministration;
+            const landPol = continuousHistory ? availableSites : seatLand(h, RPol, CPol, y, opt.fullTerrain.P, opt.fullTerrain.Hy);
+            const urbanPol = new Float64Array(nR + 1);
+            const localSeat = new Int32Array(nR + 1).fill(-1);
+            h.settlements.forEach((s: {cell: number}, i: number) => { urbanPol[RPol.regionOf[s.cell]] += terminalCityPopulation[i]; });
+            const canSeat = (c: typeof CPol.cities[number]) => c && !peoples.closed[c.r] && c.idx >= 0 && !c.lost && G.HistoryCities.cityExists(c, y) && G.Society.settlementClimateAt(h, c.x, c.y);
+            CPol.cities.forEach((c: typeof CPol.cities[number], i: number) => {
+                if (!canSeat(c))
+                    return;
+                const last = localSeat[c.r];
+                if (last < 0 || terminalCityPopulation[c.idx] > terminalCityPopulation[CPol.cities[last].idx])
+                    localSeat[c.r] = i;
+            });
+            const otherTowns = (r: number) => urbanPol[r] - (localSeat[r] < 0 ? 0 : terminalCityPopulation[CPol.cities[localSeat[r]].idx]);
+            const capacity = (r: number) => townCapacity(human.total(r)) - otherTowns(r);
+            let concentrated = false;
+            // 保护存续省份的唯一治所聚落不被 concentrate 扣空。
+            const protectedSeatCity = new Set<number>();
+            for (const X of PV) {
+                if (X.abolished != null || X.seat == null || X.seat < 0) continue;
+                const c = seatCity(X.seat, y);
+                if (c >= 0 && CPol.cities[c] && CPol.cities[c].idx >= 0)
+                    protectedSeatCity.add(CPol.cities[c].idx);
+            }
+            // 小国迁民设治时，迁出地和接收地都要给乡村留足人口。
+            function concentrate(regions: number[], seat: number) {
+                concentrated = true;
+                const nearest = regions.filter((r: number) => r !== seat).sort((a: number, b: number) => kmBetween(a, seat) - kmBetween(b, seat));
+                const need = () => Math.max(0, residentsNeeded(minTownPopulation + otherTowns(seat)) - human.total(seat));
+                function transfer(r: number) {
+                    const n = Math.min(need(), human.total(r) - residentsNeeded(urbanPol[r]));
+                    if (n <= 0) return;
+                    let left = n;
+                    for (const group of human.groups(r)) {
+                        const moved = human.move(r, seat, group.species, group.culture, group.religion, Math.min(left, group.population));
+                        recordClanPol?.(y, r, seat, group.culture, moved);
+                        left -= moved;
+                        if (!left) break;
+                    }
+                    sync(r, y);
+                    sync(seat, y);
+                    migrated += n - left;
                 }
-                sync(r, E);
-                sync(seat, E);
-                migrated += n - left;
-            }
-            for (const r of nearest) {
-                transfer(r);
-                if (!need()) return;
-            }
-            // 乡村可迁人口不足时，再释放小聚落的必要份额，不重复计入。
-            const seatIdx = localSeat[seat] < 0 ? -1 : CPol.cities[localSeat[seat]].idx;
-            for (const r of [seat, ...nearest]) {
-                let release = r === seat ? minTownPopulation - capacity(seat)
-                    : urbanPol[r] - townCapacity(Math.max(0, human.total(r) - need()));
-                for (const i of RPol.cities[r]) {
-                    if (release <= 0) break;
-                    if (i === seatIdx || protectedSeatCity.has(i) || terminalCityPopulation[i] <= 0 || h.settlements[i].treeCity) continue;
-                    const n = Math.min(release, terminalCityPopulation[i]);
-                    terminalCityPopulation[i] -= n;
-                    urbanPol[r] -= n;
-                    release -= n;
+                for (const r of nearest) {
+                    transfer(r);
+                    if (!need()) return;
                 }
-                if (r !== seat) transfer(r);
-                if (!need()) return;
+                // 乡村可迁人口不足时，再释放小聚落的必要份额，不重复计入。
+                const seatIdx = localSeat[seat] < 0 ? -1 : CPol.cities[localSeat[seat]].idx;
+                for (const r of [seat, ...nearest]) {
+                    let release = r === seat ? minTownPopulation - capacity(seat)
+                        : urbanPol[r] - townCapacity(Math.max(0, human.total(r) - need()));
+                    for (const i of RPol.cities[r]) {
+                        if (release <= 0) break;
+                        if (i === seatIdx || protectedSeatCity.has(i) || terminalCityPopulation[i] <= 0 || h.settlements[i].treeCity) continue;
+                        const n = Math.min(release, terminalCityPopulation[i]);
+                        terminalCityPopulation[i] -= n;
+                        urbanPol[r] -= n;
+                        release -= n;
+                    }
+                    if (r !== seat) transfer(r);
+                    if (!need()) return;
+                }
             }
+            for (const q of PPol) {
+                if (q.died !== null || q.n <= 0 || q.rebel)
+                    continue;
+                const current = q.caps.at(-1).city, old = CPol.cities[current];
+                if (owner[q.cap] === q.id && canSeat(old) && old.tier !== 'site' && terminalCityPopulation[old.idx] >= minTownPopulation) {
+                    // 最后一轮合并、失地和人口结算也可能改变治理中心。沿用历代相同的迁都门槛。
+                    if(!continuousHistory && q.n>=5)reviewSeat(q,ownedRegions(q.id),y,localSeat);
+                    continue;
+                }
+                const regions = ownedRegions(q.id);
+                const refuge = coreRefuge(q, regions, y, localSeat);
+                if (refuge >= 0) {
+                    recordCapital(q, y, continuousHistory ? 'refuge' : 'final', CPol.cities[refuge].r, refuge);
+                    continue;
+                }
+                let bestTown = -1, siteRegion = 0;
+                for (const r of regions) {
+                    const i = localSeat[r];
+                    if (i >= 0 && CPol.cities[i].tier !== 'site' && terminalCityPopulation[CPol.cities[i].idx] >= minTownPopulation &&
+                        (bestTown < 0 || terminalCityPopulation[CPol.cities[i].idx] > terminalCityPopulation[CPol.cities[bestTown].idx]))
+                        bestTown = i;
+                    if (!peoples.closed[r] && (landPol[r] || i >= 0) && (!siteRegion || capacity(r) > capacity(siteRegion)))
+                        siteRegion = r;
+                }
+                if (bestTown >= 0) {
+                    recordCapital(q, y, continuousHistory ? 'refuge' : 'final', CPol.cities[bestTown].r, bestTown);
+                    continue;
+                }
+                if (!siteRegion || townCapacity(regions.reduce((sum: number, r: number) => sum + human.total(r), 0)) < minTownPopulation) {
+                    releaseTribes(q.id, regions, y);
+                    for (const v of PPol)
+                        if (v.died === null && v.liege === q.id)
+                            setLiege(v.id, -1, y, 'free', true);
+                    if (q.liege >= 0)
+                        setLiege(q.id, -1, y, 'free', true);
+                    kill(q.id, y, -1, 'quiet');
+                    continue;
+                }
+                if (capacity(siteRegion) < minTownPopulation)
+                    concentrate(regions, siteRegion);
+                recordCapital(q, y, continuousHistory ? 'refuge' : 'final', siteRegion, -1);
+            }
+            if (!continuousHistory && concentrated) enforceProvinces(y, adminDays);
         }
-        for (const q of PPol) {
-            if (q.died !== null || q.n <= 0 || q.rebel)
-                continue;
-            const current = q.caps.at(-1).city, old = CPol.cities[current];
-            if (owner[q.cap] === q.id && canSeat(old) && old.tier !== 'site' && terminalCityPopulation[old.idx] >= minTownPopulation) {
-                // 最后一轮合并、失地和人口结算也可能改变治理中心。沿用历代相同的迁都门槛。
-                if(q.n>=5)reviewSeat(q,ownedRegions(q.id),E,localSeat);
-                continue;
-            }
-            const regions = ownedRegions(q.id);
-            const refuge = coreRefuge(q, regions, E, localSeat);
-            if (refuge >= 0) {
-                recordCapital(q, E, 'final', CPol.cities[refuge].r, refuge);
-                continue;
-            }
-            let bestTown = -1, siteRegion = 0;
-            for (const r of regions) {
-                const i = localSeat[r];
-                if (i >= 0 && CPol.cities[i].tier !== 'site' && terminalCityPopulation[CPol.cities[i].idx] >= minTownPopulation &&
-                    (bestTown < 0 || terminalCityPopulation[CPol.cities[i].idx] > terminalCityPopulation[CPol.cities[bestTown].idx]))
-                    bestTown = i;
-                if (!peoples.closed[r] && (landPol[r] || i >= 0) && (!siteRegion || capacity(r) > capacity(siteRegion)))
-                    siteRegion = r;
-            }
-            if (bestTown >= 0) {
-                recordCapital(q, E, 'final', CPol.cities[bestTown].r, bestTown);
-                continue;
-            }
-            if (!siteRegion || townCapacity(regions.reduce((sum: any, r: any) => sum + human.total(r), 0)) < minTownPopulation) {
-                releaseTribes(q.id, regions, E);
-                for (const v of PPol)
-                    if (v.died === null && v.liege === q.id)
-                        setLiege(v.id, -1, E, 'free', true);
-                if (q.liege >= 0)
-                    setLiege(q.id, -1, E, 'free', true);
-                kill(q.id, E, -1, 'quiet');
-                continue;
-            }
-            if (capacity(siteRegion) < minTownPopulation)
-                concentrate(regions, siteRegion);
-            recordCapital(q, E, 'final', siteRegion, -1);
-        }
-        if (concentrated)
-            (enforceProvinces as any)(E, adminDays);
+        if (!continuousHistory) checkCapitals(E);
         recordPop(E);
         peoples.census(E,true);
         recordHuman(E, lastHumanTick);
+        if (hanLedgerPol) peoples.archive.hanSettlements = hanLedgerPol.pack();
+        if (phonoLedgerPol) peoples.archive.phonoSettlements = phonoLedgerPol.pack();
         for (const q of PPol)
             if (q.crown !== undefined && q.died !== null)
                 uncrown(q.id, q.died); // 帝统随亡国而绝

@@ -8,7 +8,7 @@
             //    以及入主农耕之地两百年内的游牧征服者；
             //  · 其余国家进入封建时代后行封建制，此前仍按文化风格（官僚 → 行政制，其余 → 封建制）。
             const CLAN_FAM = new Set(['persian', 'arabic', 'steppe', 'celtic', 'finnic', 'arctic']);
-            const empSince = (q: any, y: any) => { const L = q.emp; if (!L)
+            const empSince = (q: typeof PPol[number], y: number) => { const L = q.emp; if (!L)
                 return null; for (let i = 0; i < L.length; i += 2)
                 if (y >= L[i] && (L[i + 1] === null || L[i + 1] === undefined || y < L[i + 1]))
                     return L[i]; return null; };
@@ -54,9 +54,12 @@
                     return org || roll < 0.6 ? 'central' : 'king';
                 return coh < 0.5 ? 'feudal' : roll < 0.45 ? 'central' : 'king';
             };
-            const govKey = (q: any, y: any) => {
+            const govKey = (q: typeof PPol[number], y: number) => {
                 if (q.rtype && y >= q.rebelSince && (q.rebelUntil === undefined || y < q.rebelUntil))
                     return 'rebel';
+                const mobile = recordedGovernment(q.id, y);
+                if (mobile === 'nomadic') return 'nomad';
+                if (mobile === 'tribal') return 'tribal-loose';
                 if (looseAt(q, y) === 'tribal' || looseAt(q, y) === 'primitive')
                     return 'chief';
                 if (q.theo !== undefined && y >= q.theo)
@@ -85,6 +88,6 @@
                 q.gov = [];
                 if (!CE || !q.houses.length)
                     continue;
-                buildDynastyRulers(q, { CE, warAt, terms:peoples.terms(q.id), libAt: dynastyLibAt, rnd: rndR, polities: PPol, end: q.died === null ? E : q.died, govKey, governmentStyle: (p: any, y: any, X: any) => p.settled !== undefined && y >= p.settled ? polStyle(p) : X.gov.style, formAt: (p: any, y: any) => formOf(p, nAt(p, y), stageAtPol(capAtPol(p, y).r, y), vasAt(p, y), y), religions: RELS, regCount, firstOf });
+                buildDynastyRulers(q, { CE, histV: h.histV, seed: h.seed, warAt, governmentHistory, governmentStep: h.histV >= 5 ? TICK : 0, terms:peoples.terms(q.id), libAt: dynastyLibAt, rnd: rndR, polities: PPol, end: q.died === null ? E : q.died, govKey, governmentStyle: (p: typeof PPol[number], y: number, X: { gov: { style: string } }) => p.settled !== undefined && y >= p.settled ? polStyle(p) : X.gov.style, formAt: (p: typeof PPol[number], y: number) => formOf(p, nAt(p, y), stageAtPol(capAtPol(p, y).r, y), vasAt(p, y), y), religions: RELS, regCount, firstOf });
             }
         }

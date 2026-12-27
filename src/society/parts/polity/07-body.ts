@@ -4,7 +4,26 @@
         const cult = new Int32Array(nR + 1).fill(-1), rel = new Int32Array(nR + 1).fill(-1), cLog: any[] = [], rLog: any[] = [];
         const species = h.speciesLibraries;
         const ancientSpecies = D.ancient.map((c: any) => G.HumanRules.cultureSpecies(species, c));
-        const speciesOf = (c: any) => c >= 0 ? h.civSpecies[c] : c <= -2 ? ancientSpecies[-2 - c] : -1;
+        const speciesOf = (c: number) => c >= 0 ? h.civSpecies[c] : c <= -2 ? ancientSpecies[-2 - c] : -1;
+        const hanCultures: number[] = [];
+        const phonoCultures = new Map<number, string>();
+        const linksPol: HistoricalNamesApi | undefined = G.HistoricalNames;
+        if (h.histV >= 12 && linksPol) {
+            const includeClans = (lib: CultureLibraryInput | undefined, id: number) => {
+                if (!lib || !G.Anthroponymy?.accepts(lib, h.histV)) return;
+                if (lib.id === 'han-classical') hanCultures.push(id);
+                else phonoCultures.set(id, lib.id);
+            };
+            h.civLib?.forEach(includeClans);
+            D.ancient.forEach((a: { libObj?: CultureLibraryInput }, i: number) => includeClans(a.libObj, -2 - i));
+        }
+        const hanLedgerPol = hanCultures.length ? linksPol?.hanLedger(hanCultures) : undefined;
+        const phonoLedgerPol = phonoCultures.size ? linksPol?.phonoLedger(phonoCultures) : undefined;
+        const recordClanPol = hanLedgerPol || phonoLedgerPol
+            ? (year: number, from: number, to: number, culture: number, count: number) => {
+                const ledger = phonoCultures.has(culture) ? phonoLedgerPol : hanLedgerPol;
+                ledger?.record(year, from, to, culture, count);
+            } : undefined;
         const human = G.HumanPopulation.create(nR, speciesOf);
         if (!Array.isArray(species) || !species.length)
             throw new Error('人文人口缺少选中的种族库');
@@ -15,7 +34,7 @@
         const carryOf = (r: any) => Math.max(1, RPol.weight[r] * h.popTotal * capK[r] * govK[r] * RPol.nature.carry[r] * (worksSim ? worksSim.carryK[r] : 1));
         for (let r = 1; r <= nR; r++)
             if (initial[r]) human.add(r, founder[r], -1, -1, initial[r]);
-        const sync = (r: any, y: any) => {
+        const sync = (r: number, y: number) => {
             const c = human.dominant(r, 'culture'), f = human.dominant(r, 'religion');
             if (cult[r] !== c) {
                 cult[r] = c;
@@ -28,7 +47,7 @@
         };
         const setCult = (r: any, c: any, y: any, fraction = 0.15) => { human.convert(r, 'culture', c, fraction); sync(r, y); };
         const setRel = (r: any, f: any, y: any, fraction = 0.15, source?: any) => { human.convert(r, 'religion', f, fraction, source); sync(r, y); };
-        const moveCult = (from: any, to: any, culture: any, y: any, edge: any) => {
+        const moveCult = (from: number, to: number, culture: number, y: number, edge: { sea?: boolean | number }) => {
             if (edge.sea)
                 return 0;
             let n = 0;
@@ -36,6 +55,7 @@
                 if (g.culture === culture && peoples.allows(to,g.species,g.culture) && G.HumanAnchors.migration(species[g.species], RPol, from, to, edge, effectiveCulture(from, culture)).viable)
                     n += human.move(from, to, g.species, g.culture, g.religion, Math.floor(g.population * 0.04));
             if (n) {
+                recordClanPol?.(y, from, to, culture, n);
                 migrated += n;
                 sync(from, y);
                 sync(to, y);
@@ -44,14 +64,14 @@
         };
         const humanSnapshots: any[] = [], humanExchange: any[] = [], humanMigration: any[] = [], exchanged = new Set();
         const localTraits = new Map(), localEffective = new Map(), migrationRoutes = new Map();
-        const cultureDefPol = (c: any) => c >= 0 ? h.civLib[c] : c <= -2 && D.ancient[-2 - c] ? D.ancient[-2 - c].libObj : null;
+        const cultureDefPol = (c: number) => c >= 0 ? h.civLib[c] : c <= -2 && D.ancient[-2 - c] ? D.ancient[-2 - c].libObj : null;
         const rndFortName = mulberry32Pol((h.seed | 0) + 81371);
         const fortManager = G.HumanFortifications.create({ R: RPol, h, roads: CPol.roads, cities: CPol.cities, constructionAt: (r: any) => regionEffects(r).constructionCost, nameOf(r: any) {
                 const lib = cultureDefPol(cult[r]) || cultureDefPol(PPol[owner[r]]?.civ);
                 return G.NameGen.fort(lib, D.usedNames, rndFortName);
             } });
         const localRegion = new Uint8Array(nR + 1); // 有地方吸收词条的区块；其余区块的有效文化就是文化库本身（免去逐次拼键查表）
-        function effectiveCulture(r: any, c: any) {
+        function effectiveCulture(r: number, c: number) {
             if (!localRegion[r])
                 return cultureDefPol(c);
             const key = c*(nR+1)+r, base = cultureDefPol(c), extra = localTraits.get(key);

@@ -173,13 +173,13 @@
             return out.sort((a: any,b: any)=>a.cost-b.cost);
         }
         let tide: any;
-        function transfer(y: any,r: any,b: any,g: any,request: any,emergency: any=false) {
+        function transfer(y: number,r: number,b: number,g: { species: number; culture: number; religion: number },request: number,emergency=false): number {
             // 灾时容许短期合住，超载者照常计入当地口粮和下一轮生存压力。
             const room=Math.floor(carryOf(b)*shelterLimit(b,emergency)-human.total(b));
             if(room<=0 || request<=0 || closed[b])return 0;
             const m=human.move(r,b,g.species,g.culture,g.religion,Math.min(room,request));
             if(m) {
-                sync(r,y); sync(b,y); onMove(m);
+                sync(r,y); sync(b,y); onMove(m,y,r,b,g.culture);
                 if(tide?.r===r)tide.left+=m;
                 if(tide?.r===b)tide.arrived+=m;
             }

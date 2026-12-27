@@ -55,7 +55,7 @@
       "doubleAssert": 1
     },
     "src/sim/admin.ts": {
-      "colonAny": 54,
+      "colonAny": 52,
       "asAny": 4
     },
     "src/sim/ancient-fault.ts": {
@@ -155,7 +155,7 @@
       "asAny": 1
     },
     "src/sim/parts/creation/01-body.ts": {
-      "colonAny": 75,
+      "colonAny": 74,
       "arrayAny": 1
     },
     "src/sim/parts/creation/02-body.ts": {
@@ -343,11 +343,11 @@
       "colonAny": 25
     },
     "src/society/history/administration.ts": {
-      "colonAny": 48,
+      "colonAny": 47,
       "arrayAny": 7
     },
     "src/society/history/apply.ts": {
-      "colonAny": 138,
+      "colonAny": 127,
       "arrayAny": 3
     },
     "src/society/history/church.ts": {
@@ -374,7 +374,7 @@
       "arrayAny": 5
     },
     "src/society/history/index.ts": {
-      "colonAny": 63
+      "colonAny": 61
     },
     "src/society/history/magic-civil.ts": {
       "colonAny": 41,
@@ -384,10 +384,10 @@
       "colonAny": 26
     },
     "src/society/history/peoples.ts": {
-      "colonAny": 115
+      "colonAny": 109
     },
     "src/society/history/province-regime.ts": {
-      "colonAny": 99
+      "colonAny": 94
     },
     "src/society/history/query.ts": {
       "colonAny": 41,
@@ -401,7 +401,7 @@
       "colonAny": 10
     },
     "src/society/history/wonders.ts": {
-      "colonAny": 106,
+      "colonAny": 101,
       "arrayAny": 3
     },
     "src/society/history/works-geo.ts": {
@@ -443,28 +443,27 @@
       "colonAny": 113
     },
     "src/society/parts/polity/01-body.ts": {
-      "colonAny": 84,
-      "genericAny": 1
+      "colonAny": 56
     },
     "src/society/parts/polity/03-body.ts": {
-      "colonAny": 21,
+      "colonAny": 18,
       "genericAny": 4,
       "arrayAny": 2
     },
     "src/society/parts/polity/04-body.ts": {
-      "colonAny": 7,
+      "colonAny": 6,
       "arrayAny": 3
     },
     "src/society/parts/polity/05-body.ts": {
-      "colonAny": 19,
+      "colonAny": 10,
       "arrayAny": 3,
       "genericAny": 2
     },
     "src/society/parts/polity/06-body.ts": {
-      "colonAny": 30
+      "colonAny": 14
     },
     "src/society/parts/polity/07-body.ts": {
-      "colonAny": 30,
+      "colonAny": 19,
       "arrayAny": 5
     },
     "src/society/parts/polity/08-body.ts": {
@@ -483,17 +482,17 @@
       "arrayAny": 3
     },
     "src/society/parts/polity/12-body.ts": {
-      "colonAny": 5
+      "colonAny": 3
     },
     "src/society/parts/polity/13-body.ts": {
       "colonAny": 4
     },
     "src/society/parts/polity/14-body.ts": {
-      "colonAny": 59,
-      "asAny": 16
+      "colonAny": 48,
+      "asAny": 11
     },
     "src/society/parts/polity/15-body.ts": {
-      "colonAny": 26,
+      "colonAny": 23,
       "arrayAny": 4,
       "genericAny": 1
     },
@@ -517,7 +516,7 @@
       "colonAny": 11
     },
     "src/society/parts/polity/21-body.ts": {
-      "colonAny": 19
+      "colonAny": 15
     },
     "src/society/parts/polity/22-body.ts": {
       "colonAny": 14
@@ -529,9 +528,8 @@
       "colonAny": 27
     },
     "src/society/parts/polity/25-body.ts": {
-      "colonAny": 53,
-      "asAny": 12,
-      "genericAny": 1
+      "colonAny": 25,
+      "asAny": 10
     },
     "src/society/parts/polity/26-body.ts": {
       "asAny": 3,
@@ -543,40 +541,39 @@
       "asAny": 2
     },
     "src/society/parts/polity/28-body.ts": {
-      "colonAny": 14,
+      "colonAny": 12,
       "arrayAny": 1
     },
     "src/society/parts/polity/29-body.ts": {
-      "colonAny": 75
+      "colonAny": 68
     },
     "src/society/parts/polity/30-body.ts": {
-      "colonAny": 24,
+      "colonAny": 20,
       "arrayAny": 1,
       "asAny": 9
     },
     "src/society/parts/polity/31-body.ts": {
-      "colonAny": 17
+      "colonAny": 8
     },
     "src/society/parts/polity/32-body.ts": {
       "colonAny": 2
     },
     "src/society/parts/polity/33-body.ts": {
-      "colonAny": 40,
+      "colonAny": 35,
       "asAny": 1,
       "arrayAny": 1
     },
     "src/society/parts/polity/34-body.ts": {
-      "colonAny": 13,
-      "arrayAny": 4,
-      "asAny": 3
+      "colonAny": 6,
+      "arrayAny": 2
     },
     "src/society/parts/polity/35-body.ts": {
-      "colonAny": 15,
+      "colonAny": 14,
       "arrayAny": 3,
       "asAny": 6
     },
     "src/society/parts/polity/36-body.ts": {
-      "colonAny": 18
+      "colonAny": 16
     },
     "src/society/parts/society/01-body.ts": {
       "colonAny": 95,
@@ -596,7 +593,7 @@
     },
     "src/society/parts/society/07-body.ts": {
       "suppressIgnore": 1,
-      "colonAny": 37,
+      "colonAny": 36,
       "asAny": 2,
       "genericAny": 4,
       "arrayAny": 4
@@ -633,7 +630,7 @@
     },
     "src/society/parts/society/14-body.ts": {
       "suppressIgnore": 1,
-      "colonAny": 42,
+      "colonAny": 41,
       "asAny": 4,
       "arrayAny": 7,
       "genericAny": 1
@@ -943,10 +940,9 @@
       "arrayAny": 6
     },
     "src/ui/config.ts": {
-      "colonAny": 19,
+      "colonAny": 12,
       "genericAny": 1,
-      "arrayAny": 3,
-      "asAny": 2
+      "arrayAny": 1
     },
     "src/ui/creation-human-preview.ts": {
       "colonAny": 65,
@@ -987,7 +983,7 @@
       "colonAny": 8
     },
     "src/ui/home.ts": {
-      "colonAny": 71
+      "colonAny": 59
     },
     "src/ui/icons.ts": {
       "colonAny": 9
@@ -1001,7 +997,7 @@
       "colonAny": 7
     },
     "src/ui/library-desk.ts": {
-      "colonAny": 37,
+      "colonAny": 36,
       "arrayAny": 2
     },
     "src/ui/magic-editor.ts": {
@@ -1080,7 +1076,7 @@
       "asAny": 3
     },
     "src/ui/parts/main/03-body.ts": {
-      "colonAny": 187,
+      "colonAny": 186,
       "arrayAny": 1,
       "asAny": 3
     },
@@ -1173,7 +1169,7 @@
       "colonAny": 3
     },
     "src/ui/wizard.ts": {
-      "colonAny": 106,
+      "colonAny": 105,
       "doubleAssert": 1
     },
     "src/ui/zoom-sites.ts": {

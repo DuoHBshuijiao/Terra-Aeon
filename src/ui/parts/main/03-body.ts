@@ -366,8 +366,10 @@ interface Window {
             const pv = d.provinces && d.provinces[p.province];
             if (pv) {
                 // 省名已带政体后缀（伯爵领、郡、总督区……），这里只标都城那一块与封臣
-                const ROYAL: any = { feudal: '王室直领', admin: '京畿', monarchy: '王畿', clan: '王族本支', city: '主城', republic: '首府', theo: '圣城直辖', rebel: '大本营', tribal: '酋长直辖', unspecified: '首府' };
-                const kw = pv.royal && ROYAL[pv.kind];
+                const ROYAL: Record<string, string> = { feudal: '王室直领', admin: '京畿', monarchy: '王畿', clan: '王族本支', city: '主城', republic: '首府', theo: '圣城直辖', rebel: '大本营', tribal: '酋长直辖', unspecified: '首府' };
+                const direct = (pv.kind === 'admin' && pv.rank && pv.rank !== '府') ||
+                    (pv.kind === 'monarchy' && pv.rank === '王室直辖地');
+                const kw = pv.royal && (direct ? '首都直辖' : ROYAL[pv.kind]);
                 put('province', ['省份', nm('province', p.province, pv) + (kw ? ' · ' + kw : '')]);
                 if (pv.holder)
                     put('province', [pv.kind === 'clan' ? '支系' : '封臣', pv.holder + '家']);

@@ -201,9 +201,10 @@
     CSim.namer = namer;
     CSim.usedNames = (doc: any) => new Set([].concat(...CSim.LABELS.map((k: any) => doc[CSim.TABLE[k]].map((e: any) => e.name)), doc.cities.map((c: any) => c.name)));
     CSim.cultureSpecies = (doc: any) => G.HumanRules.species({ speciesLibraries: (doc.baseState?.slibs || G.SpeciesLib?.snapshot())?.libraries });
-    CSim.cultureLibraries = (doc: any) => {
-        const settings = doc.baseState?.libs || G.Home?.snapshot();
-        return G.NameGen.libraries({ cultureSelection: settings?.ids, customLibraries: settings?.custom, rules: doc.baseState?.rules });
+    CSim.cultureLibraries = (doc: { baseState?: { hv?: number; rules?: unknown; libs?: { ids: string[]; custom: CultureLibraryInput[] } } }) => {
+        const histV = doc.baseState?.hv;
+        const settings = doc.baseState?.libs || G.Home?.snapshot(histV !== undefined && histV < 10);
+        return G.NameGen.libraries({ histV, cultureSelection: settings?.ids, customLibraries: settings?.custom, rules: doc.baseState?.rules });
     };
     CSim.religionLibraries = (doc: any) => {
         const settings = doc.baseState?.rlibs || G.RelLib?.snapshot();

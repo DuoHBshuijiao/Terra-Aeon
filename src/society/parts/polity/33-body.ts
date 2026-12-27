@@ -1,8 +1,8 @@
         // ---------- 月份细化：沿用十年宏观轮次，关联事务在同一月份生效 ----------
         // 每个政权在每一步里有自己的“月份”：它的易手、迁都、称臣、建国与灭亡都落在同一个细化月份；同一件事的当事者（灭国者与被灭者、分裂出的诸国与母国）对齐到同一月
         {
-            const isTick = (y: any) => y !== null && y !== undefined && y >= ys && y < E && (y - ys) % TICK === 0;
-            const hj = (a: any) => { a = (a ^ 61) ^ (a >>> 16); a = (a + (a << 3)) | 0; a ^= a >>> 4; a = Math.imul(a, 0x27d4eb2d); a ^= a >>> 15; return (a >>> 0) / 4294967296; };
+            const isTick = (y: number | null | undefined): y is number => y != null && y >= ys && (continuousHistory ? y <= E : y < E) && (y - ys) % TICK === 0;
+            const hj = (a: number) => { a = (a ^ 61) ^ (a >>> 16); a = (a + (a << 3)) | 0; a ^= a >>> 4; a = Math.imul(a, 0x27d4eb2d); a ^= a >>> 15; return (a >>> 0) / 4294967296; };
             const par = new Map(), K = (y: any, p: any) => y * 100000 + p;
             const find = (k: any) => { let x = k; while (par.has(x))
                 x = par.get(x); let c = k; while (par.has(c)) {
@@ -103,7 +103,7 @@
             }
             const dOf = (p: any, y: any) => { if (!isTick(y) || p === undefined || p < 0)
                 return 0; const key = find(K(y, p)); return Math.min(Math.floor(hj(key + (h.seed | 0) * 7919) * TICK * 12) / 12, Math.floor((maxRollback.get(key) ?? (TICK - 1)) * 12 + 1e-7) / 12, y); };
-            const J = (p: any, y: any) => G.HistoryDate.ceil(y - dOf(p, y)), Jr = (r: any, y: any) => isTick(y) ? G.HistoryDate.ceil(Math.max(0, y - Math.floor(hj(r * 131 + y + (h.seed | 0)) * TICK * 12) / 12)) : G.HistoryDate.ceil(y);
+            const J = (p: number, y: number): number => G.HistoryDate.ceil(y - dOf(p, y)), Jr = (r: any, y: any) => isTick(y) ? G.HistoryDate.ceil(Math.max(0, y - Math.floor(hj(r * 131 + y + (h.seed | 0)) * TICK * 12) / 12)) : G.HistoryDate.ceil(y);
             // 新教派的创立、首次传入与改奉事件在同一月发生。
             for (const e of events)
                 if (e.kind === 'schism' || e.kind === 'heresy') {
@@ -179,12 +179,17 @@
                 }
             }
             for (const X of PV) {
-                const ownerAtTick = (y: any) => { let p = X.hist[1]; for (let i = 3; i < X.hist.length && X.hist[i] <= y; i += 3)
+                const ownerAtTick = (y: number) => { let p = X.hist[1]; for (let i = 3; i < X.hist.length && X.hist[i] <= y; i += 3)
                     p = X.hist[i + 1]; return p; };
                 for (let i = 1; i < X.seats.length; i++)
                     X.seats[i][0] = J(ownerAtTick(X.seats[i][0]), X.seats[i][0]);
                 if (X.abolished !== null)
                     X.abolished = J(ownerAtTick(X.abolished), X.abolished);
+                // 80 年内收复仍可沿用旧省。到现在还没有辖区的空省，沿革止于实际失地月。
+                else if (historicalProvinces && !X.n && X.lastLoss !== undefined) {
+                    X.abolished = pvLog[X.lastLoss];
+                    X.abolishWhy = 'empty';
+                }
                 for (let i = 0; i < X.hist.length; i += 3)
                     X.hist[i] = J(X.hist[i + 1], X.hist[i]);
                 X.created = X.hist[0];
@@ -256,6 +261,12 @@
                             lk = k;
                     }
                 } /* 新王朝的第一位君主与编年史同年即位 */
+                if (h.histV >= 5) {
+                    // 官制与触发它的置省、归附、迁都共用政权当轮的月份，避免套用建国时的月份偏移。
+                    for (const g of q.gov || []) g[0] = Math.max(q.born, J(id, g[0]));
+                    if (q.looseUntil != null) q.looseUntil = J(id, q.looseUntil);
+                    continue;
+                }
                 const govPeriods = oldCulture.map((x: any) => x.slice());
                 if (typeof oldSettled === 'number' && oldSettled > b0 && !govPeriods.some((x: any) => x[0] === oldSettled)) {
                     govPeriods.push([oldSettled, null]);
@@ -361,7 +372,8 @@
             }
         }
         // 人口结算按实记年份，不随政权年表的月度细化提前。
-        texts.push(...peoples.written(nameAt),...peoples.chronicles(nameAt,E));
+        const peopleTextOffset = texts.length;
+        if (!nameLinks) texts.push(...peoples.written(nameAt),...peoples.chronicles(nameAt,E));
         if (opt.magic) D.IDEAS.forEach((I: any,k: any)=>{
             const born=D.ideaBorn[k];
             if(!I.arcane || born>E)return;

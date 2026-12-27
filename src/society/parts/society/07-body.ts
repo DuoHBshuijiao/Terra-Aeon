@@ -108,12 +108,12 @@
         const hanProviderSoc: ToponymyProvider | undefined = LIBS.some((l: NameLib) => l.id === 'han-classical') ? G.Toponymy?.get('han-classical') : undefined;
         const hanSoc = hanProviderSoc && G.HanToponymy;
         const hanNames = new Map<string, string>(), hanLakes = new Map<number, string>();
-        const drawSoc: NameDraw = !hanSoc ? rawDrawSoc : (lib, key, hint) => {
-            const name = rawDrawSoc(lib, key, hint);
+        const drawSoc: NameDraw = !hanSoc ? rawDrawSoc : (lib, key, hint, neighbors) => {
+            const name = rawDrawSoc(lib, key, hint, neighbors);
             if (lib.id === hanSoc.id) hanNames.set(name, key);
             return name;
         };
-        const draftLibrary = (row: any) => G.NameGen.draftLibrary(row, LIBS, cfg.seed);
+        const draftLibrary = (row: NameCulture) => G.NameGen.draftLibrary(row, LIBS, cfg.seed);
         function administrativeCosts(accessFinal: any, language: any) {
             const stateFr = new Float32Array(N);
             let maxDen = 0;

@@ -250,10 +250,13 @@
         function rollbackLimit(r: number, year: number, popAt: (i: number, year: number) => number, max: number, previous: number = -Infinity) { let allowed = 0; if (previous < year)
             max = Math.min(max, year - previous); while (allowed < max && city(r, year - allowed - 1, popAt) >= 0)
             allowed++; return allowed; }
-        function reachable({ seat, id, owner, prov, year, core, limit=budget }: any) {
+        function reachable({ seat, id, owner, prov, year, core, limit=budget, annex }: {
+            seat: number; id?: number; owner: ArrayLike<number>; prov?: ArrayLike<number>; year: number;
+            core?: ReadonlySet<number>; limit?: number; annex?: number;
+        }): Map<number, number> {
             const dist = new Map([[seat, 0]]), queue = new R.Heap(32);
             queue.push(seat, 0);
-            const add = (b: number, d: number) => { if ((prov && prov[b] !== id) || (core && !core.has(b)) || owner[b] !== owner[seat] || d > limit || d >= (dist.get(b) ?? Infinity))
+            const add = (b: number, d: number) => { if ((prov && prov[b] !== id && b !== annex) || (core && !core.has(b)) || owner[b] !== owner[seat] || d > limit || d >= (dist.get(b) ?? Infinity))
                 return; dist.set(b, d); queue.push(b, d); };
             while (queue.n) {
                 const a = queue.pop(), v = queue.top;

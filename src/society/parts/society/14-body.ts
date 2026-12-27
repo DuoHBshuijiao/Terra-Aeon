@@ -602,7 +602,19 @@
                 }
             }
         }
-        function countryRows(cityCounts: any) {
+        function countryRows(cityCounts: ArrayLike<number>) {
+            const adjacentStates = new Map<number, Set<number>>();
+            if (LIBS.some((lib: NameLib) => G.Toponymy?.get(lib.id)?.mode === 'phonographic')) {
+                for (const edge of gEdges) {
+                    const a = remap[F.owner[edge.a] - 1], b = remap[F.owner[edge.b] - 1];
+                    if (!(a >= 0 && b >= 0) || a === b) continue;
+                    // 较晚命名的一方避开已命名的邻国。
+                    const later = Math.max(a, b);
+                    if (!adjacentStates.has(later)) adjacentStates.set(later, new Set());
+                    adjacentStates.get(later)?.add(Math.min(a, b));
+                }
+            }
+            const chosenStates: { id: string; name: string }[] = [];
             const kPop = new Float64Array(nK), kArea = new Float64Array(nK), kRegions = new Int32Array(nK);
             const grassArea = new Float64Array(nK), forestArea = new Float64Array(nK);
             for (let i = 0; i < N; i++)
@@ -640,7 +652,14 @@
                 const lib = libAt(k.s.cell), titles = lib.t[form] || lib.t.monarchy || ['国'];
                 // 君主国按大小分级：小国（≤3 城，或不到本文明最大国四分之一的人口）用王国之下一级的后缀（公国、伯国、雅尔国……），文化里不设这一级的大小都叫同一个后缀（国、汗国……）
                 const duchy = form === 'monarchy' && lib.t.duchy && lib.t.duchy.length && (cities <= 3 || kPop[st] < (maxPopByCiv.get(k.civ) || 0) * 0.25) ? lib.t.duchy : null;
-                const base = drawSoc(lib, 'states'), r0 = nr(), title = duchy ? duchy[Math.floor(r0 * duchy.length)] : titles[Math.floor(r0 * titles.length)];
+                const nearby: string[] = [];
+                if (G.Toponymy?.get(lib.id)?.mode === 'phonographic') {
+                    for (const other of adjacentStates.get(st) ?? []) {
+                        if (chosenStates[other].id === lib.id) nearby.push(chosenStates[other].name);
+                    }
+                }
+                const base = drawSoc(lib, 'states', undefined, nearby), r0 = nr(), title = duchy ? duchy[Math.floor(r0 * duchy.length)] : titles[Math.floor(r0 * titles.length)];
+                chosenStates.push({ id: lib.id, name: base });
                 const FORM: Record<string, string> = { monarchy: '君主制王国', empire: '帝国', republic: '共和国', cityRepublic: '城邦', nomadic: '游牧政权', chiefdom: '酋邦', league: '联盟' };
                 return { name: base + title, short: base, bare: G.CultureExt && G.CultureExt.bareName ? G.CultureExt.bareName(base) : base, form, formLabel: FORM[form], capital: settlements.indexOf(k.s), civ: k.civ - 1, culture: k.civ - 1, language: Math.max(0, language[k.s.cell] - 1), religion: Math.max(0, religionRaw[k.s.cell] - 1), pop: Math.round(kPop[st]), area: Math.round(kArea[st]), cities: cities, strength: k.strength };
             });

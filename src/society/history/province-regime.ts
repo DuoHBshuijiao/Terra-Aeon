@@ -32,7 +32,7 @@
     };
     // 各政体的分法：q 每省分量（相对行政制，越小越细）；min 至少几省（国土放得下时）；max 上限；
     // bal 均衡轮数（越多各省分量越接近，行政制最整齐，封建、氏族保留大小不一）；cap 省内行程上限（天）
-    const PROFILE: any = {
+    const PROFILE: Record<string, { q: number; min: number; max: number; bal: number; cap: number }> = {
         feudal: { q: .42, min: 3, max: 160, bal: 2, cap: 30 },
         clan: { q: .6, min: 3, max: 90, bal: 2, cap: 30 },
         city: { q: .4, min: 1, max: 6, bal: 2, cap: 20 },
@@ -57,6 +57,38 @@
         rebel: { royal: '大营', mid: '军区' },
         unspecified: { royal: '京省', mid: '省' }
     };
+    // 只替换称呼，不改变政体、行政区分级或划界。
+    type ProvinceRanks = { royal: string; mid: string; large?: string; march?: string; big?: string; small?: string };
+    const regionalRanks: Record<string, Record<string, ProvinceRanks>> = {
+        admin: {
+            latin: { royal: '首都区', mid: '行省', large: '大区', march: '边防区' },
+            arabic: { royal: '王庭直辖区', mid: '瓦利辖区', large: '行省', march: '边防区' },
+            steppe: { royal: '汗庭直辖地', mid: '万户区', large: '行省', march: '边地' },
+            japanese: { royal: '直辖领', mid: '国', large: '道', march: '边地' },
+            cordillera: { royal: '王都区', mid: '谷区', large: '总督区', march: '边防区' }
+        },
+        clan: {
+            steppe: { royal: '汗庭', mid: '兀鲁思' },
+            arabic: { royal: '王庭直辖地', mid: '埃米尔领' },
+            savanna: { royal: '王庭领地', mid: '氏族领' }
+        },
+        feudal: {
+            japanese: { royal: '直辖领', big: '大藩', mid: '藩', small: '领', march: '边藩' },
+            malay: { royal: '王港', big: '属邦', mid: '港领', small: '岛领', march: '边港' }
+        }
+    };
+    function provinceRanks(cls: string, lib: CultureLibraryInput | null): ProvinceRanks {
+        const original = SUFFIX[cls] || SUFFIX.unspecified;
+        if (!lib || G.Toponymy?.get(lib.id)?.mode !== 'phonographic' || !G.CultureExt) return original;
+        const family = G.CultureExt.ext(lib).family;
+        if (family === 'sinitic') return original;
+        const local = regionalRanks[cls]?.[family];
+        if (local) return local;
+        if (cls === 'admin') return { royal: '首都区', mid: '行省', large: '大区', march: '边区' };
+        if (cls === 'monarchy') return { royal: '王室直辖地', mid: '总督区', march: '边区' };
+        if (cls === 'clan') return { royal: '王族领', mid: '氏族领' };
+        return original;
+    }
     // 点选信息框里的角色名（不进省名）
     const ROLE = { feudal: '封地', admin: '郡县', monarchy: '总督辖区', clan: '旁支领地', city: '属地', republic: '行省', theo: '教区', rebel: '军管区', tribal: '盟部', unspecified: '省' };
     const ROYAL_ROLE = { feudal: '王室直领', admin: '京畿', monarchy: '王畿', clan: '王族本支', city: '主城', republic: '首府', theo: '圣城直辖', rebel: '大本营', tribal: '酋长直辖', unspecified: '首府' };
@@ -66,7 +98,52 @@
 
     function clamp(v: any, lo: any, hi: any) { return v < lo ? lo : v > hi ? hi : v; }
 
-    // 政体分省的主入口。o: { h, state, countries, pop, cities, capital, seed, creation, classOf, usedNames }
+    // hv6 以当轮历史区块为单位。每个治所只沿当时已可用的路网、海路扩展。
+    interface District {
+        region: number;
+        weight: number;
+        town: number;
+    }
+    interface HistoricalPlan {
+        districts: District[];
+        preferred: number;
+        target: number;
+        maxSeats: number;
+        minSeats?: number;
+        travel: (seat: number) => Map<number, number>;
+    }
+    function historicalPlan({ districts, preferred, target, maxSeats, minSeats = 1, travel }: HistoricalPlan) {
+        const candidates = districts.filter(d => d.town > 0).sort((a, b) =>
+            Number(b.region === preferred) - Number(a.region === preferred) || b.town - a.town || a.region - b.region);
+        const groups: { seat: number; regions: number[] }[] = [];
+        const nearest = new Map<number, { days: number; group: number }>();
+        const wanted = Math.min(maxSeats, Math.max(minSeats, Math.round(districts.reduce((s, d) => s + d.weight, 0) / target)));
+        while (groups.length < maxSeats) {
+            // 优先覆盖无法通达的地方。其余按城镇人口与距已有治所的行程选点。
+            let pick = -1, score = -1;
+            for (const d of candidates) {
+                const near = nearest.get(d.region);
+                if (!near) { pick = d.region; break; }
+                if (!near.days || groups.length >= wanted) continue;
+                const value = near.days * Math.sqrt(d.town);
+                if (value > score) { pick = d.region; score = value; }
+            }
+            if (pick < 0) break;
+            const group = groups.length;
+            groups.push({ seat: pick, regions: [] });
+            for (const [r, days] of travel(pick)) {
+                if (days < (nearest.get(r)?.days ?? Infinity)) nearest.set(r, { days, group });
+            }
+            nearest.set(pick, { days: 0, group });
+        }
+        for (const d of districts) {
+            const n = nearest.get(d.region);
+            if (n) groups[n.group].regions.push(d.region);
+        }
+        return groups;
+    }
+
+    // 旧版及手绘底稿的网格分省入口。o: { h, state, countries, pop, cities, capital, seed, creation, classOf, usedNames }
     // 空的规划表示没有可正式设省的地区。
     function partition(o: any) {
         const h = o.h, W = h.W, N = h.N, state = o.state, countries = o.countries;
@@ -391,7 +468,7 @@
             list.forEach((pv: any, p: any) => { let a = byK.get(pv.country); if (!a)
                 byK.set(pv.country, a = []); a.push(p); });
             for (const [k, ps] of byK) {
-                const cls = list[ps[0]].kind, S = SUFFIX[cls] || SUFFIX.unspecified;
+                const cls = list[ps[0]].kind, S = provinceRanks(cls, libOf(h, countries[k]));
                 const mw = ps.reduce((s: any, p: any) => s + stat[p].wt, 0) / ps.length;
                 const areas = ps.map((p: any) => stat[p].area).sort((a: any, b: any) => a - b), ma = areas[areas.length >> 1] || 1;
                 for (const p of ps) {
@@ -607,10 +684,22 @@
         }
         return (raw ? strip(raw) : c.name || '新') + '新';
     }
-    function holderOf(cls: any, lib: any, used: any, rnd: any) {
+    function holderOf(cls: string, lib: NameLib | null, used: Set<unknown>, rnd: () => number): string | null {
         if (cls !== 'feudal' && cls !== 'clan')
             return null;
         try {
+            if (lib && G.Toponymy?.get(lib.id)?.mode === 'phonographic' && G.CultureExt) {
+                const houses: string[] = G.CultureExt.ext(lib).people.surnames;
+                const start = Math.floor(rnd() * houses.length);
+                for (let i = 0; i < houses.length; i++) {
+                    const house = houses[(start + i) % houses.length];
+                    if (!used.has(house)) {
+                        used.add(house);
+                        return house;
+                    }
+                }
+                return houses[start] ?? null;
+            }
             if (lib && G.NameGen) {
                 const n = G.NameGen.make(lib, 'state', used, rnd);
                 used.add(n);
@@ -629,5 +718,5 @@
                 pop[i] = Cv.popDensity[i] * h.area[(i / W) | 0];
         return pop;
     }
-    G.RegimeProvinces = { VERSION, partition, cellPopulation, TERRAIN, KIND_WORD, PROFILE, SUFFIX, ROLE, ROYAL_ROLE, MIN_CELLS };
+    G.RegimeProvinces = { VERSION, historicalPlan, provinceRanks, holderOf, partition, cellPopulation, TERRAIN, KIND_WORD, PROFILE, SUFFIX, ROLE, ROYAL_ROLE, MIN_CELLS };
 })(typeof self !== 'undefined' ? self : this);

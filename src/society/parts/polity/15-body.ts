@@ -212,11 +212,12 @@
                     continue;
                 }
                 // 4. 前近代农耕国家直辖的草原：诸部叛离，另立汗国（国势尚强时多半册封为藩）
-                if (ptype[p] !== 'pastoral' && !modP[p] && countrySlots()) {
-                    const sp = ownedRegions(p).filter((r: any) => r !== q.cap && isSteppe(r) && cult[r] >= 0 && typeOfCult(cult[r]) === 'pastoral');
-                    if (!sp.length || rndPol() > (0.02 + 0.006 * Math.min(10, sp.length)) * (1.4 - Math.min(1, q.coh)))
+                if (ptype[p] !== 'pastoral' && !modP[p]) {
+                    const sp = ownedRegions(p).filter((r: number) => r !== q.cap && isSteppe(r) && cult[r] >= 0 && typeOfCult(cult[r]) === 'pastoral');
+                    // Counting all active countries is only necessary for eligible territory.
+                    if (!sp.length || !countrySlots() || rndPol() > (0.02 + 0.006 * Math.min(10, sp.length)) * (1.4 - Math.min(1, q.coh)))
                         continue; // 草原越大，越难羁縻
-                    const far = sp.sort((a: any, b: any) => kmBetween(b, q.cap) - kmBetween(a, q.cap) || a - b)[0], ss = new Set(sp), grp = [far], seen = new Set(grp);
+                    const far = sp.sort((a: number, b: number) => kmBetween(b, q.cap) - kmBetween(a, q.cap) || a - b)[0], ss = new Set(sp), grp = [far], seen = new Set(grp);
                     for (let i = 0; i < grp.length && grp.length < 14; i++)
                         for (let k = RPol.off[grp[i]]; k < RPol.off[grp[i] + 1]; k++) {
                             const b = RPol.nbr[k];

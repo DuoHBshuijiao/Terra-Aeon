@@ -166,12 +166,66 @@
         }
         void NB;
     }
-    // 人口密度的落地：区块人口 ÷ 区块承载 = 区块的“开发强度”（相对全图平均的倍数）。
+    interface PopulationLand {
+        W: number;
+        H: number;
+        weight: ArrayLike<number>;
+        area: ArrayLike<number>;
+    }
+    interface PopulationRegions {
+        nR: number;
+        regionOf: ArrayLike<number>;
+    }
+    // 每格「区内一人」对应的密度。只平滑土地承载力，不把本区人口摊到邻区。
+    // 静态权重按区块表复用；换年只乘当年户口，不缓存逐年栅格。
+    const densityCache = new WeakMap<PopulationRegions, Float32Array>();
+    function densityWeights(h: PopulationLand, R: PopulationRegions): Float32Array {
+        const cached = densityCache.get(R);
+        if (cached) return cached;
+        const { W, H, weight, area } = h, { regionOf, nR } = R;
+        const factors = new Float32Array(W * H), totals = new Float64Array(nR + 1);
+        const fallback = new Float64Array(nR + 1);
+        for (let i = 0; i < factors.length; i++) {
+            const r = regionOf[i];
+            if (!(r > 0)) continue;
+            const y = Math.floor(i / W), x = i % W;
+            fallback[r] += area[y];
+            if (!(weight[i] > 0)) continue;
+            let sum = 0, cells = 0;
+            for (let j = Math.max(0, y - 1); j <= Math.min(H - 1, y + 1); j++)
+                for (let dx = -1; dx <= 1; dx++) {
+                    const k = j * W + (x + dx + W) % W;
+                    if (regionOf[k] > 0) {
+                        sum += Math.max(0, weight[k]);
+                        cells++;
+                    }
+                }
+            factors[i] = 0.5 * (weight[i] + sum / cells);
+            totals[r] += factors[i];
+        }
+        for (let i = 0; i < factors.length; i++) {
+            const r = regionOf[i];
+            if (r > 0)
+                factors[i] = totals[r] > 0 ? factors[i] / (totals[r] * area[Math.floor(i / W)]) : 1 / fallback[r];
+        }
+        densityCache.set(R, factors);
+        return factors;
+    }
+    // hv2–6 人口密度的落地：区块人口 ÷ 区块承载 = 区块的“开发强度”（相对全图平均的倍数）。
     //  - 强度在对数域跨区块平滑（几何平均，σ 约三格半）：十倍、几十倍的落差变成连续的等比过渡，
     //    稠密区由核心向外渐次变淡，不会在区块界上出现一刀切的深色块；
     //  - 每格的承载权重与邻近陆地的平均承载各取一半：沿河一线、绿洲一点的承载向两岸摊开，不再画出一条笔直的深色细线；
     //  - 只在原本有人居住的格（承载 > 0）落人，有人区的范围不变；全图总人口不变。
-    function distributePopulation(Cv: any, h: any, R: any, regionPopulation: any) {
+    function distributePopulation(Cv: { popDensity: Float32Array }, h: PopulationLand & { N: number; histV?: number },
+        R: PopulationRegions & { weight: ArrayLike<number> }, regionPopulation: ArrayLike<number>) {
+        if ((h.histV ?? 0) >= 7) {
+            const factors = densityWeights(h, R);
+            for (let i = 0; i < factors.length; i++) {
+                const r = R.regionOf[i];
+                Cv.popDensity[i] = r > 0 ? factors[i] * regionPopulation[r] : 0;
+            }
+            return;
+        }
         const N = h.N, W = h.W, H = h.H, RB = 3, PASSES = 3;
         const lg = new Float32Array(N), wt = new Float32Array(N), cw = new Float32Array(N), land = new Float32Array(N), tmp = new Float32Array(N);
         let sumL = 0, sumW = 0;
@@ -192,7 +246,7 @@
                 wt[i] = 1;
             }
         }
-        const pass = (A: any) => {
+        const pass = (A: Float32Array) => {
             for (let y = 0; y < H; y++) {
                 const row = y * W;
                 let v = 0;
@@ -293,7 +347,7 @@
                 population[r] += latest.population[j];
         const ownerOf = (cell: number) => { const r = R.regionOf[cell], p = r > 0 ? end.owner[r] : -1; return p >= 0 ? end.countryOfP[p] : -1; };
         const { minTownPopulation, seatResidents } = G.HistoryAdministration;
-        const people: any = Array.from(end.cityPopulation ?? G.HistoryAdministration.cityPopulations(h, R, population));
+        const people: number[] = Array.from(end.cityPopulation ?? G.HistoryAdministration.cityPopulations(h, R, population));
         const ruralIn = Float64Array.from(population, G.HistoryAdministration.townCapacity);
         h.settlements.forEach((site: any, i: any) => { ruralIn[R.regionOf[site.cell]] -= people[i]; });
         const bySite = new Map(), local: any = end.countries.map(() => []);
@@ -310,7 +364,7 @@
             if (k >= 0)
                 local[k].push(ci);
         });
-        const pending: any = new Set();
+        const pending = new Set<number>();
         end.countries.forEach((country: any, k: any) => {
             const ci = bySite.get(country.capital), city = C.cities[ci];
             if (!city || ownerOf(h.settlements[city.idx].cell) !== k || city.tier === 'site' || people[city.idx] < minTownPopulation)
@@ -319,12 +373,15 @@
         const fillTowns = h.histV >= 2 && !Cv.creation?.countryCells;
         if (!pending.size && !fillTowns)
             return people;
+        // 补登记首府聚落只能在推演选定的首府区块内进行，不能按终年乡村人口再迁都。
+        const fixedSeat = h.histV >= 8 && !Cv.creation?.countryCells;
         const land = G.HistoryAdministration.seatLand(h, R, C, D.E, P, Hy, regionF);
         const best: any = new Map();
         for (let r = 1; r <= R.nR; r++) {
             const spot = land[r], owner = end.owner[r], k = owner >= 0 ? end.countryOfP[owner] : -1;
             if (!spot || !pending.has(k) || end.countries[k].p !== owner || !seatResidents(0, ruralIn[r]))
                 continue;
+            if (fixedSeat && r !== end.countries[k].capRegion) continue;
             const score = Math.log1p(ruralIn[r]) * 10 + spot.score + (r === end.countries[k].capRegion ? .5 : 0);
             if (!best.has(k) || best.get(k).score < score)
                 best.set(k, { ...spot, score });
@@ -380,6 +437,7 @@
             const candidate = best.get(k);
             for (const i of local[k]) {
                 const c = C.cities[i];
+                if (fixedSeat && c.r !== country.capRegion) continue;
                 if (end.owner[c.r] !== country.p || !seatResidents(people[c.idx], ruralIn[c.r]))
                     continue;
                 const prior = C.cities[ci];
@@ -397,14 +455,14 @@
             if (!r) {
                 // A hand-painted polity can exist before a viable seat has been designated.
                 country.capital = -1;
-                if (last && last[1] >= 0) {
+                if (!fixedSeat && last && last[1] >= 0) {
                     if (last[0] === D.E)
                         q.caps.pop();
                     q.caps.push([D.E, -1, country.capRegion]);
                 }
                 continue;
             }
-            let since = last && last[1] < 0 && last[2] === r ? last[0] : D.E;
+            let since = last && (fixedSeat || last[1] < 0) && last[2] === r ? last[0] : D.E;
             for (let i = Pol.own.off[r]; i < Pol.own.off[r + 1]; i++)
                 if (Pol.own.owner[i] === country.p && (i === Pol.own.off[r] || Pol.own.owner[i - 1] !== country.p))
                     since = Math.max(since, Pol.own.year[i]);
@@ -547,6 +605,25 @@
         }
         end.cityPopulation = Float64Array.from(people);
         return people;
+    }
+    interface ProvinceHistory {
+        R: { regionOf: ArrayLike<number> };
+        regionF: ArrayLike<number>;
+        Pol: { end: { prov: ArrayLike<number>; provIdx: ArrayLike<number> } };
+    }
+    // 重划只改变已有设治区的内部边界，国界与未设省区仍取自历史。
+    function administrativeDomain(state: Int16Array, countryF: Int16Array, history?: ProvinceHistory) {
+        if (!history) return { state, countryF };
+        const { prov, provIdx } = history.Pol.end;
+        const eligible = (k: number, region: number): number => {
+            if (k < 0) return k;
+            const v = prov[region];
+            return region > 0 && v >= 0 && provIdx[v] >= 0 ? k : -1;
+        };
+        return {
+            state: state.map((k, i) => eligible(k, history.R.regionOf[i])),
+            countryF: countryF.map((k, f) => eligible(k, history.regionF[f]))
+        };
     }
     function apply(world: any, Hc: any) {
         const Cv = world.Cv, h = Cv.hist, R = Hc.R, end = Hc.Pol.end, N = h.N, W = h.W, H = h.H, NB = h.NB;
@@ -722,7 +799,15 @@
                 c.lsize = dd[best[k]];
             } });
         }
-        let provinces = end.provinces.map((pv: any) => ({ name: pv.name, country: pv.country, seat: pv.seat, creation: pv.creation }));
+        const unified = world.cfg?.histV >= 6 && !Cv.creation?.provinceCells;
+        interface PresentProvince {
+            pv: number; name: string; country: number; seat: number; creation?: number;
+            color?: number[]; kind?: string; royal?: boolean; holder?: string; rank?: string;
+        }
+        let provinces = end.provinces.map((pv: PresentProvince) => ({
+            name: pv.name, country: pv.country, seat: pv.seat, creation: pv.creation,
+            ...(unified && { fromHistory: pv.pv, color: pv.color, kind: pv.kind, royal: pv.royal, holder: pv.holder, rank: pv.rank })
+        }));
         // 城市的归属、首都与省会
         // 与历史终局选治所使用同一份逐区人口分配和累计取整。
         Cv.cities.forEach((ct: any, k: any) => { const s = h.settlements[k]; if (!s)
@@ -770,15 +855,27 @@
             countryF[f] = owner >= 0 ? end.countryOfP[owner] : Math.min(-1, r);
         }
         let regimeDays = null;
-        if (((world.cfg && world.cfg.histV) | 0) >= 3 && G.RegimeProvinces && !(Cv.creation && Cv.creation.provinceCells)) {
-            const capital = countries.map((c: any) => c.capital | 0);
-            const plan = G.RegimeProvinces.partition({ h, state, countryF, countries, pop: G.RegimeProvinces.cellPopulation(Cv, h), cities: Cv.cities, capital,
+        // hv5 只在已经设治的历史区块内细分。单独传给分省器，不改国家归属。
+        if (world.cfg?.histV >= 7 && !Cv.creation?.countryCells) {
+            // 与国家、省份共用细格。古文明的负编号只在转换到当代调色板时重映射。
+            const cultures = new Int16Array(R.nR + 1).fill(-1);
+            for (let r = 1; r <= R.nR; r++) cultures[r] = currentCulture(end.cult[r]);
+            Cv.cultureF = Int16Array.from(F, (r: number) => r > 0 ? cultures[r] : -1);
+            Cv.religionF = Int16Array.from(F, (r: number) => r > 0 ? end.rel[r] : -1);
+        }
+        let provinceDomain = countryF;
+        if (world.cfg?.histV >= 3 && world.cfg.histV < 6 && G.RegimeProvinces && !(Cv.creation && Cv.creation.provinceCells)) {
+            const capital = countries.map((c: { capital: number }) => c.capital | 0);
+            const historical = world.cfg.histV >= 5 && !Cv.creation?.countryCells;
+            const domain = administrativeDomain(state, countryF, historical ? Hc : undefined);
+            provinceDomain = domain.countryF;
+            const plan = G.RegimeProvinces.partition({ h, state: domain.state, countryF: provinceDomain, countries, pop: G.RegimeProvinces.cellPopulation(Cv, h), cities: Cv.cities, capital,
                 seed: (world.cfg && world.cfg.seed | 0) || h.seed | 0, classOf: G.AdminSys && G.AdminSys.classOfCountry });
             if (plan) {
                 province = plan.province;
                 provinces = plan.provinces;
                 regimeDays = plan.days;
-                Cv.recalculatedProvinces = new Set(provinces.map((_: any, i: any) => i));
+                Cv.recalculatedProvinces = new Set(provinces.map((_: unknown, i: number) => i));
             }
         }
         if (regimeDays) {
@@ -842,7 +939,7 @@
         const looseK = countries.filter((c: any) => c.gradKm).length;
         Object.assign(Cv.stats, { population: Math.round(regionPopulation.reduce((a: any, b: any) => a + b, 0)), countries: nK, settlements: Cv.cities.length, looseCountries: looseK, provinces: provinces.length, tribalShare: tribalArea / Math.max(1, claimArea), independentInhabitedShare: independentInhabitedArea / Math.max(1, inhabitedArea), jimis: 0, endYear: Hc.D.E });
         if (regimeDays) {
-            G.Borders.provinceBoundaries(P, world.Hy, countryF, province, provinces, Cv.cities, world.cfg.seed, provinceF);
+            G.Borders.provinceBoundaries(P, world.Hy, provinceDomain, province, provinces, Cv.cities, world.cfg.seed, provinceF);
         } else {
             for (let f = 0; f < FN; f++) {
                 const r = F[f], v = countryF[f] >= 0 ? end.prov[r] : -1;
@@ -885,6 +982,14 @@
         Cv.countryF = countryF;
         Cv.provinceF = provinceF;
         bindProvinceSeats(Cv,P,provinces,regimeDays);
+        if (unified) {
+            // 城市可能位于粗网格边沿，以和历史地图相同的细格为准。
+            for (const city of Cv.cities) {
+                const x = (Math.floor(city.x) % P.W + P.W) % P.W;
+                const y = Math.max(0, Math.min(P.H - 1, Math.floor(city.y)));
+                city.prov = provinceF[y * P.W + x];
+            }
+        }
         const anchors = G.Borders.anchors(provinceF, P.W, provinces.length);
         provinces.forEach((p: any, k: any) => { const a = anchors[k]; if (a) {
             p.lx = a.x;
@@ -961,5 +1066,5 @@
             for (const c of Cv.cities)
                 c.prov = provinceF[cityPixel(c)];
     }
-    G.HistoryApply = { bindProvinceSeats, apply, buildPoiLayers, rebuildWondersOnly, colorCountries, completeCountrySeats, distributePopulation };
+    G.HistoryApply = { densityWeights, administrativeDomain, bindProvinceSeats, apply, buildPoiLayers, rebuildWondersOnly, colorCountries, completeCountrySeats, distributePopulation };
 })(typeof self !== 'undefined' ? self : this);

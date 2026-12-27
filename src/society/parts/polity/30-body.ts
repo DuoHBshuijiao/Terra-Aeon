@@ -1,5 +1,8 @@
         // ---------- 王朝（家族）：先定好每个政权的历代王朝，编年史与君主世系共用 ----------
-        const dynastyLibAt = (q: any, y: any) => libOf(rulingCultureAtPol(q, y));
+        const nameLinks: HistoricalNamesApi | undefined = h.histV >= 12 ? G.HistoricalNames : undefined;
+        const houseRefs: HistoricHouse[] = [];
+        const houseRef = (row: HistoricHouse) => nameLinks ? '\u0001house:' + (houseRefs.push(row) - 1) + '\u0002' : row[2];
+        const dynastyLibAt = (q: DynastyHousePolity, y: number): CultureLibraryInput => libOf(rulingCultureAtPol(q, y));
         {
             const CE = G.CultureExt, rndH = mulberry32Pol((h.seed | 0) + 5354);
             for (const id of orderPol) {
@@ -7,16 +10,16 @@
                 q.houses = [];
                 if (!CE)
                     continue;
-                buildDynastyHouses(q, PPol, dynastyLibAt, rndH, CE);
+                buildDynastyHouses(q, PPol, dynastyLibAt, rndH, CE, h.histV);
                 const X = CE.ext(dynastyLibAt(q, q.died === null ? E : q.died));
                 q.govStyle = q.settled !== undefined ? polStyle(q) : X.gov.style;
             }
         }
-        const houseAt = (p: any, y: any) => { const L = PPol[p].houses || []; let x = L[0]; for (const hh of L) {
+        const houseAt = (p: number, y: number) => { const L = PPol[p].houses || []; let x = L[0]; for (const hh of L) {
             if (hh[0] > y)
                 break;
             x = hh;
-        } return x ? x[2] : ''; };
+        } return x ? houseRef(x) : ''; };
         const DOC_LABEL = (id: string) => { const d = G.HumanRules.DOCTRINES.find((x: any) => x.id === id); return d ? d.label : id; }, OPT_LABEL = (id: any, v: any) => { const d = G.HumanRules.DOCTRINES.find((x: any) => x.id === id), o = d && d.options.find((x: any) => x.id === v); return o ? o.label : v; }, TENET = (id: any) => { const t = G.HumanRules.TRAITS.find((x: any) => x.id === id); return t ? t.label : id; };
         const heresyDiffText = (F: any) => (F.diff || []).map((x: any) => x.kind === 'doctrine' ? `${DOC_LABEL(x.id)}改为${OPT_LABEL(x.id, x.to)}` : x.kind === 'tenetAdd' ? `新立教条「${TENET(x.id)}」` : `废弃教条「${TENET(x.id)}」`).join('，') || '另立教义';
         const texts: any[] = [];
@@ -374,7 +377,7 @@
                     if (!a || !b)
                         break;
                     const nm = nameAt(e.p, y);
-                    t = e.how === 'coup' ? `${nm}宫廷政变，${a[2]}被推翻，${b[2]}夺得大位，国号不改` : `${nm}的${a[2]}绝嗣，${b[2]}入继大统`;
+                    t = e.how === 'coup' ? `${nm}宫廷政变，${houseRef(a)}被推翻，${houseRef(b)}夺得大位，国号不改` : `${nm}的${houseRef(a)}绝嗣，${houseRef(b)}入继大统`;
                     major = big(e.p);
                     break;
                 }

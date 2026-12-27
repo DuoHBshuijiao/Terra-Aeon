@@ -74,13 +74,13 @@
         const naturalSites = G.NaturalWonders.prepare(world, R);
         const t1 = Date.now();
         progress && progress('历史 · 文明点亮', 0.964);
-        const D = G.HistoryDawn.run(h, R, { origin, riverNames: (Cv.riverNames || []).filter((r: any) => !r.minor), countries: Cv.countries, religions: Cv.religions, cultureNames: Cv.cultures.map((c: any) => c.name) });
+        const D = G.HistoryDawn.run(h, R, { origin, riverNames: (Cv.riverNames || []).filter((r: { minor?: number }) => !r.minor), countries: Cv.countries, religions: Cv.religions, cultureNames: Cv.cultures.map((c: any) => c.name) });
         const t2 = Date.now();
         progress && progress('历史 · 城市兴衰', 0.966);
         const C = G.HistoryCities.run(h, R, D, { cities: Cv.cities, labels: Cv.labels });
         progress && progress('历史 · 列国争霸到现在', 0.968);
         const magic = world.M && G.MagicCivil.history(world,R,naturalSites,D.E);
-        const Pol = G.HistoryPolity.run(h, R, D, C, { progress, origin, magic, targetCountries: world.cfg.countries, targetTribal: world.cfg.tribal, nomadShare: world.cfg.nomadShare, provinces: Cv.provinces, religions: Cv.religions, cultureNames: Cv.cultures.map((c: any) => c.name), admin: Cv.admin, militaryRules: world.cfg.militaryRules, workScale: world.cfg.workScale || 'normal', wonderSurvival: world.cfg.wonderSurvival || 'normal', yearDays: world.cfg.yearDays, fullTerrain: { P: world.P, Cl: world.Cl, Hy: world.Hy, cfg: world.cfg } });
+        const Pol = G.HistoryPolity.run(h, R, D, C, { progress, origin, magic, rivers: Cv.riverNames, targetCountries: world.cfg.countries, targetTribal: world.cfg.tribal, nomadShare: world.cfg.nomadShare, provinces: Cv.provinces, religions: Cv.religions, cultureNames: Cv.cultures.map((c: any) => c.name), admin: Cv.admin, militaryRules: world.cfg.militaryRules, workScale: world.cfg.workScale || 'normal', wonderSurvival: world.cfg.wonderSurvival || 'normal', yearDays: world.cfg.yearDays, fullTerrain: { P: world.P, Cl: world.Cl, Hy: world.Hy, cfg: world.cfg } });
         if (magic) Pol.events.push(...magic.events(C), ...magic.chronicles(C,Pol));
         // 只发布城邑真实存在且归属于该政权的都城任期。同月迁任后失守没有任期。
         alignCapitals(Pol, C.cities, D.E);
@@ -91,6 +91,11 @@
         for (const list of [D.events, C.events, Pol.events])
             for (const event of list)
                 G.HistoryCities.resolveEvent(event, C.cities);
+        for (const event of C.events) {
+            if (event.kind !== 'found') continue;
+            const d: NameHistoryCity['dedication'] = C.cities[event.city]?.dedication;
+            if (d) event.text += '，以' + (d.kind === '开拓者' ? '推定的开拓者' : d.kind === '家族' ? '统治家族' : d.kind) + '「' + d.source + '」命名';
+        }
         const t3 = Date.now();
         // 区块边界在全分辨率地形上按“山川形便”细化：沿山脊与大河，平原上有自然的犬牙交错
         progress && progress('历史 · 山川形便', 0.972);
@@ -143,7 +148,7 @@
         const P = world.P, lakeF = world.Hy.lake, FW = P.W, FH = P.H, landF = new Uint8Array(FW * FH);
         for (let i = 0; i < landF.length; i++)
             landF[i] = P.elev[i] > 0 && !lakeF[i] ? 1 : 0;
-        const shoreRegions: any = [];
+        const shoreRegions: number[] = [];
         if (P.surveyedAnchor) {
             for (const f of P.shoreCells) {
                 if (landF[f]) continue;
@@ -232,6 +237,9 @@
         }
         const data = {
             version: VERSION, calendar: { yearDays: world.cfg.yearDays, dayHours: world.cfg.day }, military: Pol.military, W: h.W, H: h.H, nR: R.nR, regionOf, E: D.E, maxStage: D.maxStage,
+            ...(world.cfg.histV >= 7 && !Cv.creation?.countryCells ? {
+                populationAtlas: { factors: G.HistoryApply.densityWeights(h, R), area: h.area }
+            } : {}),
             Y: dates(D.Y), civ: civNow, ancientOf: D.ancientOf, ancientEnd: dates(D.ancientEnd),
             rel: relNow, relPrev: D.relPrev, country, prov,
             cx: R.cx, cy: R.cy, weight: R.weight, area: R.area, newW: R.newW, finalStage: D.finalStage, landComp: R.landComp,

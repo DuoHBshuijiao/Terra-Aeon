@@ -19,9 +19,9 @@
                 n++; return n; }; // 世上过半人口已接纳、此地尚未接纳的思潮
         const ruinYears: any = [...new Set(CPol.cities.map((c: any) => c.ruined).filter((y: any) => Number.isFinite(y) && y >= ys && y <= E))].sort((a: any, b: any) => a - b);
         let ruinCursor = 0;
-        const enforceRuinsThrough = (y: any) => { while (ruinCursor < ruinYears.length && ruinYears[ruinCursor] <= y) {
+        const enforceRuinsThrough = (y: number) => { while (ruinCursor < ruinYears.length && ruinYears[ruinCursor] <= y) {
             const t = ruinYears[ruinCursor++];
-            enforceProvinces(t, null, (administration as any).seaChanges.get(t));
+            enforceProvinces(t, null, administration.seaChanges.get(t));
         } };
         // 同盟在本轮战事与政局尘埃落定之后缔结，下轮起适用。名单按入盟、退盟月份查询。
         const rndA = mulberry32Pol((h.seed | 0) + 31337), alliances: any = [], allyOf = new Map(), recentWar = new Map(), pactEnd = new Map();
@@ -73,7 +73,7 @@
                 let why;
                 if (T >= 0 && !free(T))
                     why = 'threat';
-                else if (y < E) {
+                else if (continuousHistory || y < E) {
                     let sum = 0;
                     for (const m of A.members)
                         sum += pw[m] || 0;
@@ -87,7 +87,7 @@
                     endAlliance(A, y, why);
                 }
             }
-            if (y === E || (y - ys) % 20)
+            if ((!continuousHistory && y === E) || (y - ys) % 20)
                 return;
             const nb = new Map();
             for (let a = 1; a <= nR; a++) {
@@ -204,7 +204,16 @@
         }
         let setbacks = new Map();
         const reportEvery = TICK * Math.max(1, Math.ceil((E - ys) / (60 * TICK)));
-        for (let y = ys; y <= E; y += TICK) {
+        // 仅地理边和中性行军参数决定这项耗时。战役实际路线另由军事系统计算。
+        const neutralDays = new Float64Array(RPol.edges.length).fill(-1);
+        function borderTravelDays(edge: number): number {
+            const days = neutralDays[edge];
+            if (days >= 0) return days;
+            return neutralDays[edge] = G.HumanAnchors.travelDays(RPol.edges[edge], null, null);
+        }
+        // 让引擎单独优化反复执行的每轮推演。按年顺序保留本轮的局部状态和随机流。
+        for (let y = ys; y <= E; y += TICK) stepPolityTick(y);
+        function stepPolityTick(y: number): void {
             if (opt.progress && (y - ys) % reportEvery === 0) {
                 opt.progress(`历史 · 列国演变（第 ${y} / ${E} 年）`, 0.968 + 0.003 * (y - ys) / Math.max(1, E - ys));
             }
@@ -260,7 +269,7 @@
                 v[r] = (human.total(r) / Math.max(1, h.popTotal) / wmean) * SFV[s0];
             }
             // 古文明衰亡：其政权凝聚力崩溃，随后由继承文明的王朝取代
-            D.ancient.forEach((a: any, ai: any) => { if (y >= a.fall && !ancientFallen.has(ai)) {
+            D.ancient.forEach((a: { fall: number }, ai: number) => { if (y >= a.fall && !ancientFallen.has(ai)) {
                 ancientFallen.add(ai);
                 for (const q of PPol)
                     if (q.died === null && q.civ === -2 - ai)
@@ -364,7 +373,7 @@
             for (const q of PPol)
                 if (q.died === null && q.n > 0)
                     alivePs.push(q.id);
-            const pw = new Float64Array(PPol.length), cs = new Int8Array(PPol.length), reach = new Float64Array(PPol.length), cap = new Float64Array(PPol.length), ptype = [];
+            const pw = new Float64Array(PPol.length), cs = new Int8Array(PPol.length), reach = new Float64Array(PPol.length), cap = new Float64Array(PPol.length), ptype: string[] = [];
             for (let r = 1; r <= nR; r++)
                 if (owner[r] >= 0)
                     pw[owner[r]] += v[r];
@@ -373,7 +382,7 @@
                 cs[p] = Math.max(2, sg[q.cap]);
                 {
                     const tc = typeOfCult(q.civ);
-                    ptype[p] = (nomadAt as any)(q) ? 'pastoral' : tc === 'pastoral' ? 'agrarian' : tc;
+                    ptype[p] = nomadAt(q, undefined) ? 'pastoral' : tc === 'pastoral' ? 'agrarian' : tc;
                 } /* 只有仍在游牧的政权才算游牧；定居（含生来定居）的草原文明国家按农耕国家推演 */
                 pw[p] = Math.max(0.05, pw[p]) * (0.35 + q.coh);
                 const nomadEdge = ptype[p] === 'pastoral' ? Math.max(0, Math.min(1, (7 - cs[p]) / 2)) : 0; // 骑射之利随时代消退，近代早期不再
@@ -431,7 +440,7 @@
             const realm = new Int32Array(PPol.length).fill(-1);
             for (const p of alivePs)
                 realm[p] = topLiege(p);
-            const sph = [];
+            const sph: (string | -1 | undefined)[] = [];
             for (const p of alivePs)
                 sph[p] = sphereOf(PPol[p]);
             const modP = new Uint8Array(PPol.length);
@@ -516,12 +525,12 @@
                 military.deploy(list);
             }
             const gf = 0;
-            const presentOf = (p: any) => RPol.country[PPol[p].cap];
+            const presentOf = (p: number): number => RPol.country[PPol[p].cap];
             // 圣战只选择战争目标，动员、粮食和胜负全部由统一军事账本结算。
             const emitWarEnds = () => { for (const w of holyWars.drain())
                 if (w.status === 'failed')
                     ev(y, 'holyWarFail', { p: w.attacker, q: w.defender, r: w.target, f: w.religion, war: w.id, reason: w.reason }); };
-            holyWars.advance({ year: y, owner, alive: (p: any) => !!PPol[p] && PPol[p].died === null && PPol[p].n > 0 });
+            holyWars.advance({ year: y, owner, alive: (p: number) => !!PPol[p] && PPol[p].died === null && PPol[p].n > 0 });
             emitWarEnds();
             const candidates = new Map();
             for (let a = 1; a <= nR; a++) {
@@ -569,11 +578,16 @@
             // 同一目标只保留一条最合适的进军路线。国力决定远征能力，边境兵源和道路决定哪一线能打。
             const strength = new Float64Array(nR + 1).fill(-1), lastSetbacks = setbacks;
             setbacks = new Map();
-            const estimate = (r: any) => strength[r] >= 0 ? strength[r] : (strength[r] = military.frontierStrength(r));
-            const localOdds = (a: any, b: any, guards: any, days: any) => (estimate(a) + 1) / (estimate(b) + guards + 1) / (1 + days / 30);
+            // 多条边共享同一片兵源。只在选定目标前复用地方兵力，动员开始后不再读它。
+            let localStrength: Float64Array | undefined = new Float64Array(nR + 1).fill(-1);
+            const estimate = (r: number): number => strength[r] >= 0 ? strength[r] : (strength[r] = military.frontierStrength(r, localStrength));
+            const localOdds = (a: number, b: number, guards: number, days: number): number =>
+                (estimate(a) + 1) / (estimate(b) + guards + 1) / (1 + days / 30);
             const KB = 8, nP = PPol.length, pw7 = new Float64Array(nP), bestB = new Int32Array(nP * KB), bestPriority = new Float64Array(nP * KB), bestA = new Int32Array(nP * KB), bestN = new Uint8Array(nP);
             const attackFactor = new Float64Array(nR + 1), defenseFactor = new Float64Array(nR + 1);
-            for (let r = 1; r <= nR; r++) {
+            // 只为通过边界筛选的区块计算人口组加权效果。战斗倍率下限为 0.1。
+            function prepareCombat(r: number): void {
+                if (attackFactor[r]) return;
                 const factors = G.HolyWar.combatFactors(regionEffects(r));
                 attackFactor[r] = factors.attack;
                 defenseFactor[r] = factors.defense;
@@ -608,11 +622,12 @@
                 marOf[p] = m;
                 seaReach[p] = q.rebel || !coastN[p] ? 0 : SEA_KM[clampPol(cs[p], 1, 8)] * (0.5 + 0.7 * m) * (islN[p] >= n * 0.5 ? 1.25 : 1);
             }
-            const fleetOf = (p: any) => p < 0 || !coastN[p] ? 0 : Math.min(600, Math.round(coastPop[p] * (0.12 + marOf[p]) * 0.0005 * (0.6 + 0.08 * cs[p]))); // 可出海作战的船只
-            for (let a = 1; a <= nR; a++) {
+            const fleetOf = (p: number): number => p < 0 || !coastN[p] ? 0 : Math.min(600, Math.round(coastPop[p] * (0.12 + marOf[p]) * 0.0005 * (0.6 + 0.08 * cs[p]))); // 可出海作战的船只
+            // 逐区按原邻接顺序评估，每个目标只保留最优的出发地。
+            function rankBorderTargets(a: number): void {
                 const p = owner[a];
                 if (p < 0 || startOwner[a] !== p)
-                    continue;
+                    return;
                 for (let kk = RPol.off[a]; kk < RPol.off[a + 1]; kk++) {
                     const b = RPol.nbr[kk], sea = eSea[kk];
                     const q = owner[b];
@@ -716,12 +731,14 @@
                     } // 对方有了火器，骑射之利不再
                     else
                         def = (v[b] * 0.5 + 0.06) * (sg[b] >= 3 ? 1.4 : 1) * (sg[b] <= 1 ? 0.5 : 1);
+                    prepareCombat(a);
+                    prepareCombat(b);
                     att *= attackFactor[a];
                     def *= defenseFactor[b];
                     const guards = fortManager.effect(b, RPol.eid[kk]);
                     if (guards)
                         def *= 1 + 20 * guards / Math.max(1, human.total(b));
-                    const routeDays = G.HumanAnchors.travelDays(RPol.edges[RPol.eid[kk]], null, null);
+                    const routeDays = borderTravelDays(RPol.eid[kk]);
                     const support = localOdds(a, b, guards, routeDays);
                     const holy = holyWars.goal(p, a, b, q);
                     const committed = holy || PPol[p].rebel || coreLin[b] === PPol[p].lin || bid?.land.has(b);
@@ -753,6 +770,8 @@
                     bestN[p] = n;
                 }
             }
+            for (let a = 1; a <= nR; a++) rankBorderTargets(a);
+            localStrength = undefined;
             const flipped = new Uint8Array(nR + 1), lost = new Float64Array(PPol.length), won = new Float64Array(PPol.length), migr = new Map(), lostBy = new Map();
             alivePs.sort((x, z) => pw[z] - pw[x] || x - z);
             for (const p of alivePs) {
@@ -806,7 +825,7 @@
                         if (campaign.status === 'failed') {
                             const army = campaign.forces.attacker;
                             if (army.deaths.combat >= .1 * army.mobilized || army.mobilized < campaign.forces.defender.mobilized * .5) {
-                                const support = localOdds(source, b, fortManager.effect(b, edge), G.HumanAnchors.travelDays(RPol.edges[edge], null, null));
+                                const support = localOdds(source, b, fortManager.effect(b, edge), borderTravelDays(edge));
                                 setbacks.set(p * (nR + 1) + b, { foe: q, support });
                             }
                         }
@@ -1146,13 +1165,13 @@
                 apoikiaStep(y, cs);
             }
             // 4b. 行政建制：古典时代起初置行省；新占领土地军管后设制；王朝衰弱时远省割据
-            (enforceProvinces as any)(y);
+            enforceProvinces(y);
             for (const p of alivePs) {
                 const q = PPol[p];
                 if (q.died !== null || q.n === 0 || q.rebel)
                     continue;
                 if (!q.org && cs[p] >= 5 && q.n >= 3 && !nomadAt(q, y) && !looseAt(q, y))
-                    (organize as any)(p, y); // 游牧政权不设行省：各部各领其地
+                    organize(p, y); // 游牧政权不设行省：各部各领其地
                 else if (q.org && q.n >= 6 && (q.admFill || 0) > 1.1 && !(isNW(q.cap) && typeOfCult(q.civ) === "new-world") && rndPol() < Math.min(0.45, 0.3 * (q.admFill - 1)) * (1 - 0.4 * impB(p)))
                     secedeProvince(p, y, reach[p] * 0.45); // 鞭长莫及：最远的省份自立
                 else if (q.org && q.coh < 0.35 && q.n >= 6 && !(isNW(q.cap) && typeOfCult(q.civ) === "new-world") && rndPol() < 0.12 * (eraOfPolRun(cs[p]) as any).split * (1 - 0.8 * impB(p)) * (1 + 1.2 * ((q.rugNow === undefined ? 0.5 : q.rugNow) - 0.5)))
@@ -1170,8 +1189,8 @@
             unrestStep(y, alivePs, cs, cap, reach);
             colonize(y, alivePs, cs);
             nwTrim(y);
-            separateFragments(y);
-            (enforceProvinces as any)(y);
+            if (!historicalProvinces) separateFragments(y); // 新规按当年陆路和海运可达性维护省界。
+            enforceProvinces(y);
             if ((y / TICK) % 2 === 0) {
                 const a = new Uint8Array(nR + 1);
                 for (let r = 1; r <= nR; r++)
@@ -1377,7 +1396,23 @@
             fortManager.step({ year: y, owner, population: fortPopulation, food: lastFood, allowBuild: false, refreshOnly: true });
             military.endTick();
             if (partitions.length) reunionStep(y);
-            if (y < E) allianceStep(y, alivePs, pw, reach);
+            if (continuousHistory) {
+                censusTowns(y);
+                checkCapitals(y);
+                // 母国覆亡后才处理残部。其余起义按自身的时限继续，截点不改变控制权。
+                for (const q of PPol) {
+                    if (!q.rebel || q.died !== null) continue;
+                    if (q.n === 0) {
+                        q.died = q.rebelUntil = y;
+                        q.outcome = 'suppress';
+                    } else if (PPol[q.target].died !== null || !PPol[q.target].n) {
+                        disperseRebel(q.id, y, -1);
+                    }
+                }
+                enforceProvinces(y);
+            }
+            if (continuousHistory || y < E) allianceStep(y, alivePs, pw, reach);
+            recordGovernments(y);
             flushShocks(y);
             recordPop(y);
             trackPolityPop(y);

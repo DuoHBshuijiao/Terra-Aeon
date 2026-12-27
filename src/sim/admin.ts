@@ -26,7 +26,7 @@
     };
     const COL: any = { admin: [36, 92, 176], feudal: [186, 72, 52], clan: [58, 128, 58], nomad: [150, 160, 56], tribal: [190, 156, 108], city: [232, 160, 40], republic: [34, 150, 140], theo: [128, 72, 168], monarchy: [188, 132, 36], rebel: [200, 40, 32], unspecified: [212, 205, 190] };
     // 推演的政府组织键 → 制度类；king / empire 看组织风格
-    function classOf(key: any, style: any) {
+    function classOf(key: string, style: string | null | undefined) {
         switch (key) {
             case 'central': return 'admin';
             case 'feudal': return 'feudal';
@@ -35,6 +35,7 @@
             case 'empire': return style === 'bureaucratic' ? 'admin' : style === 'feudal' ? 'feudal' : 'monarchy';
             case 'nomad': return 'nomad';
             case 'chief': return 'tribal';
+            case 'tribal-loose': return 'tribal-loose';
             case 'city': return 'city';
             case 'republic': return 'republic';
             case 'theo': return 'theo';

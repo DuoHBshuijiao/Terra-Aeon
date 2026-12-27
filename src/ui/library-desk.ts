@@ -31,7 +31,7 @@
         return node;
     };
     const api = (kind: any) => KINDS.find(k => k[0] === kind)[4]();
-    const pad = (n: any) => String(n).padStart(2, '0');
+    const pad = (n: number) => String(n).padStart(2, '0');
     const rgb = (c: any) => Array.isArray(c) ? `rgb(${c.join(',')})` : '';
     function build() {
         if (built)
@@ -136,7 +136,12 @@
         const a = api(state.kind), libs = list(), en = new Set(a.enabled());
         const n = libs.filter((l: any) => en.has(l.id)).length;
         const usage = root.querySelector('.ld-usage');
-        usage.replaceChildren(el('p', { class: 'ld-big' }, el('b', { text: pad(n) }), el('span', { text: '/ ' + pad(libs.length) })), el('p', { class: 'ld-cap', text: '已启用，参与下一次推演' }), el('div', { class: 'ld-meter', 'aria-hidden': 'true' }, el('i', { style: `width:${libs.length ? n / libs.length * 100 : 0}%` })), el('div', { class: 'ld-side-acts' }, el('button', { type: 'button', class: 'ld-key', data: { ld: 'all' }, disabled: n === libs.length }, '全部启用'), a.hiddenCount && a.hiddenCount() ? el('button', { type: 'button', class: 'ld-key', data: { ld: 'restore' } }, '找回已删 ' + a.hiddenCount()) : null));
+        usage.replaceChildren(el('p', { class: 'ld-big' }, el('b', { text: pad(n) }), el('span', { text: '/ ' + pad(libs.length) })), el('p', { class: 'ld-cap', text: '已启用，参与下一次推演' }), el('div', { class: 'ld-meter', 'aria-hidden': 'true' }, el('i', { style: `width:${libs.length ? n / libs.length * 100 : 0}%` })), el('div', { class: 'ld-side-acts' },
+            ...(a.enablePreset ? [
+                el('button', { type: 'button', class: 'ld-key', data: { ld: 'modern' }, title: '只启用汉语架空古典与表音文化' }, '新版默认'),
+                el('button', { type: 'button', class: 'ld-key', data: { ld: 'original' }, title: '只启用原版内置文化库' }, '原版')
+            ] : []),
+            el('button', { type: 'button', class: 'ld-key', data: { ld: 'all' }, disabled: n === libs.length }, '全部启用'), a.hiddenCount && a.hiddenCount() ? el('button', { type: 'button', class: 'ld-key', data: { ld: 'restore' } }, '找回已删 ' + a.hiddenCount()) : null));
         const filters = a.filters();
         const sec = root.querySelector('.ld-filter-sec');
         sec.hidden = !filters.length;
@@ -152,7 +157,7 @@
     function renderIndex() {
         const a = api(state.kind), rows = shown(), en = new Set(a.enabled());
         if (!rows.some((l: any) => l.id === state.current[state.kind]))
-            state.current[state.kind] = rows[0]?.id;
+            state.current[state.kind] = (a.enablePreset && rows.find((l: { id: string }) => en.has(l.id))?.id) || rows[0]?.id;
         const box = root.querySelector('.ld-rows');
         if (!rows.length) {
             box.replaceChildren(el('p', { class: 'ld-empty', text: state.query ? '没有名称含「' + state.query + '」的库。' : '这一类还没有库。' }));
@@ -163,7 +168,7 @@
         box.replaceChildren(...rows.map((l: any) => {
             const r = a.row(l), on = en.has(l.id), cur = l.id === state.current[state.kind];
             const swatch = r.symbol ? el('i', { class: 'ld-sym', style: r.color ? `color:${rgb(r.color)}` : null, text: r.symbol }) : r.color ? el('i', { class: 'ld-chip', style: `background:${rgb(r.color)}` }) : null;
-            return el('div', { class: 'ld-row', role: 'option', tabindex: cur ? '0' : '-1', 'aria-selected': String(cur), data: { id: l.id, on: String(on) } }, el('button', { type: 'button', class: 'ld-switch', role: 'switch', 'aria-checked': String(on), 'aria-label': (on ? '停用 ' : '启用 ') + l.label, data: { toggle: l.id } }, el('i')), el('span', { class: 'no', text: pad(order.get(l.id)) }), el('span', { class: 'nm' }, swatch, el('b', { text: l.label }), el('small', { text: r.sample || '' })), el('span', { class: 'c-tag', text: r.tag }), el('span', { class: 'c-org', text: r.origin }), el('span', { class: 'c-size', text: r.size }));
+            return el('div', { class: 'ld-row', role: 'option', tabindex: cur ? '0' : '-1', 'aria-selected': String(cur), data: { id: l.id, on: String(on) } }, el('button', { type: 'button', class: 'ld-switch', role: 'switch', 'aria-checked': String(on), 'aria-label': (on ? '停用 ' : '启用 ') + l.label, data: { toggle: l.id } }, el('i')), el('span', { class: 'no', text: pad(Number(order.get(l.id))) }), el('span', { class: 'nm' }, swatch, el('b', { text: l.label }), el('small', { text: r.sample || '' })), el('span', { class: 'c-tag', text: r.tag }), el('span', { class: 'c-org', text: r.origin }), el('span', { class: 'c-size', text: r.size }));
         }));
     }
     function renderDetail() {
@@ -238,6 +243,12 @@
                 a.exportEnabled();
             else if (op === 'create')
                 a.create();
+            else if ((op === 'modern' || op === 'original') && a.enablePreset) {
+                a.enablePreset(op === 'original');
+                state.current[state.kind] = null;
+                render();
+                root.querySelector('.ld-row[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
+            }
             else if (op === 'all') {
                 a.enableAll();
                 render();

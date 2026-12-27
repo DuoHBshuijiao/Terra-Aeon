@@ -97,7 +97,7 @@
                     ownLog.set(r, []);
                 ownLog.get(r).push(log[i + 1], log[i + 2]);
             }
-            function ownerAtYear(r: any, y: any) { const L = ownLog.get(r); if (!L)
+            function ownerAtYear(r: number, y: number) { const L = ownLog.get(r); if (!L)
                 return -1; let o = -1, yy = -INFPol; for (let k = 0; k < L.length; k += 2)
                 if (L[k] <= y && L[k] >= yy) {
                     yy = L[k];
@@ -141,6 +141,8 @@
                 if (!nm)
                     nm = G.NameGen.make(lib, 'city', used, rndC);
                 used.add(nm);
+                if (h.histV >= 12 && (h.settlements[c.idx]?.creation != null || h.hanOrigins?.[c.idx]?.[0] === '手工'))
+                    nm = c.name;
                 colonial.cities.push({ i, k: c.idx, old: c.name, name: nm, from: c.founded, founded: G.HistoryDate.ceil(f), metro: m, port });
                 c.name = nm;
                 c.founded = G.HistoryDate.ceil(f);
