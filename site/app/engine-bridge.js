@@ -75,7 +75,7 @@
         const field = app.data.magic;
         const realms = preview && app.state.magic?.terrain && field?.regions ?
             { key, cW: field.cW, cH: field.cH, regions: field.regions } : null;
-        send('world', { world: { preview, realms, key, name, builtin: app.isBuiltinEarth(), summary: byId('worldStats').textContent, seed: app.state.seed,
+        send('world', { world: { preview, realms, key, name, builtin: app.isBuiltinEarth(), hasHistory: app.data.info.hasHistory !== false, summary: byId('worldStats').textContent, seed: app.state.seed,
                 width: app.data.W, height: app.data.H, countries: stats.countries, provinces: stats.provinces,
                 settlements: stats.settlements, population: stats.population } });
     }
@@ -90,10 +90,15 @@
         tools.info = !byId('infoPanel')?.hidden;
         tools.layers = !byId('layerPanel')?.hidden;
         tools.globe = !byId('globeWrap')?.hidden;
+        tools.panel = tools.style || tools.info || tools.layers || !!window.Evidence?.isOpen ||
+            !byId('toolCard').hidden || !byId('tipPanel').hidden;
+        tools.marker = !!window.Evidence?.isOpen;
+        tools.dialog = !!document.querySelector('dialog[open]');
         const layers = [...document.querySelectorAll('#tlLayer [data-l]')].map(b => ({ key: b.dataset.l, label: b.textContent.trim(), on: b.classList.contains('on') }));
         const htools = {};
-        for (const id of ['tlPowerBtn', 'tlWar', 'tlRiverBtn', 'tlPeople', 'tlRows', 'tlPrefix'])
+        for (const id of ['tlPowerBtn', 'tlWar', 'tlRiverBtn', 'tlWonders', 'tlPeople', 'tlRows', 'tlPrefix'])
             htools[id] = !!byId(id)?.classList.contains('on');
+        const military = byId('tlWar')?.dataset.military || 'loading';
         const strips = Studio.isOpen ? Object.fromEntries([...steps].map(k => [k, Studio.stepStatus(k)])) : {};
         const compo = app && app.aux ? { hum: app.aux.hum || 'country', humA: +app.aux.humA || 0 } : null;
         let rolls = null;
@@ -101,10 +106,27 @@
             rolls = byId('progress').hidden && app.rollStates ? app.rollStates() : null;
         }
         catch (_) { }
-        return { tools, deep: DeepMap.summary(), history: { layers, tools: htools }, strips, compo, rolls, magic: app.magic || null, seasonOverlays: app.seasonOverlays() };
+        return { tools, deep: DeepMap.summary(), history: { layers, tools: htools, military }, strips, compo, rolls, magic: app.magic || null, seasonOverlays: app.seasonOverlays() };
     }
     // 历史与地图里的右侧详情栏同一时间只开一块：新打开的那块留下，其余按各自的关闭键收起
     const dockSel = '.tl-power, .tl-city, .tl-feedall, .tl-focus';
+    function closeDockPanel(panel) {
+        const close = panel.querySelector('[data-person-close], [data-military-close], [data-close], :scope > header [data-x], :scope > [data-act="x"], :scope > header .x, button[aria-label="关闭"], .tf-x, button.x');
+        if (!close) return false;
+        close.click();
+        return true;
+    }
+    function closeHistoryPanel() {
+        if (getMode() !== 'history' || document.querySelector('dialog[open], .overlay:not([hidden])'))
+            return false;
+        const river = byId('tlRiverX')?.getClientRects().length ? byId('tlRiverX') : byId('tlDrawerX');
+        if (river?.getClientRects().length) {
+            river.click();
+            return true;
+        }
+        const panel = [...document.querySelectorAll(dockSel)].find(el => !el.hidden && !el.inert && el.getClientRects().length);
+        return panel ? closeDockPanel(panel) : false;
+    }
     let dockOpen = new Set();
     function settleDock() {
         const open = [...document.querySelectorAll(dockSel)].filter(el => !el.hidden && el.getClientRects().length > 0);
@@ -112,13 +134,10 @@
         if (fresh.length) {
             const keep = fresh[fresh.length - 1];
             for (const el of open) {
-                if (el === keep)
+                // 近期大事暂时替代国家卡，关闭后要返回原来位置和国统范围。
+                if (el === keep || (el.id === 'tlFocus' && keep.id === 'tlFeedAll' && el.inert))
                     continue;
-                const x = el.querySelector('[data-military-close], [data-close], :scope > header .x, button[aria-label="关闭"], .tf-x, button.x');
-                if (x)
-                    x.click();
-                else
-                    el.hidden = true;
+                if (!closeDockPanel(el)) el.hidden = true;
             }
         }
         dockOpen = new Set([...document.querySelectorAll(dockSel)].filter(el => !el.hidden && el.getClientRects().length > 0));
@@ -145,10 +164,13 @@
             await window.RelLib?.load?.();
         }
         catch (_) { }
-        const text = id => (byId(id)?.textContent || '').trim();
+        const counts = (desk,id) => {
+            try {return desk.enabled().length+'/'+desk.list().length;}
+            catch {return (byId(id)?.textContent || '').trim();}
+        };
         send('homeinfo', { info: {
                 drafts: !!window.Studio?.hasDrafts,
-                counts: { library: text('homeLibCount'), religions: text('homeRelCount'), species: text('homeSpeciesCount') },
+                counts: { library: counts(window.Home?.desk,'homeLibCount'), religions: counts(window.RelLib?.desk,'homeRelCount'), species: counts(window.SpeciesLib?.desk,'homeSpeciesCount') },
             } });
     }
     // 库页与对话框以整页方式在首页展开；全部收起时通知外壳
@@ -208,9 +230,34 @@
             throw new Error('未知操作。');
         setTimeout(publishWorlds, 120);
     }
+    // 左侧同一位置只交给一个工具。退出取点与删除测量、路线是两件事。
+    function releaseMapPanel(except = '') {
+        if (app.tool && app.tool !== except) app.pauseMapInput();
+        if (except !== 'marker' && window.Evidence?.isOpen) window.Evidence.toggle(false);
+        if (except !== 'layers') byId('layerPanel').hidden = true;
+        for (const [key, id] of [['info', 'infoPanel'], ['style', 'stylePanel'], ['hover', 'tipPanel']]) {
+            if (except !== key && !byId(id).hidden)
+                document.querySelector('#rail [data-tool="' + key + '"]')?.click();
+        }
+    }
+    // 仅“嵌字 → 风格 → 关闭风格”返回原标注，转入其他工具时不恢复画笔。
+    let inscription = null;
+    function dismissMapPanel() {
+        if (!byId('stylePanel').hidden) {
+            byId('stylePanel').querySelector('[data-close]').click();
+            return;
+        }
+        releaseMapPanel();
+    }
     function useTool(tool) {
         if (!app.data)
             throw new Error('请先创建或打开一个世界。');
+        if (tool !== 'style') inscription = null;
+        else {
+            const title = byId('stylePanel').querySelector('h4');
+            title.firstChild.textContent = inscription ? '底图样式 · 关闭后返回嵌字' : '底图样式 · 保留界面配色';
+        }
+        releaseMapPanel(tool);
         if (tool !== 'globe')
             app.leaveGlobe?.();
         if (tool === 'layers') {
@@ -227,6 +274,11 @@
     function worldAct(act) {
         if (!app.data)
             throw new Error('请先创建或打开一个世界。');
+        if ((act === 'viewport' || act === 'png') && window.ExportStudio) {
+            if (act === 'viewport') window.ExportStudio.saveViewport();
+            else window.ExportStudio.open('viewport');
+            return;
+        }
         const b = document.querySelector('#menu [data-act="' + act + '"]');
         if (!b)
             throw new Error('找不到这个操作。');
@@ -241,7 +293,7 @@
         }
         else if (target === 'hlayer')
             document.querySelector('#tlLayer [data-l="' + key + '"]')?.click();
-        else if (target === 'htool' && ['tlPowerBtn', 'tlWar', 'tlRiverBtn', 'tlPeople', 'tlRows', 'tlPrefix'].includes(key))
+        else if (target === 'htool' && ['tlPowerBtn', 'tlWar', 'tlRiverBtn', 'tlWonders', 'tlPeople', 'tlRows', 'tlPrefix'].includes(key))
             byId(key)?.click();
         else if (target === 'season-overlay' && app.data && app.tab === 'season')
             app.toggleSeasonOverlay(key);
@@ -253,7 +305,8 @@
     function publishMode() {
         const mode = getMode();
         const editor = mode === 'edit' ? Studio._S() : null;
-        const step = editor?.magicOpen ? 'magic' : editor?.step === 'people' ? editor.sub : editor?.step;
+        // Magic edits a temporary copy over the current step. Its promise settles after the modal closes.
+        const step = editor?.step === 'people' ? editor.sub : editor?.step;
         const draft = editor && !editor.follow ? { name: editor.doc.name, seed: editor.doc.seed } : null;
         const state = { mode, step, draft, topicKey: app.topic(), season: app.season, overview: document.body.classList.contains('atlas-overview') };
         document.documentElement.dataset.shellMode = mode;
@@ -263,12 +316,81 @@
             send('mode', state);
         }
     }
+    function editorPromptOpen() {
+        return Studio.isOpen && byId('stModal')?.hidden === false;
+    }
+    // The frame and shell share one editor. Keep the parent controls out of the
+    // tab order until this dialog has actually closed, including while previewing.
+    function watchEditorPrompt(modal) {
+        let open = false, opener = null;
+        // Wizard appends its tooltip to body. Removing a hovered option with Esc
+        // does not fire mouseout on the option.
+        const hideOptionTip = () => document.querySelector('.opt-tip.show')?.classList.remove('show');
+        modal.addEventListener('scroll', hideOptionTip, { capture: true, passive: true });
+        modal.addEventListener('focusin', event => {
+            if (!open && editorPromptOpen() && event.relatedTarget && !modal.contains(event.relatedTarget))
+                opener = event.relatedTarget;
+        });
+        new MutationObserver(() => {
+            const visible = editorPromptOpen();
+            if (visible === open)
+                return;
+            open = visible;
+            send('editor-prompt', { open });
+            if (open) {
+                if (!modal.contains(document.activeElement)) {
+                    opener = document.activeElement;
+                    modal.querySelector('[data-r="0"]')?.focus({ preventScroll: true });
+                }
+            } else {
+                hideOptionTip();
+                if (opener?.isConnected && document.activeElement === document.body)
+                    opener.focus({ preventScroll: true });
+                opener = null;
+            }
+        }).observe(modal, { attributes: true, attributeFilter: ['hidden'] });
+        // A click where an outer step used to be must not cancel a build choice.
+        for (const type of ['mousedown', 'click'])
+            modal.addEventListener(type, event => {
+                if (event.target === modal && modal.querySelector('.st-publish, .mge')) {
+                    event.preventDefault();
+                    event.stopImmediatePropagation();
+                }
+            }, true);
+        window.addEventListener('keydown', event => {
+            if (!editorPromptOpen() || event.isComposing)
+                return;
+            if (event.key === 'Escape' || (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+                event.preventDefault();
+                event.stopImmediatePropagation();
+                if (event.key === 'Escape' && !event.repeat && !modal.querySelector('[inert]'))
+                    modal.querySelector('[data-r="0"]')?.click();
+            } else if (event.key === 'Tab') {
+                const targets = [...modal.querySelectorAll('button, input, select, textarea, summary, a[href], [tabindex]')]
+                    .filter(el => !el.matches(':disabled') && !el.closest('[inert]') && el.tabIndex >= 0 && el.checkVisibility())
+                    // Tab enters a checked radio group only once, even if the first option is unchecked.
+                    .filter(el => el.type !== 'radio' || !el.name || el.checked ||
+                        !modal.querySelector('input[type=radio][name="' + CSS.escape(el.name) + '"]:checked'));
+                const first = targets[0], last = targets.at(-1);
+                if (!targets.length || !modal.contains(event.target) || event.target === (event.shiftKey ? first : last)) {
+                    event.preventDefault();
+                    (event.shiftKey ? last : first)?.focus();
+                }
+            }
+        }, true);
+    }
     function publishProgress() {
         const active = !byId('progress').hidden;
         const failed = active && byId('generationErrorActions') && !byId('generationErrorActions').hidden;
         const stage = active ? byId('progStage').textContent : '';
         const percent = active ? parseInt(byId('progBar').style.width, 10) || 0 : 0;
-        const state = { active: active && !failed, stage, percent };
+        const task = byId('progress').dataset;
+        const state = { active: active && !failed, stage, percent, ...(active ? task : {}) };
+        if (failed) {
+            const controls = byId('generationErrorActions');
+            state.resume = controls.querySelector('[data-resume="return"]')?.textContent || (task.kind === '创建世界' || task.kind === '图片建图' ? '修改设置' : '');
+            state.retry = controls.querySelector('button.primary')?.textContent;
+        }
         const serial = JSON.stringify(state);
         if (lastProgress !== serial) {
             lastProgress = serial;
@@ -331,6 +453,16 @@
         bootObserver.disconnect();
         themeTimelineCharts();
         app.onDeepChange = publishControls;
+        const styleClose = byId('stylePanel').querySelector('[data-close]');
+        styleClose.addEventListener('click', () => {
+            document.querySelector('#rail [data-tool="style"]')?.classList.remove('on');
+            const previous = inscription;
+            inscription = null;
+            if (!previous || previous.world !== app.data || getMode() !== 'map' || app.tool ||
+                document.documentElement.hasAttribute('data-map-drawer')) return;
+            app.activeCustomLabelId = previous.id;
+            useTool('inscribe');
+        });
         const saveEarth = WorldStore.saveEarth;
         WorldStore.saveEarth = async (record, archive) => { const saved = await saveEarth(record, archive); publishWorlds(); publishCurrentWorld(); return saved; };
         const save = WorldStore.save;
@@ -347,7 +479,11 @@
         const textChanges = { childList: true, characterData: true, subtree: true };
         for (const id of ['progStage', 'progNote', 'worldName', 'worldStats', 'legendTitle', 'edStrip'])
             changes.observe(byId(id), textChanges);
-        byId('stModal') && changes.observe(byId('stModal'), { attributes:true, attributeFilter:['hidden'] });
+        const editorModal = byId('stModal');
+        if (editorModal) {
+            changes.observe(editorModal, { attributes: true, attributeFilter: ['hidden'] });
+            watchEditorPrompt(editorModal);
+        }
         for (const id of ['progress', 'progBar'])
             changes.observe(byId(id), { attributes: true, attributeFilter: ['hidden', 'style'] });
         changes.observe(document.body, { attributes: true, attributeFilter: ['class'] });
@@ -378,8 +514,9 @@
                 settleDock();
             } publishControls(); watchSheet(); });
         });
-        controlChanges.observe(document.body, { attributes: true, attributeFilter: ['class', 'hidden'], subtree: true });
+        controlChanges.observe(document.body, { attributes: true, attributeFilter: ['class', 'hidden', 'open', 'disabled'], subtree: true });
         byId('wizClose').addEventListener('click', () => send('cancel', { action: 'create' }));
+        window.addEventListener('planet-import-cancel', () => send('cancel', { action: 'import' }));
         send('ready');
         publishWorlds();
         publishProgress();
@@ -434,11 +571,35 @@
             throw new Error('找不到所选编辑工具。');
         Studio.chooseStep(step);
     }
-    function search(query) {
-        const field = byId('q');
-        field.value = query;
-        field.dispatchEvent(new Event('input', { bubbles: true }));
-        return query.trim() ? [...byId('results').querySelectorAll('button[data-i]')] : [];
+    let searchSnapshot = null;
+    function searchPlaces(command) {
+        const query = String(command.query || '').trim(), deep = DeepMap.layer;
+        const limit = Math.max(20, Number(command.limit) || 20);
+        const history = Timeline.on ? Timeline.data : null;
+        const month = history ? Timeline.year : null;
+        if (command.action === 'locate') {
+            const saved = searchSnapshot;
+            const select = saved?.actions.get(command.key);
+            if (!select || saved.query !== query || saved.data !== app.data || saved.deep !== deep ||
+                saved.history !== history || saved.month !== month || saved.generation !== command.generation ||
+                saved.revision !== app.placeRevision) {
+                send('searchExpired', {query, generation:command.generation});
+                return;
+            }
+            searchSnapshot = null;
+            select();
+            send('located', {query, generation:command.generation});
+            return;
+        }
+        const results = deep ? (() => {
+            const list = DeepMap.search(query);
+            const rows = list.slice(0,limit).map(row => ({...row, key:'deep:'+row.kind+':'+row.index+':'+row.name}));
+            return {items:rows, total:list.length, counts:{}, actions:new Map(rows.map(row=>[row.key,()=>DeepMap.action('city:'+row.index)]))};
+        })() : app.findPlaces(query,command.group,limit);
+        const {items,counts,total,notice,actions}=results;
+        const generation=command.generation;
+        searchSnapshot={query,deep,data:app.data,history,month,actions,generation,revision:app.placeRevision};
+        send('results',{query,results:items,counts,total,notice,generation});
     }
     async function changeMode({ mode, topicKey, step, season, overview = false }) {
         if (!['map', 'history', 'edit'].includes(mode))
@@ -457,13 +618,17 @@
         if (overview || mode !== 'map' || (topicKey && topicKey !== app.topic()))
             app.leaveGlobe?.();
         document.body.classList.toggle('atlas-overview', overview);
-        if (overview || mode !== 'map')
-            byId('layerPanel').hidden = true;
+        if (overview || mode !== 'map') releaseMapPanel();
         if (mode !== 'history' && Timeline.on)
             Timeline.close(true);
         if (mode === 'map' && topicKey)
             chooseTopic(topicKey, season);
         if (mode === 'history' && !Timeline.on) {
+            if (app.data?.info.hasHistory === false) {
+                void Studio.buildHistoryCopy().catch(error => send('error', { message: error.message }));
+                publishMode();
+                return;
+            }
             // History may still be computing when the user leaves its rail.
             void Timeline.open().catch(error => send('error', { message: error.message }));
         }
@@ -544,6 +709,11 @@
     }
     async function handle(command) {
         const { action } = command;
+        if (inscription && ['open', 'create', 'import', 'mode', 'overview', 'suspend', 'topic', 'ui', 'locate', 'evidence'].includes(action))
+            inscription = null;
+        // A second click can already be queued when the parent receives editor-prompt.
+        if (editorPromptOpen() && ['open', 'create', 'import', 'mode', 'overview', 'topic', 'step', 'dismiss', 'suspend', 'closeSheets', 'key-action'].includes(action))
+            throw new Error('请先完成或取消当前编辑操作。');
         if (action === 'closeSheets') {
             closeSheets();
             return;
@@ -570,7 +740,24 @@
                 window.Evidence.setHidden(command.hidden);
             return;
         }
+        if (action === 'drawer') {
+            document.documentElement.toggleAttribute('data-map-drawer', !!command.open);
+            if (command.open && getMode() === 'map') {
+                inscription = app.tool === 'inscribe' ? { world: app.data, id: app.activeCustomLabelId } : null;
+                releaseMapPanel();
+            } else if (byId('stylePanel').hidden) inscription = null;
+            return;
+        }
+        if (action === 'close-history-panel') {
+            if (!closeHistoryPanel()) send('shortcut', { key: 'escape' });
+            return;
+        }
+        if (action === 'close-map-panel') {
+            dismissMapPanel();
+            return;
+        }
         if (action === 'evidence') {
+            if (command.open) releaseMapPanel('marker');
             if (!app.data)
                 throw new Error('请先创建或打开一个世界。');
             if (window.Evidence)
@@ -598,7 +785,14 @@
             return;
         }
         if (action === 'ui') {
+            // 外层 iframe 进入 inert 状态。保留当前工具和草稿，恢复时无需重建。
+            const hideNotes = !!command.hidden && !command.keepAnnotations;
             document.documentElement.classList.toggle('ui-hidden', !!command.hidden);
+            document.documentElement.classList.toggle('ui-hide-notes',hideNotes);
+            if (app) {
+                app.hideMapNotes = hideNotes;
+                app.map?.draw();
+            }
             window.dispatchEvent(new Event('resize'));
             return;
         }
@@ -640,6 +834,8 @@
             return;
         }
         if (action === 'act') {
+            if (command.act === 'scanOrphans' || command.act === 'cleanOrphans')
+                return app.reviewOrphans(command.act === 'cleanOrphans');
             worldAct(command.act);
             return;
         }
@@ -647,10 +843,26 @@
             press(command.target, command.key);
             return;
         }
+        if (action === 'stopGeneration') {
+            if (!app.stopGeneration(command.task)) throw new Error('任务已进入保存阶段或已经结束。');
+            send('stopped', { edit: !byId('wizard').hidden, unloaded: !app.data });
+            return;
+        }
+        if (action === 'resumeFailed') {
+            const controls = byId('generationErrorActions');
+            const button = controls?.querySelector('[data-resume="return"]') || controls?.querySelector('[data-resume="edit"]');
+            if (!button || controls.hidden) throw new Error('已无待处理任务。');
+            button.click();
+            controls.hidden = true;
+            send('stopped', { edit: !byId('wizard').hidden, unloaded: !app.data, editor: Studio.isOpen });
+            return;
+        }
         if (action === 'retry') {
             const retry = document.querySelector('#generationErrorActions:not([hidden]) button.primary');
             if (!retry || byId('progress').hidden)
                 throw new Error('当前没有待重试的推演。');
+            generationError = '';
+            lastProgress = '';
             retry.click();
             return;
         }
@@ -663,11 +875,12 @@
             return;
         }
         if (action === 'dismiss') {
-            // 外层放弃这次没跑完的推演（推演失败后从首页回到总览）：收起失败卡与进度卡，首页恢复可用。
-            // 推演若仍在跑，它下一次报进度时会重新占住进度卡。
+            app.dismissGeneration();
             const actions = byId('generationErrorActions');
-            if (actions)
+            if (actions) {
                 actions.hidden = true;
+                actions.replaceChildren();
+            }
             byId('progress').hidden = true;
             byId('home').hidden = false;
             return;
@@ -690,22 +903,7 @@
             return;
         }
         if (action === 'search' || action === 'locate') {
-            const query = typeof command.query === 'string' ? command.query : '';
-            if (DeepMap.layer) {
-                const results = DeepMap.search(query);
-                if (action === 'search') send('results', { query, results });
-                else if (results.some(r => r.index === command.index)) DeepMap.action('city:' + command.index);
-                return;
-            }
-            const rows = search(query);
-            if (action === 'search') {
-                send('results', { query, results: rows.map((button, index) => ({
-                        index, name: button.querySelector('span').textContent, kind: button.querySelector('small').textContent
-                    })) });
-            }
-            else if (Number.isInteger(command.index)) {
-                rows[command.index]?.click();
-            }
+            searchPlaces(command);
             return;
         }
         if (action === 'zoom') {
@@ -743,15 +941,74 @@
         if (!initialized)
             return;
         commandQueue = commandQueue.then(async () => {
-            await handle(command);
+            const result = await handle(command);
             if (command.requestId !== undefined)
-                send('ack', { action: command.action, requestId: command.requestId });
+                send('ack', { action: command.action, requestId: command.requestId, ...(command.action === 'act' && result ? { cleanup: result } : {}) });
         }).catch(error => {
             send('error', { message: error.message, action: command.action, requestId: command.requestId });
             lastMode = '';
             publishMode();
         });
     });
+    // 先由右栏自己的关闭键处理，避免同一次 Esc 又收起外层时代抽屉。
+    /* 键盘浏览地图和实景。菜单从候选列表取点，沿用鼠标的定位逻辑。 */
+    const keyboardMap = byId('map');
+    keyboardMap.setAttribute('aria-label', '世界地图，方向键移动，加减缩放，回车选取中心，Ctrl+K 搜索');
+    const hint = document.createElement('div');
+    hint.id = 'mapKeyHint';
+    hint.setAttribute('aria-hidden', 'true');
+    hint.textContent = '方向键移动 · + / − 缩放 · 回车选中心 · Ctrl+K 搜索';
+    keyboardMap.after(hint);
+    keyboardMap.addEventListener('keydown', event => {
+        if (event.key !== 'Enter' || event.defaultPrevented || event.isComposing || event.repeat ||
+            !initialized || !app.data || getMode() === 'edit' || window.Evidence?.isOpen) return;
+        event.preventDefault();
+        const m = app.map, [sx, sy] = m.focusCenter(), [gx, gy] = m.toGrid(sx, sy);
+        if (window.DeepMap?.layer) DeepMap.click(sx, sy);
+        else if (m.detail?.active && m.detail.regionFade) m.detail.selectAt(sx, sy);
+        else app.onMapClick?.(gx, gy, sx, sy);
+    });
+    byId('detailNav').addEventListener('click', event => {
+        if (event.detail || !event.target.closest('button')) return;
+        const id = event.target.closest('button').id;
+        if (id === 'detailMenu' && !byId('detailSites').hidden) {
+            (byId('detailChoices').querySelector('button') || byId('detailClose')).focus({preventScroll:true});
+        } else if (id === 'detailClose') byId('detailMenu').focus({preventScroll:true});
+        else if (id === 'detailInfoToggle' && !byId('detailInfo').hidden) byId('detailContent').focus({preventScroll:true});
+        else if (id === 'detailInfoClose') byId('detailInfoToggle').focus({preventScroll:true});
+    });
+    window.addEventListener('keydown', event => {
+        if (event.defaultPrevented || event.isComposing) return;
+        const modal = event.target.closest?.('dialog[open], [role=dialog][aria-modal=true]');
+        if (modal) {
+            if (event.key !== 'Tab' || modal.closest('#stModal')) return;
+            const list = [...modal.querySelectorAll('button,input,textarea,select,a[href],summary,[tabindex],[contenteditable=true]')]
+                .filter(el => el.tabIndex >= 0 && !el.matches(':disabled') && !el.closest('[inert]') && el.checkVisibility())
+                .filter(el => el.type !== 'radio' || !el.name || el.checked || !modal.querySelector('input[type=radio][name="' + CSS.escape(el.name) + '"]:checked'));
+            if (!list.length || event.target === (event.shiftKey ? list[0] : list.at(-1))) {
+                event.preventDefault();
+                (event.shiftKey ? list.at(-1) : list[0])?.focus();
+            }
+        } else if (event.key === 'Escape' && !byId('detailSites').hidden && event.target.closest?.('#detailSites')) {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            byId('detailClose').click();
+            byId('detailMenu').focus({preventScroll:true});
+        }
+    }, true);
+    window.addEventListener('keydown', event => {
+        if (event.key !== 'Escape' || event.defaultPrevented || !initialized || getMode() !== 'history' ||
+            document.documentElement.classList.contains('ui-hidden') ||
+            event.target.closest?.('input, textarea, select, [contenteditable=true]')) return;
+        if (event.isComposing || event.repeat) {
+            event.stopPropagation();
+            return;
+        }
+        if (closeHistoryPanel()) {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+        }
+    }, true);
     window.addEventListener('keydown', event => {
         if (event.isComposing || event.repeat)
             return;
@@ -760,6 +1017,8 @@
             send('shortcut', { key: 'search' });
         }
         else if (event.key === 'Escape') {
+            if (!event.defaultPrevented && getMode() === 'map' && !document.documentElement.hasAttribute('data-map-drawer') &&
+                !document.querySelector('dialog[open], .overlay:not([hidden])')) dismissMapPanel();
             const wizard = byId('wizard');
             const top = document.elementFromPoint(innerWidth / 2, innerHeight / 2);
             if (!event.defaultPrevented && !wizard.hidden && wizard.contains(top))

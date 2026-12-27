@@ -8,12 +8,12 @@
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='10' fill='%23175fb8'/%3E%3Ccircle cx='20' cy='20' r='11.5' fill='none' stroke='%23ffffff' stroke-width='2.2'/%3E%3Cpath d='M9 20h22M20 8.5c3.5 3.2 5.2 7 5.2 11.5S23.5 28.3 20 31.5c-3.5-3.2-5.2-7-5.2-11.5S16.5 11.7 20 8.5z' fill='none' stroke='%23d8e9ff' stroke-width='1.8'/%3E%3C/svg%3E">
   <script src="entry-init.js?v=1711r27"></script>
   <link rel="stylesheet" href="app/site.css?v=1703r1">
-  <link rel="stylesheet" href="app/home.css?v=1711r9">
+  <link rel="stylesheet" href="app/home.css?v=1711ui6">
   <link rel="stylesheet" href="app/android.css?v=1703r1">
   <script src="app/viewport.js?v=1703r2"></script>
   <script defer src="app/planet.js?v=1711r27"></script>
-  <script defer src="app/site.js?v=1711r28"></script>
-  <link rel="stylesheet" href="app/material.css?v=1711r34">
+  <script defer src="app/site.js?v=1711ui6"></script>
+  <link rel="stylesheet" href="app/material.css?v=1711ui6">
 </head>
 <body>
 <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -249,7 +249,7 @@
 
       <div class="ob-stage" id="obStage">
         <canvas id="planet" aria-hidden="true"></canvas>
-        <svg class="ob-leaders" id="obLeaders" aria-hidden="true"></svg>
+        <p id="homeStatsScope" class="ob-scope">全球统计</p>
         <div class="ob-name"><button type="button" class="w-name" id="currentName" data-go="map" title="打开地图"></button></div>
         <dl class="ob-facts" id="obFacts">
           <div><dt>国家</dt><dd data-stat="countries">—</dd></div>
@@ -261,7 +261,7 @@
           <p class="ob-meta"><span id="currentState">离线</span><span>种子 <b id="currentSeed">932245189</b></span><span id="worldGrid"></span></p>
           <div class="ob-actions">
             <button type="button" class="btn-primary" data-go="map"><span id="enterLabel">进入地图</span><svg class="icon"><use href="#i-arrow"/></svg></button>
-            <button type="button" class="btn-quiet" id="exportCurrent" title="把当前世界保存成文件"><svg class="icon"><use href="#i-export"/></svg>导出世界文件</button>
+            <button type="button" class="btn-quiet" id="exportCurrent" title="保存 .planet.zip 世界配方，导入时重新推演。免推演备份请在地图工具中选择完整数据包。"><svg class="icon"><use href="#i-export"/></svg>导出世界配方</button>
           </div>
           <p class="ob-hint">拖动星球可以转动它</p>
         </div>
@@ -272,11 +272,11 @@
           <h2 id="createTitle">推演一颗新星球</h2>
           <div class="ways">
             <button type="button" class="way" data-create="procedural" style="--c: var(--survey)"><span class="way-art proc" aria-hidden="true"></span><svg class="g" aria-hidden="true"><use href="#g-spark"/></svg><span class="way-t"><b>程序生成</b><i>推荐</i></span><small>调整地形、气候与文明，可选魔法元素</small><svg class="icon go" aria-hidden="true"><use href="#i-arrow"/></svg></button>
-            <button type="button" class="way" data-create="upload" style="--c: var(--chrono)"><span class="way-art up" aria-hidden="true"></span><svg class="g" aria-hidden="true"><use href="#g-layers"/></svg><span class="way-t"><b>上传世界地图</b></span><small>用你画好的地图，保留大陆轮廓</small><svg class="icon go" aria-hidden="true"><use href="#i-arrow"/></svg></button>
+            <button type="button" class="way" data-create="upload" style="--c: var(--chrono)"><span class="way-art up" aria-hidden="true"></span><svg class="g" aria-hidden="true"><use href="#g-layers"/></svg><span class="way-t"><b>上传世界地图</b></span><small>读取地形图片，保留大陆轮廓</small><svg class="icon go" aria-hidden="true"><use href="#i-arrow"/></svg></button>
             <button type="button" class="way" data-create="blank" style="--c: var(--build)"><span class="way-art blank" aria-hidden="true"></span><svg class="g" aria-hidden="true"><use href="#g-ring"/></svg><span class="way-t"><b>空世界</b></span><small>一片汪洋，从第一块大陆画起</small><svg class="icon go" aria-hidden="true"><use href="#i-arrow"/></svg></button>
           </div>
           <div class="ob-more">
-            <button type="button" id="importWorld"><svg class="icon" aria-hidden="true"><use href="#i-import"/></svg><b>导入存档</b><small>.planet.zip / 完整包</small></button>
+            <button type="button" id="importWorld"><svg class="icon" aria-hidden="true"><use href="#i-import"/></svg><b>导入存档</b><small>恢复 .planet.zip / 完整包</small></button>
             <button type="button" id="homeDrafts" disabled><svg class="icon" aria-hidden="true"><use href="#i-draft"/></svg><b>继续草稿</b><small id="draftNote">暂无草稿</small></button>
           </div>
           <button type="button" class="ob-storage" id="storageBar" title="查看或更改本机存档文件夹">
@@ -288,13 +288,14 @@
         </section>
 
         <section class="ob-atlas" aria-labelledby="savedTitle">
-          <header><h2 id="savedTitle">星图</h2><span>已保存的世界</span><span class="ob-count" id="savedCount">0</span></header>
+          <header><h2 id="savedTitle">星图</h2><span>已保存</span><span class="ob-count" id="savedCount">0</span><button id="catalogStyle" type="button" aria-pressed="false">详细列表</button></header>
           <div class="orbs" id="savedWorlds" role="list"></div>
         </section>
       </aside>
 
       <footer class="ob-foot">
         <nav class="libs" aria-label="生成素材库">
+          <span class="lib-caption">启用数量<br>下次推演生效</span>
           <button type="button" data-sheet="library"><svg class="g" aria-hidden="true"><use href="#g-dots"/></svg><b>文化库</b><span data-count="library">—</span></button>
           <button type="button" data-sheet="religions"><svg class="g" aria-hidden="true"><use href="#g-radial"/></svg><b>宗教库</b><span data-count="religions">—</span></button>
           <button type="button" data-sheet="species"><svg class="g" aria-hidden="true"><use href="#g-head"/></svg><b>种族库</b><span data-count="species">—</span></button>
@@ -341,17 +342,18 @@
         <header class="boot-top"><span class="serif" lang="en">Simulating</span><b id="bootWorld">—</b><span class="mono" id="bootSeed">SEED —</span><span class="mono boot-time" id="bootTime">00:00.0</span></header>
         <div class="boot-main">
           <div class="boot-num"><span class="x-ext" id="bootPercent">0</span><i class="x-ext">%</i></div>
-          <p class="boot-stage" id="bootStage">正在打开世界</p>
+          <p id="bootTask"></p><p class="boot-stage" id="bootStage">正在打开世界</p>
           <div class="boot-rule" aria-hidden="true"><i id="bootFill"></i><span class="ticks"></span></div>
           <svg class="boot-orbit" viewBox="0 0 120 120" aria-hidden="true"><g class="orbit-spin"><circle cx="60" cy="60" r="57"/><circle cx="60" cy="60" r="44"/><circle cx="60" cy="60" r="31" stroke-dasharray="2 4"/><circle class="moon" cx="60" cy="3" r="2.6"/><circle class="moon" cx="104" cy="60" r="2.2"/><circle class="moon" cx="38" cy="98" r="2"/></g><circle cx="60" cy="60" r="16"/><ellipse cx="60" cy="60" rx="7" ry="16"/><path d="M44 60h32"/></svg>
         </div>
         <ol id="bootLog" class="boot-log"></ol>
-        <footer class="boot-foot mono"><span id="bootPost">STEP 00</span><span>推演在本机进行，不上传任何数据</span></footer>
+        <footer class="boot-foot mono"><span id="bootPost">STEP 00</span><span id="bootActivity" aria-live="off"></span><button type="button" class="key key-line" data-go="overview">回总览，后台继续</button><button type="button" id="stopGeneration" class="key key-line" hidden>取消推演并保留设定</button></footer>
       </div>
     </section>
 
     <section id="failure" hidden role="alert">
-      <span class="code">ERR</span><p></p>
+      <span class="code">未能完成</span><p></p>
+      <div><button type="button" class="key key-line" id="copyFailure">复制诊断</button><button type="button" class="key key-line" id="resumeFailed" hidden></button></div>
       <div><button type="button" class="key key-line" data-go="overview">回到总览</button><button type="button" class="key key-build" id="retry">重新推演</button></div>
     </section>
 
@@ -361,17 +363,19 @@
 
   <div id="spine" aria-label="快捷">
     <button type="button" data-go="overview" title="回到世界总览" aria-label="回到世界总览"><svg class="icon"><use href="#i-home"/></svg></button>
+    <button type="button" id="workspaceName" aria-expanded="true" aria-label="折叠当前世界名"></button>
     <button type="button" data-tab="search" title="搜索（Ctrl+K）" aria-label="搜索"><svg class="icon"><use href="#i-search"/></svg><span>搜索地点</span></button>
     <button type="button" data-tab="history" aria-label="历史时代"><svg class="icon"><use href="#i-history"/></svg>时代</button>
     <button type="button" data-tab="topics" aria-label="地图专题"><svg class="icon"><use href="#i-layers"/></svg>专题</button>
     <button type="button" data-tab="tools" aria-label="地图工具"><svg class="icon"><use href="#i-tools"/></svg>工具</button>
-    <button type="button" id="tagPull" aria-pressed="false" aria-label="标签" title="标签：在地图上钉纸张、照片和图钉，图钉之间拉线"><span>标签</span></button>
+    <button type="button" id="tagPull" aria-pressed="false" aria-label="标签与图钉" title="标签与图钉：在地图上钉纸张、照片和图钉，图钉之间拉线"><span>标签与图钉</span></button>
     <button type="button" id="tagEye" aria-pressed="false" hidden title="隐藏地图上的全部标签（不会删除）"><svg class="icon"><use href="#i-eye"/></svg><span>隐藏标签</span></button>
-    <button type="button" data-tab="archive" title="世界档案" aria-label="世界档案"><svg class="icon"><use href="#i-archive"/></svg></button>
+    <button type="button" data-tab="archive" title="世界存档" aria-label="世界存档"><svg class="icon"><use href="#i-archive"/></svg></button>
     <button type="button" class="sp-util" data-theme-toggle title="切换黑白界面" aria-label="切换深浅色界面"><svg class="icon"><use href="#i-contrast"/></svg></button>
-    <button type="button" class="sp-util" id="uiHide" title="隐藏界面，只看地图（Esc 恢复）" aria-label="隐藏界面"><svg class="icon"><use href="#i-eye-off"/></svg></button>
+    <button type="button" class="sp-util" id="uiHide" title="只看地图，暂停操作。Esc 恢复" aria-label="隐藏界面"><svg class="icon"><use href="#i-eye-off"/></svg></button>
   </div>
 
+  <button type="button" id="uiAnnotations" aria-pressed="false">保留标注</button>
   <button type="button" id="uiShow" title="显示界面（Esc）" aria-label="显示界面"><svg class="icon"><use href="#i-eye"/></svg><span>显示界面</span></button>
 
   <nav id="rails" aria-label="工作区">
@@ -406,9 +410,15 @@
       </header>
       <div class="st-body">
         <div id="stBrowserOnly" class="st-notice" hidden>
-          <p><b>当前正在使用浏览器自带存储</b></p>
-          <p>由于浏览器安全限制，直接打开网页时无法把内置数据库改存到电脑的指定文件夹。</p>
-          <p>如果你想把所有世界存档放到 D 盘或其他自定义目录（不占 C 盘空间），请使用桌面启动器（<code>planet-server</code>）打开；你也可以随时通过导出「完整世界数据包（.planet-pack.zip）」把单个世界保存到任意硬盘位置。</p>
+          <p><b>浏览器本地存储</b> · <code id="stOrigin"></code></p>
+          <p>这里无法自动读取其他地址或端口的档案。要找回旧档，请用保存时的浏览器和用户配置打开原地址。</p>
+          <p>1. 在原地址导出世界配方（.planet.zip），或打开地图，在「工具」中保存完整数据包（.planet-pack.zip）。</p>
+          <p>2. 回到这里选择文件。配方需重新推演，完整包可在同版本直接恢复。</p>
+          <div class="st-import-actions">
+            <button type="button" class="st-btn" id="stImportRecipe">导入世界配方</button>
+            <button type="button" class="st-btn" id="stImportPack">导入完整数据包</button>
+          </div>
+          <p>如需更改本机存档目录，请使用桌面启动器（<code>planet-server</code>）。</p>
         </div>
         <div id="stNativePane" hidden>
           <section class="st-sec">
@@ -433,13 +443,13 @@
               <input type="text" id="stTargetInput" class="st-input" placeholder="点右侧「浏览文件夹」，或直接粘贴完整路径（如 D:\PlanetSaves）" autocomplete="off" spellcheck="false">
               <button type="button" class="st-btn" id="stPickBtn">浏览文件夹…</button>
             </div>
-            <div class="st-inspect" id="stInspectBox" hidden></div>
+            <div class="st-inspect" id="stInspectBox" aria-live="polite" hidden></div>
             <div class="st-modes" role="radiogroup" aria-label="更换方式">
               <label class="st-mode">
                 <input type="radio" name="stMode" value="migrate" checked>
                 <span class="st-mode-body">
                   <b>迁移现有存档到新位置（推荐）</b>
-                  <small>把当前所有世界、快照、照片和城图完整复制过去并逐文件校验；旧位置默认保留一份备份，绝不丢档。</small>
+                  <small>复制所有世界、快照、照片和城图，逐文件校验。默认保留原目录中的存档。</small>
                 </span>
               </label>
               <label class="st-mode">
@@ -457,9 +467,14 @@
           </section>
           <p class="st-status" id="stStatus" aria-live="polite" hidden></p>
         </div>
+        <div id="stCleanNotice" class="st-notice" hidden>
+          <p id="stCleanText" aria-live="polite"></p>
+          <button type="button" class="st-btn" id="stCleanApply" hidden>确认清理</button>
+        </div>
       </div>
       <footer class="st-foot">
-        <button type="button" class="st-btn ghost" id="stResetBtn" hidden>恢复默认位置</button>
+        <button type="button" class="st-btn ghost" id="stResetBtn" hidden>填入默认目录</button>
+        <button type="button" class="st-btn ghost" id="stCleanBtn">检查无引用数据</button>
         <span class="st-sp"></span>
         <button type="button" class="st-btn ghost" id="stCancelBtn">关闭</button>
         <button type="button" class="st-btn primary" id="stApplyBtn" hidden disabled>应用并刷新页面</button>

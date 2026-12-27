@@ -137,22 +137,7 @@
 :where(.tl-city .tl-sieges em.lose) { background: var(--console) !important; color: var(--secondary) !important; }
 :where(.tl-focus .wr-allies span) { color: var(--secondary) !important; }
 :where(.home-head) { background: var(--console) !important; }
-:where(.pf-name input) { border-color: var(--soft-rule) !important; }
-:where(.pf-name button) { background: var(--console) !important; }
-:where(.pf-name button:hover) { background: var(--console) !important; }
-:where(.pf-path) { background: var(--console) !important; }
-:where(.pf-path-desc) { background: var(--console) !important; }
-:where(.pf-temper button) { background: var(--console) !important; }
-:where(.pf-temper button:hover) { background: var(--console) !important; }
 :where(.pp-now) { background: var(--console) !important; }
-:where(.pp-chip) { background: var(--console) !important; color: var(--secondary) !important; }
-:where(.pp-chip:hover) { background: var(--console) !important; }
-:where(.pp-chip.more) { background: var(--console) !important; }
-:where(.pp-chip.born) { background: var(--console) !important; }
-:where(.pp-pol .pp-chip) { background: var(--console) !important; color: var(--secondary) !important; }
-:where(.pp-pol .pp-chip.served) { background: var(--console) !important; }
-:where(.pp-filter button) { background: var(--console) !important; }
-:where(.pp-filter button:hover) { background: var(--console) !important; }
 :where(.pp-world) { background: var(--console) !important; }
 :where(.pp-del:hover) { background: var(--console) !important; }
 :where(.person-list li > button.pp-del:hover) { background: var(--console) !important; }

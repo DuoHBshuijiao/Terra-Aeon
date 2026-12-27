@@ -1,4 +1,4 @@
-@import url("engine-remap.css");
+@import url("engine-remap.css?v=1711ui6");
 @import url("fonts-hei.css");
 @font-face { font-family: "Plex Mono"; src: url("fonts/IBMPlexMono-Regular.ttf") format("truetype"); font-weight: 400; font-display: swap; }
 @font-face { font-family: "Plex Mono"; src: url("fonts/IBMPlexMono-Medium.ttf") format("truetype"); font-weight: 500 700; font-display: swap; }
@@ -71,12 +71,13 @@ html, body {
 body { --rail: 0px !important; --bar: 0px !important; --bottom-nav-height: 0px !important; }
 body #stage, body.left-hide #stage, body .globe-wrap { inset: 0 !important; border: 0; border-radius: 0; box-shadow: none; }
 #appbar, #rail, .map-frame, #leftDock, .left-dock, #edToggle, #mobileNav, .bottom-nav, #edStrip, #tlClose, #tlLayer, .tl-tools .tl-div,
-#tlPrefix, #tlPowerBtn, #tlWar, #tlRiverBtn, #tlPeople, #tlRows,
+#tlPrefix, #tlPowerBtn, #tlWar, #tlRiverBtn, #tlWonders, #tlPeople, #tlRows,
 .topleft .search, .topleft #worldCard, .topleft #topExpand, #layerBtn, #rollBtn, .home-flourish, .home-bg, .home-foot { display: none !important; }
 body:has(#wizard:not([hidden])) #home { visibility: hidden; }
 body :focus-visible { outline: 2px solid var(--type); outline-offset: 1px; }
 button, input, select, textarea { font-family: inherit; }
-button, .card, .card *, .tip, .home .wcard, .st-dlg { border-radius: 0; }
+/* 复合控件只在外层裁切，保留图例和缩放组内部的直边。 */
+.zoom button, .legend .ramp i { border-radius: 0; }
 body :is(.card, .tip, .city-panel, .tl-focus, .citygen-box, .name-editor, .st-busy, .ed-legend, .st-dlg, .home .wcard, .daylight-import, #toast) {
   background: var(--coal);
   border: 1px solid var(--rule);
@@ -272,7 +273,7 @@ body .style-panel h4 { font-weight: 900; letter-spacing: .12em; }
 body .style-grid .style-card { border-radius: 0; background: var(--console) !important; border: 1px solid var(--soft-rule) !important; color: var(--type) !important; box-shadow: none !important; }
 body .style-grid .style-card :is(b, small) { color: inherit !important; opacity: 1 !important; }
 body .style-grid .style-card small { color: var(--muted) !important; }
-body .style-grid .style-card i { border-radius: 0 !important; }
+body .style-grid .style-card i { border-radius: 8px; }
 body .style-grid .style-card:hover { border-color: var(--type) !important; }
 body .style-grid .style-card.on { border-color: var(--signal) !important; box-shadow: inset 3px 0 var(--signal) !important; }
 @keyframes rise { from { opacity: 0; transform: translateY(8px); } }
@@ -758,30 +759,29 @@ body .tl-feedall li span { font-size: 13px; line-height: 1.5; color: var(--type)
 
 /* ==========================================================================
    历史 · 右栏（国家 / 城市 / 人物 / 战事 / 国力 / 大事）
-   与外壳同一套：近黑底、米白细线、方角、等宽数字、微图形标记；不再有纸页、圆角卡与汉字序号
+   保留图表和图标语义，控件的状态与形状由组件和 material.css 管理。
    ========================================================================== */
 .sheet-roller { display: none !important; }
 body :is(.tl-focus, .tl-city, .tl-feedall, .tl-power, #militaryPanel, #personPanel).has-vig::before { display: none !important; }
-body :is(.tl-focus, .tl-city, .tl-feedall, .tl-power, #militaryPanel, #personPanel), body :is(.tl-focus, .tl-city, .tl-feedall, .tl-power, #militaryPanel, #personPanel) :not(svg):not(canvas):not(circle) { border-radius: 0 !important; }
 body :is(.tl-focus, .tl-city, .tl-feedall, .tl-power, #militaryPanel, #personPanel) { background: var(--coal) !important; box-shadow: none !important; font-family: var(--font); }
 body .tl-focus { --t1: var(--type); --t2: var(--secondary); --t3: var(--muted); --hair: var(--soft-rule); --hover: var(--raised); --num: var(--mono); padding: 0 20px 0 !important; font-size: 13px; color: var(--secondary); }
-body :is(.tl-focus, .tl-city) > .tl-city-x { top: 14px !important; right: 14px !important; width: 30px; height: 30px; display: grid; place-items: center; background: transparent !important; border: 1px solid var(--rule) !important; box-shadow: none !important; color: var(--secondary) !important; }
+body :is(.tl-focus, .tl-city) > .tl-city-x { top: 12px; right: 12px; width: 36px; height: 36px; display: grid; place-items: center; background: transparent !important; border: 1px solid var(--rule) !important; box-shadow: none !important; color: var(--secondary) !important; }
 body :is(.tl-focus, .tl-city) > .tl-city-x:hover { background: var(--type) !important; color: var(--inset) !important; border-color: var(--type) !important; }
-body :is(.tl-focus, .tl-city) > .tl-city-x svg { stroke-width: 1.5; stroke-linecap: square; }
+body :is(.tl-focus, .tl-city) > .tl-city-x svg { width: 18px; height: 18px; stroke-width: 1.8; stroke-linecap: round; }
 /* 头部 */
 body .tl-focus .tf-head { padding: 20px 40px 0 0 !important; }
-body .tl-focus .tf-eyebrow { font: 400 11px/1.4 var(--font) !important; letter-spacing: .12em !important; color: var(--muted) !important; }
+body .tl-focus .tf-eyebrow { font: 400 12px/1.4 var(--font) !important; letter-spacing: .12em !important; color: var(--muted) !important; }
 body .tl-focus .tf-eyebrow i { width: 8px !important; height: 8px !important; border-radius: 0 !important; box-shadow: none !important; }
 body .tl-focus h3 { margin: 8px 0 0 !important; font: 900 26px/1.15 var(--font) !important; letter-spacing: .12em !important; color: var(--type) !important; }
-body .tl-focus .tf-sub { margin: 8px 0 0 !important; font: 400 11px/1.4 var(--mono) !important; letter-spacing: .02em !important; color: var(--muted) !important; }
+body .tl-focus .tf-sub { margin: 8px 0 0 !important; font: 400 12px/1.4 var(--mono) !important; letter-spacing: .02em !important; color: var(--muted) !important; }
 /* 读数：三格细线表，大号扩展体数字 */
 body .tl-focus .tf-kpis { margin: 18px -20px 0 !important; background: none !important; border-top: 1px solid var(--rule) !important; border-bottom: 1px solid var(--rule) !important; }
 body .tl-focus .tf-kpis > div { padding: 12px 0 12px 14px !important; }
 body .tl-focus .tf-kpis > div:first-child { padding-left: 20px !important; }
 body .tl-focus .tf-kpis > div + div { border-left: 1px solid var(--soft-rule) !important; }
-body .tl-focus .tf-kpis small { font: 400 10.5px/1.4 var(--font) !important; letter-spacing: .1em !important; color: var(--muted) !important; }
+body .tl-focus .tf-kpis small { font: 400 12px/1.4 var(--font) !important; letter-spacing: .1em !important; color: var(--muted) !important; }
 body .tl-focus .tf-kpis b { margin-top: 6px !important; font: 400 24px/1 "Gothic Expanded", var(--font) !important; letter-spacing: 0 !important; color: var(--type) !important; }
-body .tl-focus .tf-kpis b em { margin-left: 4px !important; font: 400 10px/1 var(--mono) !important; color: var(--muted) !important; }
+body .tl-focus .tf-kpis b em { margin-left: 4px !important; font: 400 12px/1 var(--mono) !important; color: var(--muted) !important; }
 body .tl-focus .tf-kpis b span { font: 500 13px/24px var(--font) !important; color: var(--secondary) !important; }
 body .tl-focus .tf-kpis .hot b { color: var(--signal) !important; }
 body .tl-focus .tf-span { height: 2px !important; margin: 0 -20px !important; background: var(--soft-rule) !important; }
@@ -802,22 +802,21 @@ body .tl-focus .tf-grp > summary { grid-template-columns: 20px auto minmax(0, 1f
 body .tl-focus .tf-grp > summary:hover { background: var(--raised) !important; }
 body .tl-focus .tf-grp > summary .tf-gly { width: 18px; height: 18px; background: var(--muted) !important; }
 body .tl-focus .tf-grp > summary b { font: 700 14px/1 var(--font) !important; letter-spacing: .16em !important; color: var(--type) !important; }
-body .tl-focus .tf-grp > summary small { font: 400 10.5px/1 var(--mono) !important; letter-spacing: .02em !important; color: var(--muted) !important; }
+body .tl-focus .tf-grp > summary small { font: 400 12px/1 var(--mono) !important; letter-spacing: .02em !important; color: var(--muted) !important; }
 body .tl-focus .tf-grp > summary s { border-color: var(--muted) !important; }
 body .tl-focus .tf-grp[open] > summary { box-shadow: inset 2px 0 var(--signal); }
 body .tl-focus .tf-grp[open] > summary .tf-gly { background: var(--signal) !important; }
 body .tl-focus .tf-grp-body { padding: 2px 20px 18px !important; }
 body .tl-focus .tf-grp-body .tf-sec { border-top: 1px solid var(--soft-rule) !important; }
 body .tl-focus .tf-grp-body h4 { font: 700 12px/1.3 var(--font) !important; letter-spacing: .16em !important; color: var(--type) !important; }
-body .tl-focus .tf-grp-body h4 small { font: 400 10.5px/1 var(--mono) !important; letter-spacing: 0 !important; color: var(--muted) !important; }
+body .tl-focus .tf-grp-body h4 small { font: 400 12px/1 var(--mono) !important; letter-spacing: 0 !important; color: var(--muted) !important; }
 body .tl-focus :is(.tf-none, .tf-key, .tf-life-sum) { color: var(--muted) !important; }
 /* 君统 */
 body .tl-focus .tf-reign-now { padding: 12px 14px !important; background: var(--inset) !important; border-left: 2px solid rgb(var(--pc)) !important; }
-body .tl-focus .tf-reign-now small { font: 400 10.5px/1.5 var(--mono) !important; color: var(--muted) !important; }
+body .tl-focus .tf-reign-now small { font: 400 12px/1.5 var(--mono) !important; color: var(--muted) !important; }
 body .tl-focus .tf-reign-now b { font: 900 18px/1.35 var(--font) !important; letter-spacing: .08em; color: var(--type) !important; }
-body .tl-focus .tf-reign-now span { font-size: 11.5px !important; color: var(--secondary) !important; }
-body .tl-focus :is(.tf-life-now, .tf-life-btn) { border: 1px solid var(--rule) !important; background: transparent !important; color: var(--secondary) !important; font: 400 11px/1 var(--font) !important; letter-spacing: .08em; padding: 5px 10px !important; }
-body .tl-focus .tf-reigns li .tf-life-btn { padding: 2px 0 !important; border-color: transparent !important; }
+body .tl-focus .tf-reign-now span { font-size: 12px !important; color: var(--secondary) !important; }
+body .tl-focus :is(.tf-life-now, .tf-life-btn) { border: 1px solid var(--rule) !important; background: transparent !important; color: var(--secondary) !important; font: 500 13px/1.3 var(--font); padding: 5px 10px; }
 body .tl-focus :is(.tf-life-now, .tf-life-btn):hover { border-color: var(--type) !important; color: var(--type) !important; }
 body .tl-focus .tf-dyn-strip { height: 8px !important; background: var(--raised) !important; }
 body .tl-focus .tf-dyn-strip i { box-shadow: inset -1px 0 0 var(--coal) !important; }
@@ -827,7 +826,7 @@ body .tl-focus .tf-dyn { background: none !important; box-shadow: none !importan
 body .tl-focus .tf-dyn.cur { box-shadow: inset 2px 0 var(--signal) !important; background: var(--console) !important; }
 body .tl-focus .tf-dyn > summary i { width: 4px !important; height: 24px !important; }
 body .tl-focus .tf-dyn > summary b { font: 700 13px/1.3 var(--font) !important; color: var(--type) !important; }
-body .tl-focus .tf-dyn > summary small { font: 400 10.5px/1.4 var(--mono) !important; color: var(--muted) !important; }
+body .tl-focus .tf-dyn > summary small { font: 400 12px/1.4 var(--mono) !important; color: var(--muted) !important; }
 body .tl-focus .tf-dyn > summary::after { content: "" !important; width: 6px; height: 6px; border-right: 1.5px solid var(--muted); border-bottom: 1.5px solid var(--muted); transform: rotate(-45deg); margin-right: 4px; }
 body .tl-focus .tf-dyn[open] > summary::after { transform: rotate(45deg) !important; }
 body .tl-focus .tf-reigns li { padding: 5px 8px !important; }
@@ -840,16 +839,16 @@ body .tl-focus .tl-chipl small { font-family: var(--mono) !important; }
 body .tl-focus :is(.tf-tags li, .tf-grid li, .tf-revs em, .tf-key span) { border-radius: 0 !important; }
 body .tl-focus :is(.tf-steps, .tf-chain, .tf-annals, .tf-revs, .tf-grid) li b { font-family: var(--mono) !important; font-weight: 400 !important; }
 body .tl-focus .tp-pie .tp-list li i { border-radius: 0 !important; }
-/* 底部动作：方形按键，主键用工作区色 */
+/* 底部动作 */
 body .tl-focus .tf-acts { margin: 20px -20px 0 !important; padding: 12px 20px !important; bottom: 0 !important; background: var(--coal) !important; backdrop-filter: none !important; border-top: 1px solid var(--rule) !important; gap: 6px !important; }
-body .tl-focus .tf-acts button { height: 34px !important; padding: 0 14px !important; background: transparent !important; box-shadow: none !important; border: 1px solid var(--rule) !important; color: var(--type) !important; font: 500 12px/1 var(--font) !important; letter-spacing: .1em; }
+body .tl-focus .tf-acts button { height: 36px; padding: 0 12px; background: transparent !important; box-shadow: none !important; border: 1px solid var(--rule) !important; color: var(--type) !important; font: 500 13px/1.3 var(--font) !important; letter-spacing: .1em; }
 body .tl-focus .tf-acts button:hover { border-color: var(--type) !important; }
 body .tl-focus .tf-acts button.pri { background: var(--signal) !important; border-color: var(--signal) !important; color: var(--signal-dark) !important; font-weight: 700 !important; }
 body .tl-focus .tf-acts button.pri:hover { background: var(--type) !important; border-color: var(--type) !important; color: var(--inset) !important; }
 body :is(.tl-city, .person-panel, #militaryPanel) .tl-city-acts button { border: 1px solid var(--rule) !important; background: transparent !important; color: var(--type) !important; }
 body .tl-focus .tf-head { background: none !important; }
 body .tl-focus .tf-kpis b { font-size: 19px !important; white-space: nowrap; overflow: hidden; text-overflow: clip; }
-body .tl-focus .tf-acts button { white-space: nowrap; letter-spacing: .06em !important; padding: 0 12px !important; }
+body .tl-focus .tf-acts button { white-space: nowrap; }
 body .tl-focus .tf-acts button.pri { flex: 1 1 auto; min-width: 0; }
 body .tl-focus .tf-sec > h4 { flex-wrap: wrap; row-gap: 4px; }
 body .tl-focus .tf-sec > h4 .tl-lin { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; font: 400 11px/1 var(--font); letter-spacing: .06em; color: var(--secondary); white-space: nowrap; }
@@ -982,7 +981,7 @@ body .wiz .wz-name .extra { flex-wrap: nowrap; gap: 10px; }
 body .wiz .wz-name .wz-namein { flex: 1 1 auto; min-width: 0; width: auto; height: 36px; padding: 0 12px; font-size: 15px; letter-spacing: .04em; }
 body .wiz .wz-name .wz-namedice { flex: none; height: 36px; padding: 0 16px; font-size: 13px; }
 
-/* 地图嵌字控制台：覆盖 engine-remap.css 的 .tool-card .chip 强制底色，保证深/浅主题下高对比、方角一致 */
+/* 地图嵌字控制台：覆盖 engine-remap.css 的 .tool-card .chip 强制底色，保证深/浅主题下高对比 */
 body #toolCard .ins-lv { border-radius: 1px !important; background: var(--raised) !important; color: var(--signal) !important; border: 1px solid var(--soft-rule) !important; font-family: var(--mono); }
 body #toolCard .ins-tabs { border-radius: 1px !important; background: var(--inset) !important; border: 1px solid var(--soft-rule) !important; padding: 2px; }
 body #toolCard .ins-tab { border-radius: 1px !important; background: transparent !important; color: var(--secondary) !important; opacity: 1; }
