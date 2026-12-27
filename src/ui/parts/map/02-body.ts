@@ -363,68 +363,255 @@
             }
         }
     };
-    MP.drawGraticule = function (this: any, zr: any, pol: any) {
-        const c = this.ctx, v = this.view, s = v.s, W = this.W, H = this.H, step = zr > 6 ? 5 : zr > 2.5 ? 10 : 30;
-        c.strokeStyle = pol ? 'rgba(70,140,200,.32)' : 'rgba(70,105,135,.22)';
-        c.lineWidth = pol ? 0.7 : 0.8;
-        c.font = `10px ${FONT}`;
-        c.fillStyle = pol ? 'rgba(60,110,160,.7)' : 'rgba(60,80,100,.65)';
-        c.beginPath();
-        for (let la: any = -90 + step; la < 90; la += step) {
-            const y = v.y + (90 - la) / 180 * H * s;
-            c.moveTo(0, y);
-            c.lineTo(this.vw, y);
+    // 平面图、取景预览和成图共用同一组经纬线。所有投影尺寸均用逻辑像素，DPR 只在输出时应用一次。
+    interface MapGridOptions { mode: 'screen' | 'angle' | 'auto'; spacing: number; lon: number; lat: number }
+    interface MapGridView { x: number; y: number; width: number; height: number; vw: number; vh: number }
+    interface MapGridStep { lon: number; lat: number; screen?: boolean }
+    interface MapGridBounds { l: number; t: number; r: number; b: number }
+    interface MapGridMark { at: number; angle: number }
+    const coordinatesMap = (() => {
+        const options: MapGridOptions = { mode: 'screen', spacing: 96, lon: 10, lat: 10 };
+        const stops = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 18000, 36000,
+            54000, 72000, 108000, 162000, 216000, 324000].map(v => v / 3600);
+        function nice(ideal: number, last?: number) {
+            if (ideal <= stops[0]) return stops[0];
+            const upper = stops.findIndex(s => s >= ideal);
+            if (upper < 1) return stops[stops.length - 1];
+            const a = stops[upper - 1], b = stops[upper], boundary = Math.sqrt(a * b);
+            // 同一分档界限在放大和缩小时错开 8%，避免滚轮停在临界点时跳变。
+            return ideal < boundary * (last === a ? 1.08 : last === b ? 0.92 : 1) ? a : b;
         }
-        const x0 = Math.floor((-v.x / s) / W * 360 / step) * step;
-        for (let lo: any = x0;; lo += step) {
-            const x = v.x + lo / 360 * W * s;
-            if (x > this.vw)
-                break;
-            if (x >= 0) {
-                c.moveTo(x, Math.max(0, v.y));
-                c.lineTo(x, Math.min(this.vh, v.y + H * s));
+        function step(v: MapGridView, o: MapGridOptions, last?: MapGridStep): MapGridStep {
+            if (o.mode === 'angle') return { lon: o.lon, lat: o.lat };
+            const px = o.mode === 'screen' ? o.spacing : 96;
+            const lon = px * 360 / v.width, lat = px * 180 / v.height;
+            return o.mode === 'auto' ? { lon: nice(lon, last?.lon), lat: nice(lat, last?.lat) } : { lon, lat, screen: true };
+        }
+        function label(angle: number, geographic = false, latitude = false, precision = 6) {
+            const n = Number(Math.abs(angle).toFixed(precision));
+            if (!geographic || !n || n === 180) return n + '°';
+            return n + '°' + (latitude ? angle > 0 ? 'N' : 'S' : angle > 0 ? 'E' : 'W');
+        }
+        function describe(s: MapGridStep) {
+            return Math.abs(s.lon - s.lat) < 1e-8 ? '经纬各 ' + label(s.lon) : '经 ' + label(s.lon) + ' · 纬 ' + label(s.lat);
+        }
+        function marks(v: MapGridView, s: MapGridStep) {
+            const cols: MapGridMark[] = [], rows: MapGridMark[] = [];
+            const dx = v.width * s.lon / 360, dy = v.height * s.lat / 180;
+            if (![dx, dy, v.width, v.height, v.vw, v.vh].every(n => n > 0 && Number.isFinite(n))
+                || !Number.isFinite(v.x) || !Number.isFinite(v.y)) return { cols, rows };
+            // 只遍历视口里的整数索引，最大缩放也不会从两极或零度逐根走到视口。
+            const equator = v.y + v.height / 2, maxRow = Math.floor(90 / s.lat + 1e-9);
+            const r0 = Math.max(-maxRow, Math.ceil(-equator / dy - 1e-9));
+            const r1 = Math.min(maxRow, Math.floor((v.vh - equator) / dy + 1e-9));
+            for (let i = r0; i <= r1; i++) rows.push({ at: equator + i * dy, angle: -i * s.lat });
+            // 屏幕等距时只折返标签。始终从初始世界的 0° 连续编号，跨日期线不插入短格。
+            if (s.screen) {
+                const prime = v.x + v.width / 2;
+                const first = Math.ceil(-prime / dx - 1e-9);
+                const last = Math.floor((v.vw - prime) / dx + 1e-9);
+                for (let i = first; i <= last; i++) {
+                    const angle = i * s.lon;
+                    cols.push({ at: prime + i * dx, angle: angle - 360 * Math.floor((angle + 180) / 360) });
+                }
+                return { cols, rows };
             }
+            // 固定角与自动整度给每个世界副本重新锚定 0°，±180° 只由右侧副本画一次。
+            const half = Math.ceil(180 / s.lon - 1e-9) - 1;
+            const start = Math.floor(-v.x / v.width), end = Math.floor((v.vw - v.x) / v.width);
+            for (let k = start; k <= end; k++) {
+                const seam = v.x + k * v.width, prime = seam + v.width / 2;
+                if (seam >= 0) cols.push({ at: seam, angle: 180 });
+                const first = Math.max(-half, Math.ceil(-prime / dx - 1e-9));
+                const last = Math.min(half, Math.floor((v.vw - prime) / dx + 1e-9));
+                for (let i = first; i <= last; i++) cols.push({ at: prime + i * dx, angle: i * s.lon });
+            }
+            return { cols, rows };
         }
-        c.stroke();
-        c.textAlign = 'left';
-        c.textBaseline = 'bottom';
-        for (let la: any = -90 + step; la < 90; la += step) {
-            const y = v.y + (90 - la) / 180 * H * s;
-            c.fillText(`${Math.abs(la)}°${la > 0 ? 'N' : la < 0 ? 'S' : ''}`, 6, y - 2);
-        }
-    };
-    MP.drawPolar = function (this: any) {
-        const c = this.ctx, v = this.view, s = v.s, H = this.H, tilt = this.d.cfg.tilt;
-        const lines: any = [[0, '赤道', '0°'], [tilt, '北回归线', `${tilt}°N`], [-tilt, '南回归线', `${tilt}°S`], [90 - tilt, '北极圈', `${90 - tilt}°N`], [-(90 - tilt), '南极圈', `${90 - tilt}°S`]];
-        c.setLineDash([6, 5]);
-        c.lineWidth = 1;
-        c.font = `10px ${FONT}`;
-        c.textAlign = 'left';
-        c.textBaseline = 'bottom';
-        for (const [la, name, deg] of lines) {
-            const y = v.y + (90 - la) / 180 * H * s;
-            if (y < 0 || y > this.vh)
-                continue;
-            c.strokeStyle = 'rgba(80,110,140,.42)';
+        function paint(c: CanvasRenderingContext2D, v: MapGridView, s: MapGridStep | null, tilt: number | null,
+            safe: MapGridBounds = { l: 0, t: 0, r: v.vw, b: v.vh }, small = false) {
+            const top = Math.max(0, v.y), bottom = Math.min(v.vh, v.y + v.height);
+            if (bottom <= top) return;
+            const { cols, rows } = s ? marks(v, s) : { cols: [], rows: [] };
+            const latitudes: { angle: number; at: number; name: string }[] = [];
+            const addParallel = (angle: number, name: string) => {
+                const at = v.y + (90 - angle) * v.height / 180;
+                if (at >= top && at <= bottom && !latitudes.some(line => Math.abs(line.at - at) < 0.5))
+                    latitudes.push({ angle, at, name });
+            };
+            if (tilt !== null) {
+                addParallel(0, '赤道');
+                addParallel(90, '北极点');
+                addParallel(-90, '南极点');
+                addParallel(tilt, '北回归线');
+                addParallel(-tilt, '南回归线');
+                addParallel(90 - tilt, '北极圈');
+                addParallel(tilt - 90, '南极圈');
+            }
+            c.save();
             c.beginPath();
-            c.moveTo(0, y);
-            c.lineTo(this.vw, y);
-            c.stroke();
-            c.fillStyle = this.app.topic() === 'magic' ? '#d5e4fcaa' : 'rgba(60,80,100,.75)';
-            c.fillText(`${deg} ${name}`, 8, y - 2);
+            c.rect(0, top, v.vw, bottom - top);
+            c.clip();
+            c.lineCap = 'butt';
+            c.lineJoin = 'round';
+            const stroke = (special: boolean) => {
+                c.lineWidth = special ? 3 : 2.2;
+                c.strokeStyle = 'rgba(255,255,255,.45)';
+                c.stroke();
+                c.lineWidth = special ? 1.5 : 1;
+                c.strokeStyle = special ? 'rgba(104,48,24,.90)' : 'rgba(27,59,92,.58)';
+                c.stroke();
+            };
+            c.beginPath();
+            for (const { at } of cols) { c.moveTo(at, top); c.lineTo(at, bottom); }
+            for (const { at } of rows) {
+                if (latitudes.some(l => Math.abs(l.at - at) < 0.5)) continue;
+                c.moveTo(0, at); c.lineTo(v.vw, at);
+            }
+            stroke(false);
+            if (latitudes.length) {
+                c.beginPath();
+                for (const { at } of latitudes) { c.moveTo(0, at); c.lineTo(v.vw, at); }
+                c.setLineDash([8, 5]);
+                stroke(true);
+                c.setLineDash([]);
+            }
+            const l = safe.l + 8, r = safe.r - 8, t = Math.max(safe.t, top) + 5, b = Math.min(safe.b, bottom) - 5;
+            c.font = '600 12px "Atlas Hei", "Microsoft YaHei", sans-serif';
+            c.textBaseline = 'middle';
+            c.textAlign = 'left';
+            c.lineWidth = 3;
+            c.strokeStyle = 'rgba(255,255,255,.92)';
+            const text = (value: string, x: number, y: number, special = false) => {
+                c.fillStyle = special ? '#662f13' : '#132e47';
+                c.strokeText(value, x, y);
+                c.fillText(value, x, y);
+            };
+            const precision = (degrees: number) => Math.min(6, Math.max(2, Math.ceil(-Math.log10(degrees)) + 2));
+            const occupied: number[] = [];
+            const parallel = (at: number, val: string, special: boolean) => {
+                const y = special && at <= t ? t + 26 : at - 9;
+                if (y < t + 23 || y > b || occupied.some(other => Math.abs(other - y) < 18)) return;
+                occupied.push(y);
+                text(val, l, y, special);
+            };
+            for (const { at, angle, name } of latitudes) {
+                const pole = Math.abs(angle) === 90;
+                if (pole || at >= safe.t && at <= safe.b)
+                    parallel(pole ? Math.min(b, at) : at, (pole && at <= t ? '↑ ' : pole && at > b ? '↓ ' : '') + label(angle, true, true) + ' ' + name, true);
+            }
+            if (!small) {
+                let right = l - 4;
+                for (const { at, angle } of cols) {
+                    if (at < l || at > r) continue;
+                    const value = label(angle, true, false, precision(s?.lon ?? 1)), w = c.measureText(value).width;
+                    if (at - w / 2 < right + 4 || at + w / 2 > r) continue;
+                    text(value, at - w / 2, t + 8);
+                    right = at + w / 2;
+                }
+                for (const { at, angle } of rows) {
+                    const name = !angle ? ' 赤道' : Math.abs(angle) === 90 ? ' 极点' : '';
+                    parallel(at, label(angle, true, true, precision(s?.lat ?? 1)) + name, false);
+                }
+                if (s && !cols.some(p => p.at >= l && p.at <= r)) {
+                    const center = (l + r) / 2, zero = v.x + ((s.screen ? 0 : Math.floor((center - v.x) / v.width)) + .5) * v.width;
+                    const lon = (center - zero) * 360 / v.width;
+                    const near = Math.max(-180, Math.min(180, Math.round(lon / s.lon) * s.lon));
+                    const towards = Math.abs(lon - near) < 180 - Math.abs(lon) ? near : Math.sign(lon) * 180;
+                    const direction = s.screen ? Math.round(lon / s.lon) * s.lon : towards;
+                    text((direction < lon ? '← ' : '→ ') + label(direction - Math.floor((direction+180)/360)*360, true), l, t + 8);
+                }
+                if (s && !rows.some(p => p.at >= t && p.at <= b)) {
+                    const lat = 90 - ((t + b) / 2 - v.y) * 180 / v.height;
+                    const near = Math.max(-Math.floor(90 / s.lat), Math.min(Math.floor(90 / s.lat), Math.round(lat / s.lat))) * s.lat;
+                    parallel((t + b) / 2, (near > lat ? '↑ ' : '↓ ') + label(near, true, true), false);
+                }
+            }
+            c.restore();
         }
-        c.setLineDash([]);
-        c.textAlign = 'center';
-        c.fillStyle = this.app.topic() === 'magic' ? '#d5e4fcaa' : 'rgba(60,80,100,.75)';
-        const ty = v.y + 3, by = v.y + H * s - 3;
-        if (ty > -10) {
-            c.textBaseline = 'top';
-            c.fillText('90°N 北极点（地图上边缘即极点）', this.vw / 2, ty);
+        return { options, step, label, describe, marks, paint };
+    })();
+    MP.coordinates = coordinatesMap;
+    interface GridMapSurface {
+        cv: HTMLCanvasElement;
+        view: { s: number; x: number; y: number };
+        vw: number; vh: number; W: number; H: number; dpr: number;
+        app: { aux: { grid: boolean; polar: boolean } };
+        d?: { cfg: { tilt: number } };
+        detail: { regionFade: number };
+        gridStep?: MapGridStep | undefined;
+        gridLayer?: { canvas: HTMLCanvasElement; observer: MutationObserver; sizing: ResizeObserver; key: string; bounds?: MapGridBounds };
+        drawGridLayer(): void;
+        focusBounds(): MapGridBounds;
+    }
+    MP.drawGridLayer = function (this: GridMapSurface) {
+        const aux = this.app.aux;
+        if (!this.d || !aux.grid && !aux.polar) {
+            this.gridLayer?.observer.disconnect();
+            this.gridLayer?.sizing.disconnect();
+            this.gridLayer?.canvas.remove();
+            delete this.gridLayer;
+            return;
         }
-        if (by < this.vh + 10) {
-            c.textBaseline = 'bottom';
-            c.fillText('90°S 南极点（地图下边缘即极点）', this.vw / 2, by);
+        // 网格是透明图层，不写入运动预览或地形缓存。只有开启后才分配画布。
+        if (!this.gridLayer) {
+            const canvas = document.createElement('canvas');
+            canvas.id = 'coordinateGrid';
+            canvas.setAttribute('aria-hidden', 'true');
+            canvas.style.cssText = 'position:absolute;inset:0;z-index:5;width:100%;height:100%;pointer-events:none';
+            this.cv.after(canvas);
+            const reposition = () => {
+                if (this.gridLayer) delete this.gridLayer.bounds;
+                this.drawGridLayer();
+            };
+            const observer = new MutationObserver(reposition), sizing = new ResizeObserver(reposition);
+            for (const panel of document.querySelectorAll(OCCLUDERS + ',#legend,#tlLegend,#tlTicker')) {
+                observer.observe(panel, { attributes: true, attributeFilter: ['hidden', 'class'] });
+                sizing.observe(panel);
+            }
+            observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-map-drawer', 'data-shell-mode'] });
+            this.gridLayer = { canvas, observer, sizing, key: '' };
         }
+        const { canvas } = this.gridLayer;
+        const { x, y, s } = this.view;
+        const v = { x, y, width: this.W * s, height: this.H * s, vw: this.vw, vh: this.vh };
+        if (!(v.width > 0 && v.height > 0 && v.vw > 0 && v.vh > 0)) return;
+        const spec = coordinatesMap.options;
+        const step = coordinatesMap.step(v, spec, spec.mode === 'auto' ? this.gridStep : undefined);
+        this.gridStep = spec.mode === 'auto' ? step : undefined;
+        if (canvas.width !== this.cv.width || canvas.height !== this.cv.height) delete this.gridLayer.bounds;
+        if (!this.gridLayer.bounds) {
+            const rect = this.focusBounds(), root = document.documentElement;
+            if (root.dataset['shellMode']) {
+                rect.t = Math.max(70, rect.t);
+                rect.b = Math.min(v.vh - 50, rect.b);
+                if (root.hasAttribute('data-map-drawer')) rect.l = Math.max(360, rect.l);
+            }
+            const cr = this.cv.getBoundingClientRect();
+            const legend = document.getElementById(G.Timeline?.on ? 'tlLegend' : 'legend')?.getBoundingClientRect();
+            if (legend?.height && legend.right - cr.left < v.vw - 160) rect.l = Math.max(rect.l, legend.right - cr.left + 8);
+            if (G.Timeline?.on) {
+                const ticker = document.getElementById('tlTicker')?.getBoundingClientRect();
+                if (ticker?.height) rect.b = Math.min(rect.b, ticker.top - cr.top - 8);
+            }
+            this.gridLayer.bounds = rect;
+        }
+        const safe = this.gridLayer.bounds;
+        const tilt = aux.polar ? this.d.cfg.tilt : null;
+        const local = this.detail.regionFade > 0;
+        const key = [x, y, v.width, v.height, this.cv.width, this.cv.height, this.dpr, safe.l, safe.t, safe.r, safe.b,
+            aux.grid, tilt, spec.mode, step.lon, step.lat, local].join('|');
+        if (key === this.gridLayer.key) return;
+        this.gridLayer.key = key;
+        if (canvas.width !== this.cv.width) canvas.width = this.cv.width;
+        if (canvas.height !== this.cv.height) canvas.height = this.cv.height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+        ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+        ctx.clearRect(0, 0, v.vw, v.vh);
+        coordinatesMap.paint(ctx, v, aux.grid ? step : null, tilt, safe);
+        const note = document.getElementById('gridStep');
+        if (note && aux.grid) note.textContent = coordinatesMap.describe(step) + (local ? ' · 实景沿用地表投影' : '');
     };
     MP.drawSymbols = function (this: any, ks: any, zr: any) {
         if (zr < 1.2)
@@ -866,7 +1053,7 @@
             }
         }
         // 自定义地图嵌字：与原生注记共用字体、描边与四级缩放体系，高优先级写入并让自动注记礼貌避让
-        if ((aux.names || app.tool === 'inscribe') && tab !== 'plates' && !terrainDraft && Array.isArray(app.customLabels) && app.customLabels.length) {
+        if (!app.hideMapNotes && (aux.names || app.tool === 'inscribe') && tab !== 'plates' && !terrainDraft && Array.isArray(app.customLabels) && app.customLabels.length) {
             for (const cl of app.customLabels) {
                 if (!cl || !cl.text || !Array.isArray(cl.pts) || !cl.pts.length)
                     continue;

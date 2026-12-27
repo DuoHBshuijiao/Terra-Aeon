@@ -34,7 +34,9 @@
         overlay.dataset.state = 'loading';
         heading.textContent = title;
         message.textContent = '正在准备地图，请稍候…';
-        actions.hidden = true;
+        actions.hidden = page !== 'globe';
+        actions.querySelector('[data-loading-retry]').hidden = true;
+        actions.querySelector('[data-loading-back]').textContent = page === 'globe' ? '返回平面地图' : '返回上一页';
         document.documentElement.dataset.mapLoading = 'loading';
         overlay.focus({ preventScroll: true });
     }
@@ -47,6 +49,7 @@
         heading.textContent = '地图未能载入';
         message.textContent = error?.message || String(error);
         actions.hidden = false;
+        actions.querySelector('[data-loading-retry]').hidden = false;
         document.documentElement.dataset.mapLoading = 'error';
         overlay.querySelector('[data-loading-retry]').focus();
     }
@@ -57,6 +60,14 @@
         return readyTask;
     }
     window.WorldAtlasMapLoading = { ready, fail };
+    if (page === 'globe' && parent !== window) {
+        let leftWhileFailed = false;
+        window.addEventListener('message', event => {
+            if (event.source !== parent || event.origin !== location.origin || event.data?.type !== 'globe-visibility') return;
+            if (event.data.visible && leftWhileFailed) location.reload();
+            leftWhileFailed = failed && !event.data.visible;
+        });
+    }
     show(page === 'globe' ? '正在载入球体地图' : '正在载入平面地图');
     overlay.querySelector('[data-loading-retry]').addEventListener('click', () => location.reload());
     overlay.querySelector('[data-loading-back]').addEventListener('click', () => {
@@ -67,7 +78,7 @@
         if (history.length > 1)
         history.back();
     else
-        location.assign(page === 'globe' ? 'index.html' : 'globe.html'); });
+        location.assign(page === 'globe' ? '../../' : 'globe.html'); });
     document.addEventListener('click', async (event) => {
         const link = event.target.closest('#globe-link,#atlas-link');
         if (!link || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || link.target === '_blank')

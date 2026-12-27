@@ -31,6 +31,11 @@
 #detailInfoToggle[aria-expanded=true] svg {transform:rotate(180deg)}
 #detailInfoToggle:disabled {cursor:wait;opacity:.48;}
 #detailBack {white-space:nowrap;}
+#detailNav #detailRetry {
+  min-height: 38px; padding: 0 13px; margin-left: 6px; border-radius: 20px;
+  color: var(--survey, #d6e6ff); background: var(--plate, #14171b); box-shadow: var(--lift, 0 4px 12px #0003);
+}
+#detailNav #detailNow small { font-size: 13px; font-variant-numeric: tabular-nums; }
 #detailContent {overflow:auto;overscroll-behavior:contain;min-height:0;line-height:1.65;padding:0 18px 18px;scrollbar-width:thin;scrollbar-color:#555c62 transparent;overflow-wrap:anywhere;user-select:text;}
 #detailContent :is(p,dl,ul) {margin:0}
 #detailContent .di-section {margin-top:14px;}

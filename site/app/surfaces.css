@@ -1,0 +1,68 @@
+/* Shared surfaces for the world picker, workspace and embedded map. */
+html:root {
+    --panel-radius: 20px;
+    --tool-radius: 14px;
+    --control-radius: 12px;
+    --toolbar-radius: 28px;
+    --hit: 36px;
+    --ui-gap: 14px;
+    color-scheme: dark;
+    --ground: #20252c;
+    --plate: #2c323b;
+    --plate-2: #343d48;
+    --plate-3: #404b58;
+    --ink: #e1e6ee;
+    --ink-2: #cbd3df;
+    --ink-3: #b8c3d1;
+    --line: #414b57;
+    --edge: #576475;
+    --survey: #a3c9ff;
+    --chrono: #b8c4ff;
+    --build: #86d6c2;
+    --on-mode: #113456;
+    --tint: #27486c;
+    --lift: 0 2px 6px #09152738, 0 6px 18px #09152718;
+}
+html:root[data-theme="light"] {
+    color-scheme: light;
+    --ground: #f3f6fb;
+    --plate: #ffffff;
+    --plate-2: #edf2f8;
+    --plate-3: #e4ebf4;
+    --ink: #263343;
+    --ink-2: #425368;
+    --ink-3: #526275;
+    --line: #e0e6ee;
+    --edge: #c4cedb;
+    --survey: #175fb8;
+    --chrono: #505bb0;
+    --build: #116e61;
+    --on-mode: #fff;
+    --tint: #d8e9ff;
+    --lift: 0 2px 5px #192f501c, 0 5px 16px #192f5014;
+}
+html:root[data-theme] {
+    --sans: "Atlas Hei", "Noto Sans SC", "Source Han Sans SC", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+    --mono: var(--sans);
+    --rule: var(--line);
+    --rule-2: var(--edge);
+    --on-blue: var(--on-mode);
+    --coal: var(--plate);
+    --console: var(--plate);
+    --raised: var(--plate-3);
+    --inset: var(--ground);
+    --soft-rule: var(--line);
+    --type: var(--ink);
+    --secondary: var(--ink-2);
+    --muted: var(--ink-3);
+    --signal-dark: var(--on-mode);
+    --selected: var(--tint);
+    --chrono-text: var(--chrono);
+    --shadow: var(--lift);
+    --grain: none;
+    --screen: none;
+    accent-color: var(--survey);
+    caret-color: var(--survey);
+    scrollbar-color: var(--edge) transparent;
+}
+::selection { background: var(--tint); color: var(--ink); }

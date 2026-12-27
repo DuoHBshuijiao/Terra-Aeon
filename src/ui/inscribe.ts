@@ -209,8 +209,8 @@
             (ae as any).blur();
     }
 
-    function isTypingTarget(el: any): boolean {
-        if (!el)
+    function isTypingTarget(el: Element | null): boolean {
+        if (!(el instanceof HTMLElement))
             return false;
         const tag = el.tagName;
         return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || !!el.isContentEditable;
@@ -327,7 +327,7 @@
         if (!c)
             return;
         const curLv = host.map.level ? host.map.level() : 0;
-        const targetLv = curLv >= cl.minLv && curLv <= cl.maxLv ? curLv : cl.minLv;
+        const targetLv = clamp(curLv, cl.minLv, cl.maxLv);
         host.map.flyTo(c[0], c[1], LEVELS[targetLv].fly);
     }
 
@@ -565,7 +565,7 @@
                     </div>
                 </div>
                 <div class="ins-item-act">
-                    <button type="button" class="chip" data-ins-go="${esc(it.id)}" title="飞往此地名并编辑">定位</button>
+                    <button type="button" class="chip" data-ins-go="${esc(it.id)}" title="自动切换到可见比例并编辑">${visibleNow ? '定位' : '缩放定位'}</button>
                     <button type="button" class="chip" data-ins-dup="${esc(it.id)}" title="复制样式与位置">复制</button>
                     <button type="button" class="chip danger" data-ins-del="${esc(it.id)}" title="删除">×</button>
                 </div>
@@ -583,7 +583,7 @@
         const visCount = items.filter(it => lv >= it.minLv && lv <= it.maxLv).length;
         const levelHint = `${LEVELS[lv].name} (${zr.toFixed(1)}×)`;
 
-        let h = `<div class="ins-head"><h4>地图嵌字</h4><span class="ins-lv" id="insZoomBadge">当前：${levelHint}</span></div>`;
+        let h = `<div class="ins-head"><h4>沿线排字</h4><span class="ins-lv" id="insZoomBadge" data-level="${lv}">当前：${levelHint}</span></div>`;
         h += `<div class="ins-tabs" role="tablist">
             <button type="button" class="ins-tab${panelTab === 'edit' ? ' on' : ''}" data-ins-tab="edit" role="tab">编辑</button>
             <button type="button" class="ins-tab${panelTab === 'list' ? ' on' : ''}" data-ins-tab="list" role="tab">清单 <em>${items.length}</em></button>
@@ -613,13 +613,14 @@
             <button type="button" class="chip primary" data-ins="new">＋ 新建嵌字</button>
             <button type="button" class="chip" data-ins="undo"${undoStack.length ? '' : ' disabled'} title="撤销 (Ctrl+Z)">撤销</button>
             <button type="button" class="chip" data-ins="redo"${redoStack.length ? '' : ' disabled'} title="重做 (Ctrl+Shift+Z)">重做</button>
-            ${cur ? `<button type="button" class="chip danger" data-ins="delCur" title="删除当前嵌字 (Delete)">删除</button><button type="button" class="chip" data-ins="done">完成</button>` : ''}
+            ${cur ? `<button type="button" class="chip danger" data-ins="delCur" title="删除选中的控制点或嵌字 (Delete)">删除</button><button type="button" class="chip primary" data-ins="done">完成排字</button>` : ''}
         </div>`;
 
         if (cur) {
             const outOfTier = lv < cur.minLv || lv > cur.maxLv;
             const curveText = cur.pts.length <= 1 ? '单点排布（再点地图即延展成线）' : cur.pts.length === 2 ? '2 点直线（再点或拖中点变曲线）' : `平滑曲线 · ${cur.pts.length} 个控制点`;
             h += `<div class="ins-editor">
+                <p class="ins-tip">已落 ${cur.pts.length} 点 · 再点地图延长，点「完成排字」结束。<br>可见范围 · ${tierLabel(cur.minLv, cur.maxLv)} <span class="ins-warn" id="insHiddenHint" ${outOfTier ? '' : 'hidden'}>当前仅预览</span></p>
                 <div class="ins-field">
                     <input type="text" id="insText" data-ins-prop="text" maxlength="120" placeholder="输入嵌入地图的地名或注记（回车确认）…" value="${esc(cur.text)}">
                 </div>
@@ -641,7 +642,6 @@
                         <button type="button" class="chip${cur.minLv === 3 && cur.maxLv === 3 ? ' on' : ''}" data-ins-range="3-3">仅详图</button>
                         <button type="button" class="chip${cur.minLv === 0 && cur.maxLv === 1 ? ' on' : ''}" data-ins-range="0-1">全图–区域</button>
                     </div>
-                    ${outOfTier ? `<p class="ins-warn">当前缩放为「${LEVELS[lv].name}」，此字设在「${tierLabel(cur.minLv, cur.maxLv)}」显示（编辑中以半透明预览）。</p>` : ''}
                 </div>
                 <div class="ins-sec">
                     <span class="ins-lbl">曲线排布 <small>${curveText}</small></span>
@@ -673,7 +673,7 @@
             </div>`;
         }
         else {
-            h += `<p class="ins-tip">点击地图任意位置即可嵌入文字；连续点击多个点，文字会自动沿平滑曲线排布，与原生图名融为一体。支持 Ctrl+Z 撤销、Delete 删除。</p>`;
+            h += `<p class="ins-tip">点地图放置单个地名，连续点选可沿线排字。点击「完成排字」结束。缩放后找不到文字时，在清单中点「缩放定位」。</p>`;
             if (items.length) {
                 h += `<div class="ins-list-head"><span>已嵌入 ${items.length} 处文字</span><button type="button" class="ins-link-btn" data-ins-tab="list">查看完整清单 →</button></div>`;
                 h += renderItemsHtml(items, cur, lv, true);
@@ -697,8 +697,11 @@
         const zr = host.map.zoomRel ? host.map.zoomRel() : 1;
         badge.textContent = `当前：${LEVELS[lv].name} (${zr.toFixed(1)}×)`;
         const card = document.getElementById('toolCard');
-        if (card) {
-            card.querySelectorAll('.ins-tier').forEach((b: any) => b.classList.toggle('now', +b.dataset.insLv === lv));
+        if (card && badge.dataset['level'] !== String(lv)) {
+            badge.dataset['level'] = String(lv);
+            card.querySelectorAll<HTMLElement>('.ins-tier').forEach(b => b.classList.toggle('now', Number(b.dataset['insLv']) === lv));
+            const cur = active(), warning = card.querySelector<HTMLElement>('#insHiddenHint');
+            if (warning && cur) warning.hidden = lv >= cur.minLv && lv <= cur.maxLv;
             if (panelTab === 'list')
                 renderCard(card, false);
         }
@@ -936,7 +939,7 @@
     }
 
     function handleShortcut(op: string): boolean {
-        if (!host || host.app.tool !== 'inscribe' || !host.app.data)
+        if (!host || host.app.tool !== 'inscribe' || !host.app.data || isTypingTarget(document.activeElement))
             return false;
         if (op === 'undo')
             return undo();
@@ -947,20 +950,20 @@
         return false;
     }
 
-    function handleKeyDown(e: any): void {
+    function handleKeyDown(e: KeyboardEvent): void {
         if (!host || host.app.tool !== 'inscribe' || !host.app.data || e.isComposing)
             return;
         const ae = document.activeElement;
-        if (ae && ae.id === 'insText') {
+        if (ae instanceof HTMLInputElement && ae.id === 'insText') {
             if (e.key === 'Enter') {
                 e.preventDefault();
-                (ae as any).blur();
+                ae.blur();
                 return;
             }
             if (e.key === 'Escape') {
                 e.preventDefault();
                 e.stopPropagation();
-                (ae as any).blur();
+                ae.blur();
                 return;
             }
         }

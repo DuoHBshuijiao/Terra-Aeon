@@ -123,25 +123,90 @@ async function start(data) {
   const material = new THREE.MeshBasicMaterial(), planet = new THREE.Mesh(new THREE.SphereGeometry(1, 256, 128), material); scene.add(planet);
   naturalSurface = createNaturalSurface({ payload, draw, maxTextureSize: renderer.capabilities.maxTextureSize });
   const globePoint = (lon, lat) => { const a = lat * Math.PI / 180, o = lon * Math.PI / 180; return new THREE.Vector3(Math.cos(a) * Math.cos(o), Math.sin(a), -Math.cos(a) * Math.sin(o)); };
-  const gp = []; for (let la = -60; la <= 60; la += 30) for (let lo = -180; lo < 180; lo += 2) gp.push(globePoint(lo, la).multiplyScalar(1.001), globePoint(lo + 2, la).multiplyScalar(1.001));
-  for (let lo = -180; lo < 180; lo += 30) for (let la = -90; la < 90; la += 2) gp.push(globePoint(lo, la).multiplyScalar(1.001), globePoint(lo, la + 2).multiplyScalar(1.001));
-  const graticule = new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(gp), new THREE.LineBasicMaterial({ color: 0x34495a, transparent: true, opacity: 0.3 })); graticule.visible = false; scene.add(graticule);
+  const gridToggle = document.getElementById('globe-graticule');
+  // 太阳方向随演示时间变化。每个顶点按当地昼夜取色，避免在 CPU 上逐帧重建经纬网。
+  const gridMaterial = new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false,
+    uniforms: { sunlight: { value: new THREE.Vector3(1,0,0) }, dayNight: { value: 1 } },
+    vertexShader: `
+      uniform vec3 sunlight;
+      uniform float dayNight;
+      varying float day;
+      void main() {
+        vec3 surface = (modelMatrix * vec4(position, 1.)).xyz;
+        day = mix(1., smoothstep(-0.15, 0.3, dot(normalize(surface), normalize(sunlight))), dayNight);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.);
+      }`,
+    fragmentShader: `
+      varying float day;
+      void main() {
+        gl_FragColor = mix(vec4(.33,.62,.94,.72), vec4(.018,.045,.105,.57), day);
+        #include <colorspace_fragment>
+      }`
+  });
+  const graticule = new THREE.LineSegments(new THREE.BufferGeometry(), gridMaterial);
+  scene.add(graticule);
+  let lastSteps = '';
+  function syncGrid() {
+    let m;
+    try { m = window.parent.app?.map; } catch (_) { /* 独立页使用球面默认值 */ }
+    const width = m?.W * m?.view?.s, height = m?.H * m?.view?.s;
+    const source = width > 0 && height > 0 && m?.coordinates;
+    const step = source ? source.step({ width, height }, source.options, m.gridStep) : { lon: 30, lat: 30 };
+    // 沿用进入球体时的角距；近景地表可小到角秒，球体整球网格下限为 1°。
+    const lon = Math.max(1, step.lon), lat = Math.max(1, step.lat);
+    const key = lon + '/' + lat;
+    gridToggle.checked = graticule.visible = !!m?.app?.aux?.grid;
+    if (key === lastSteps) return;
+    lastSteps = key;
+    const gp = [];
+    const band = Math.ceil(90 / lat) - 1, meridian = Math.ceil(180 / lon) - 1;
+    for (let i = -band; i <= band; i++) {
+      for (let lo = -180; lo < 180; lo += 2) gp.push(globePoint(lo, i * lat).multiplyScalar(1.001), globePoint(lo + 2, i * lat).multiplyScalar(1.001));
+    }
+    for (let i = -meridian - 1; i <= meridian; i++) {
+      const lo = i < -meridian ? -180 : i * lon;
+      for (let la = -90; la < 90; la += 2) gp.push(globePoint(lo, la).multiplyScalar(1.001), globePoint(lo, la + 2).multiplyScalar(1.001));
+    }
+    graticule.geometry.dispose();
+    graticule.geometry = new THREE.BufferGeometry().setFromPoints(gp);
+    const note = document.getElementById('globe-grid-step');
+    if (note) note.textContent = (source ? source.describe({ lon, lat }) : '球面角距 30°') +
+      (lon !== step.lon || lat !== step.lat ? ' · 球面最小 1°' : '') + ' · 仅球面，近看更清楚';
+  }
+  syncGrid();
   // 地名（首都与国家），只显示面向镜头的一侧
   const labelLayer = document.createElement('div'); labelLayer.id = 'globe-place-labels'; mount.appendChild(labelLayer);
+  const overview = document.createElement('span');
+  overview.className = 'place state';
+  overview.textContent = data.name;
+  labelLayer.append(overview);
+  const focusSelect = document.getElementById('globe-focus');
+  const daylight = document.getElementById('globe-day-night');
   let globeMagic = null;
   const places = (data.places || []).map(p => { const el = document.createElement('span'); el.className = 'place ' + p.kind; el.textContent = p.name; labelLayer.appendChild(el); return { ...p, el, v: globePoint(p.lon, p.lat) }; });
   const tmp = new THREE.Vector3(), camDir = new THREE.Vector3();
   function updatePlaces() {
     if (mount.classList.contains('globe-labels-hidden')) { labelLayer.hidden = true; return; } labelLayer.hidden = false;
     planet.updateWorldMatrix(true, false); const w = mount.clientWidth, h = mount.clientHeight, dist = camera.position.length();
+    const px = h / (Math.tan(camera.fov * Math.PI / 360) * Math.sqrt(Math.max(.001, dist * dist - 1)));
+    if (focusSelect.value !== 'world' || px < 270) {
+      for (const p of places) p.el.style.display = 'none';
+      tmp.set(0,0,0).project(camera);
+      overview.style.display = focusSelect.value === 'system' || Math.abs(tmp.x) > 1 || Math.abs(tmp.y) > 1 ? 'none' : '';
+      overview.style.transform = `translate(${(tmp.x + 1) * w / 2}px,${(1 - tmp.y) * h / 2}px) translate(-50%,-50%)`;
+      return;
+    }
+    overview.style.display = 'none';
     const boxes = [];
     for (const p of places) {
       tmp.copy(p.v).applyMatrix4(planet.matrixWorld); camDir.copy(camera.position).sub(tmp);
       const facing = tmp.dot(camDir.normalize());
-      const show = facing > 0.25 && (p.kind === 'state' || dist < 2.6 || p.major) && (!globeMagic || globeMagic.visible(p, dist));
+      const show = facing > 0.25 && (p.kind === 'state' || dist < 2.6 || (p.major && px > 460)) && (!globeMagic || globeMagic.visible(p, dist));
       if (!show) { p.el.style.display = 'none'; continue; }
       tmp.project(camera); const x = (tmp.x + 1) / 2 * w, y = (1 - tmp.y) / 2 * h + (p.kind === 'wind' ? 17 : p.kind === 'realm' ? 27 : 0);
-      const bw = p.name.length * (p.kind === 'state' ? 14 : 12) + 12, bh = 18;
+      const bw = p.name.length * (p.kind === 'state' ? 14 : 12) + 18, bh = 23;
+      if (x < bw / 2 || x > w - bw / 2 || y < bh / 2 || y > h - bh / 2 || boxes.length > px / 26) { p.el.style.display = 'none'; continue; }
       if (boxes.some(b => x - bw / 2 < b[2] && x + bw / 2 > b[0] && y - bh / 2 < b[3] && y + bh / 2 > b[1])) { p.el.style.display = 'none'; continue; }
       boxes.push([x - bw / 2, y - bh / 2, x + bw / 2, y + bh / 2]);
       p.el.style.display = ''; p.el.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px) translate(-50%,-50%)`; p.el.style.opacity = Math.min(1, (facing - 0.25) * 4).toFixed(2);
@@ -156,6 +221,10 @@ async function start(data) {
       rafId = 0;
       if (!hostVisible || document.hidden || contextLost || disposed) return;
       celestial?.prepareFrame();
+      if (celestial && graticule.visible) {
+        gridMaterial.uniforms.sunlight.value.copy(celestial.starPosition);
+        gridMaterial.uniforms.dayNight.value = daylight.checked ? 1 : 0;
+      }
       renderer.render(scene, camera);
       celestial?.updateLabels();
       updatePlaces();
@@ -167,6 +236,17 @@ async function start(data) {
   if (celestial) {
     celestial.spin.add(graticule);
     if (!hostVisible) celestial.setHostVisible?.(false);
+  }
+  function frameMapCenter() {
+    let m;
+    try { m = window.parent.app?.map; } catch (_) { return; }
+    if (!m?.W || !m.H || !celestial) return;
+    const [x,y] = m.toGrid(m.vw / 2, m.vh / 2);
+    if (!Number.isFinite(x + y)) return;
+    if (focusSelect.value !== 'world') celestial.resetCamera();
+    planet.updateWorldMatrix(true, false);
+    const direction = globePoint(x / m.W * 360 - 180, THREE.MathUtils.clamp(90 - y / m.H * 180, -89.99, 89.99));
+    celestial.frameCamera(direction.transformDirection(planet.matrixWorld));
   }
   const themeTextures = new Map();
   let loadEpoch = 0;
@@ -190,12 +270,15 @@ async function start(data) {
   document.addEventListener('visibilitychange', draw);
   const onHostVisibility = e => {
     if (!isTrustedParent(e) || !e.data || e.data.type !== 'globe-visibility') return;
+    const returning = !hostVisible && e.data.visible;
     hostVisible = Boolean(e.data.visible);
     celestial?.setHostVisible?.(hostVisible && !contextLost);
     if (!hostVisible) {
       if (rafId) { cancelAnimationFrame(rafId); rafId = 0; queued = false; }
     } else if (!contextLost) {
+      syncGrid();
       resize();
+      if (returning) frameMapCenter();
       draw();
     }
   };
@@ -249,7 +332,7 @@ async function start(data) {
   window.removeEventListener('pagehide', earlyDispose);
   window.addEventListener('pagehide', disposeGlobe);
   themeSelect.addEventListener('change', e => selectTheme(e.target.value).catch(err => status.textContent = '纹理加载失败：' + err.message));
-  document.getElementById('globe-graticule').addEventListener('change', e => { graticule.visible = e.target.checked; draw(); });
+  gridToggle.addEventListener('change', e => { graticule.visible = e.target.checked; draw(); });
   const cloudControl = document.getElementById('globe-clouds');
   cloudControl.addEventListener('change', () => { celestial?.setTheme(themeSelect.value); draw(); });
   themeSelect.addEventListener('change', () => { cloudControl.parentElement.hidden = themeSelect.value !== 'terrain'; });
@@ -262,9 +345,10 @@ async function start(data) {
     const b = renderer.domElement.getBoundingClientRect(); ray.setFromCamera(new THREE.Vector2((e.clientX - b.left) / b.width * 2 - 1, 1 - (e.clientY - b.top) / b.height * 2), camera);
     const hit = ray.intersectObject(planet)[0]; if (hit) { const la = hit.uv.y * 180 - 90, lo = hit.uv.x * 360 - 180; globeMagic?.pick(lo, la); coords.textContent = `${Math.abs(la).toFixed(2)}° ${la >= 0 ? 'N' : 'S'} · ${Math.abs(lo).toFixed(2)}° ${lo >= 0 ? 'E' : 'W'}`; }
   });
-  document.getElementById('globe-reset').addEventListener('click', () => { if (celestial) celestial.resetCamera(); });
+  document.getElementById('globe-reset').addEventListener('click', () => { celestial?.resetCamera(); frameMapCenter(); });
   resize();
   await selectTheme('terrain');
+  frameMapCenter();
   if (data.magic) globeMagic = window.mountGlobeMagic({ world: data, places, planet, camera, controls, sky: celestial, draw, textures: themeTextures });
   window.WorldAtlasMapLoading?.ready();
   parent.postMessage({ type: 'globe-ready' }, TARGET_ORIGIN);

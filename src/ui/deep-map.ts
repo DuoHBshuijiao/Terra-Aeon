@@ -1,5 +1,6 @@
 /* 各层沿用地图镜头。栅格只表示本层地质，城址、道路与国界均读取本层推演。 */
 interface DeepMapScope {
+    Evidence?: { readonly isOpen: boolean; toggle(open: boolean): void };
     Timeline: any;
     DeepRelief: any;
     City: any;
@@ -30,6 +31,24 @@ interface DeepMapScope {
     let app: any,kind: any=null,layer: any=null,year=0,mode='land',topic='terrain',active=-1,token=0,inHistory=false;
     let point: any,relief: any,political: any,record: any,chains: any,borders: any,events: any,frames: any,marks: any,frame=-1,selected=-1;
     const store=new Map(), labels: any=[];
+    interface SavedLayer {
+        view: { s: number; x: number; y: number };
+        mode: string;
+        topic: string;
+        year: number;
+        filter: string;
+    }
+    const previous = new Map<string, SavedLayer>();
+    function remember(): void {
+        if (!kind || !layer) return;
+        const {s,x,y} = app.map.view;
+        previous.set(kind, { view:{s,x,y}, mode, topic, year, filter:inHistory && events ? $('deep-filter').value : '' });
+        const button = bar.querySelector('[data-value="' + kind + '"]');
+        if (button) {
+            button.textContent = '返回' + keys[kind];
+            button.title = '恢复上次的' + keys[kind] + '视野、专题与对照方式';
+        }
+    }
     const opaque=()=>!!layer && mode!=='split' && mode!=='lens';
     let lastView='',painted='',settle=0,lensFrame=0;
     function syncSurface(){
@@ -105,6 +124,7 @@ interface DeepMapScope {
         app.map.draw();
     }
     function surface(){
+        remember();
         ++token; pendingLayer=null; note.hidden=true;
         if(!kind){
             for(const b of bar.children)b.setAttribute('aria-pressed',b.dataset.value==='surface');
@@ -124,13 +144,13 @@ interface DeepMapScope {
     }
     function reset(a: any){
         surface();
-        app=a; store.clear();
+        app=a; store.clear(); previous.clear();
         const m=a.data.cfg.magic;
         bar.hidden=!(m?.enabled && (m.cave||m.seabed));
         if(!bar.hidden)buttons(bar,Object.fromEntries(Object.entries(keys).filter(([k])=>k==='surface'||m[k])),'surface');
     }
     let pendingLayer: any=null;
-    async function open(k: any){
+    async function open(k: string): Promise<void> {
         if(k==='surface')return surface();
         if(!app.data.cfg.magic?.[k] || k===pendingLayer)return;
         if(k===kind) {
@@ -140,6 +160,7 @@ interface DeepMapScope {
             }
             return;
         }
+        remember();
         pendingLayer=k;
         card.hidden=true;
         const seq=++token;
@@ -151,7 +172,17 @@ interface DeepMapScope {
             if(seq!==token)return;
             pendingLayer=null;
             store.set(k,data);
-            if(!layer){
+            app.pauseMapInput?.();
+            if (G.Evidence?.isOpen) G.Evidence.toggle(false);
+            const saved = previous.get(k);
+            const button = bar.querySelector('[data-value="' + k + '"]');
+            if (button) { button.textContent = keys[k]; button.title = keys[k]; }
+            if (saved) {
+                topic = saved.topic;
+                mode = saved.mode;
+                Object.assign(app.map.view, saved.view);
+                app.map.clamp();
+            } else if(!layer){
                 mode='land';
                 topic=Object.hasOwn(topics,app.topic())?app.topic():'terrain';
             }
@@ -166,12 +197,21 @@ interface DeepMapScope {
             canvas.hidden=modes.hidden=false;
             app.onHover(null);
             syncSurface();
-            if(G.Timeline.on)G.Timeline.syncAtlas();
+            if (G.Timeline.on) {
+                G.Timeline.syncAtlas();
+                if (saved) {
+                    G.Timeline.setYear(saved.year, true);
+                    if (events && saved.filter) {
+                        $('deep-filter').value = saved.filter;
+                        $('deep-filter').onchange();
+                    }
+                }
+            }
             refresh();
-        }catch (e: any){
+        }catch (e: unknown){
             if(seq!==token)return;
             surface(); note.hidden=false;
-            note.textContent='地图载入失败 · '+e.message;
+            note.textContent='地图载入失败 · '+(e instanceof Error ? e.message : String(e));
         }
     }
     function atDate(t: any,date=year){

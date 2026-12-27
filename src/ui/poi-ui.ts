@@ -1,5 +1,6 @@
 /* 兴趣点资料、榜单和图例。地表地图中的地点由实景介绍面板展示。 */
 interface PoiUiScope {
+    Timeline?: {pause: () => void};
     HistoryDate: any;
     City: any;
     DataWorks: any;
@@ -15,7 +16,7 @@ interface PoiUiScope {
     'use strict';
     const esc = (x: any) => String(x ?? '').replace(/[&<>"]/g, (c: string) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' } as Record<string, string>)[c]);
 
-    const STATE_LABEL: any = {
+    const STATE_LABEL: Record<string, string> = {
         whole: '完好传世', hurt: '历劫残损', convert: '改作他用', unfinished: '中途未竟',
         ruin: '沧桑废墟', lost: '传说旧址', build: '兴建之中',
         active: '通畅使用', decay: '岁久失修', breach: '决口受损', abandoned: '久废遗段', superseded: '并入新工程', planned: '尚未开工'
@@ -33,8 +34,7 @@ interface PoiUiScope {
         escBound = true;
         document.addEventListener('keydown', e => {
             if (e.key !== 'Escape' || document.querySelector('.name-editor')) return;
-            const wl = document.getElementById('wonderListsModal');
-            if (wl && !wl.hidden) { wl.hidden = true; return; }
+            if (document.querySelector('#wonderListsModal[open]')) return;
             if (cardEl && !cardEl.hidden) closeCard();
         });
     }
@@ -323,23 +323,40 @@ interface PoiUiScope {
         el.querySelector('#poiPin').onclick = () => pinToMap(app, dispName, proto.name, nat.x, nat.y);
     }
 
-    // 4. 世界奇观榜暗黑精密控制台弹窗（点击直接进入奇观实景）
-    function openWonderLists(app: any, initialId: any) {
+    // 保留榜单本身；实景退出后恢复原届次、焦点和滚动行。
+    let returnWonder: { world: object; mode: 'detail' | 'town'; restore: (reopen:boolean) => void } | null = null;
+    function resumeWonder(world: object | null, mode: 'detail' | 'town') {
+        if (returnWonder?.mode !== mode) return;
+        const prior = returnWonder;
+        returnWonder = null;
+        prior.restore(prior.world === world);
+    }
+    function clearWonder() {
+        returnWonder?.restore(false);
+        returnWonder = null;
+        const wrap = document.querySelector<HTMLDialogElement>('#wonderListsModal');
+        wrap?.close();
+        wrap?.replaceChildren();
+    }
+    function openWonderLists(app: any, initialId?: string) {
         if (!app || !app.data) return;
         bindEsc();
         const d = app.data, lists = d.wonderLists || [];
-        if (!lists.length) {
-            app.toast && app.toast('本世界暂未形成世界奇观榜');
-            return;
-        }
-        let wrap: any = document.getElementById('wonderListsModal');
-        if (!wrap) {
-            wrap = document.createElement('div');
+        G.Timeline?.pause();
+        const wrap = document.querySelector<HTMLDialogElement>('#wonderListsModal') || document.createElement('dialog');
+        if (!wrap.isConnected) {
             wrap.id = 'wonderListsModal';
-            wrap.className = 'overlay';
-            wrap.style.cssText = 'position:fixed;inset:0;z-index:75;display:grid;place-items:center;';
-            wrap.addEventListener('click', (e: any) => { if (e.target === wrap) wrap.hidden = true; });
+            wrap.setAttribute('aria-labelledby','wlistHeading');
+            wrap.addEventListener('click', e => { if (e.target === wrap) wrap.close(); });
+            wrap.addEventListener('keydown', e => { if (e.key === 'Escape') e.stopPropagation(); });
             document.body.appendChild(wrap);
+        }
+        if (!lists.length) {
+            wrap.innerHTML = '<section class="wlist-modal"><header class="wlist-head"><h3 id="wlistHeading">世界奇观榜</h3><button class="poi-close" aria-label="关闭">×</button></header><p class="wlist-sub">' +
+                (d.wonders?.length ? '这个世界已有奇观，尚无历届评定记录。' : '这个世界尚无已记录的奇观，暂无排名。') + '</p></section>';
+            wrap.querySelector('button')!.onclick = () => wrap.close();
+            wrap.showModal();
+            return;
         }
         let activeIdx = Math.max(0, lists.findIndex((x: any) => x.id === initialId));
         function render() {
@@ -347,37 +364,69 @@ interface PoiUiScope {
             const tabs = lists.map((l: any, i: any) => `<button class="${i === activeIdx ? 'on' : ''}" data-wl-tab="${i}">${esc(l.era)} · ${esc(G.HistoryDate.shortLabel(l.year))}</button>`).join('');
             const rows = (cur.items || []).map((it: any, idx: any) => {
                 const w = (d.wonders || []).find((x: any) => x.id === it.id);
-                const nowKey = w ? w.now : it.stateNow;
-                const nowStr = STATE_LABEL[nowKey] || '存世';
-                const baseName = (G.DataWonders && G.DataWonders.BASES[it.base] && G.DataWonders.BASES[it.base].name) || it.base;
-                return `<div class="wlist-row" data-wl-go="${esc(it.id)}">
+                const nowKey = w?.now || it.stateNow;
+                const nowStr = STATE_LABEL[nowKey] || '现状不详';
+                const baseName = G.DataWonders?.BASES[it.base]?.name || it.base;
+                const place = w && d.cities?.[w.city];
+                const country = place && d.countries?.[place.country]?.name;
+                const action = !w || nowKey==='lost' ? '无可进入实景' :
+                    ['ruin','unfinished'].includes(nowKey) ? '查看遗址' : '查看实景';
+                const facts = [baseName, w?.builder?.country && w.builder.country+'营造',
+                    Number.isFinite(w?.start) && G.HistoryDate.label(w.start)+'始建',
+                    country && '今属'+country].filter(Boolean).join(' · ');
+                return `<button type="button" class="wlist-row" data-wl-go="${esc(it.id)}" ${w && nowKey!=='lost'?'':'disabled'}>
                     <span class="wlist-rank">${idx + 1}</span>
-                    <div class="wlist-meta">
+                    <span class="wlist-meta">
                         <b>${esc(app.nameOf ? app.nameOf('wonder:' + it.id, it.name) : it.name)}</b>
-                        <small>${esc(baseName)} · 今日：${esc(nowStr)}</small>
-                    </div>
-                    <span class="poi-tag state-${esc(nowKey)}">${esc(nowStr)}</span>
-                </div>`;
+                        <small>${esc(facts)}</small>
+                        <small>评定时 ${esc(STATE_LABEL[it.stateThen] || '不详')} · 今日 ${esc(nowStr)}</small>
+                    </span>
+                    <span class="wlist-open">${action}</span>
+                </button>`;
             }).join('');
             wrap.innerHTML = `<div class="wlist-modal">
                 <div class="wlist-head">
-                    <h3>${esc(cur.title)}</h3>
+                    <h3 id="wlistHeading">${esc(cur.title)}</h3>
                     <button class="poi-close" style="position:static" id="wlistX" title="关闭">×</button>
                 </div>
                 <p class="wlist-sub">${cur.globalView ? '远洋航海贯通新旧大陆后编纂的环球名录。' : '远洋接触前由当世旧大陆史官所录，视野未及新大陆。'}</p>
-                <div class="wlist-tabs">${tabs}</div>
+                <div class="wlist-tabs">${tabs}</div><p class="wlist-sub">按评定当年排名，实景展示当代状况。</p>
                 <div>${rows}</div>
             </div>`;
-            wrap.hidden = false;
-            wrap.querySelector('#wlistX').onclick = () => { wrap.hidden = true; };
-            wrap.querySelectorAll('[data-wl-tab]').forEach((b: any) => b.onclick = () => { activeIdx = +b.dataset.wlTab; render(); });
-            wrap.querySelectorAll('[data-wl-go]').forEach((r: any) => r.onclick = () => {
-                const target = (d.wonders || []).find((x: any) => x.id === r.dataset.wlGo);
-                if (target) {
-                    wrap.hidden = true;
-                    if(!app.map.detail.supported)app.map.flyTo(target.x,target.y,7.5);
-                    openWonder(app, target);
+            wrap.showModal();
+            wrap.querySelector<HTMLElement>('#wlistX')!.onclick = () => wrap.close();
+            wrap.querySelectorAll<HTMLButtonElement>('[data-wl-tab]').forEach(b => b.onclick = () => {
+                activeIdx = Number(b.dataset['wlTab']);
+                render();
+                wrap.querySelector<HTMLButtonElement>('.wlist-tabs .on')?.focus({preventScroll:true});
+                wrap.querySelector('.wlist-modal')!.scrollTop = 0;
+            });
+            wrap.querySelectorAll<HTMLButtonElement>('[data-wl-go]').forEach((r, index) => r.onclick = () => {
+                const target = d.wonders?.find((x: { id: string }) => x.id === r.dataset['wlGo']);
+                if (!target || app.data !== d) return;
+                const panel = wrap.querySelector<HTMLElement>('.wlist-modal')!;
+                const scroll = panel.scrollTop;
+                wrap.close();
+                openWonder(app, target);
+                const mode = G['TownView']?.isOpen ? 'town' : 'detail';
+                const back = document.querySelector<HTMLButtonElement>(mode === 'town' ? '#townBox .town-x' : '#detailBack');
+                const label = '返回榜单 · 第 ' + (index + 1) + ' 名';
+                if (back) {
+                    back.title = label + '（Esc）';
+                    if (mode === 'detail') back.textContent = label;
+                    else back.setAttribute('data-wl-return', label);
                 }
+                returnWonder = { world:d, mode, restore(reopen:boolean) {
+                    if (back) {
+                        back.removeAttribute('data-wl-return');
+                        back.title = mode === 'town' ? '关闭（Esc）' : '缩回世界地图 (Esc)';
+                        if (mode === 'detail') back.textContent = '返回地图';
+                    }
+                    if (!reopen || !r.isConnected || d!==app.data) return;
+                    wrap.showModal();
+                    panel.scrollTop = scroll;
+                    r.focus({preventScroll:true});
+                }};
             });
         }
         render();
@@ -401,7 +450,7 @@ interface PoiUiScope {
             <button class="poi-seg-btn${pf.status === 'all' ? ' on' : ''}" data-poi-st="all">全部</button>
             <button class="poi-seg-btn${pf.status === 'alive' ? ' on' : ''}" data-poi-st="alive">现存</button>
             <button class="poi-seg-btn${pf.status === 'ruin' ? ' on' : ''}" data-poi-st="ruin">遗址</button>
-            ${(d.wonderLists && d.wonderLists.length) ? `<button class="poi-list-btn" data-poi-lists="1">奇观榜</button>` : ''}
+            <button class="poi-list-btn" data-poi-lists="1">奇观榜</button>
         </div>`;
 
         const bases = G.DataWonders ? Object.values(G.DataWonders.BASES) : [];
@@ -455,5 +504,5 @@ interface PoiUiScope {
         return h;
     }
 
-    G.PoiUI = { workProfile, naturalProfile, pinToMap, cityLinks, naturalLinks, workEffects, openWonder, openWork, openNatural, openWonderLists, closeCard, renderLegendHtml, buildTimelineBar, STATE_LABEL, STATE_COLOR };
+    G.PoiUI = { workProfile, naturalProfile, pinToMap, cityLinks, naturalLinks, workEffects, openWonder, openWork, openNatural, openWonderLists, resumeWonder, clearWonder, closeCard, renderLegendHtml, buildTimelineBar, STATE_LABEL, STATE_COLOR };
 })(window as unknown as PoiUiScope);

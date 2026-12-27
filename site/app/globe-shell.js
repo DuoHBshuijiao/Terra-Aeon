@@ -1,4 +1,4 @@
-/* 球体页跟随工作台的黑色 / 白色界面：读外层引擎页的 html[data-theme]，切换时同步。 */
+/* 球体与城市页跟随工作台的主题。单独打开时与首页使用相同的默认值。 */
 (() => {
     'use strict';
     const root = document.documentElement;
@@ -15,7 +15,7 @@
             }
             catch (_) { }
         }
-        root.dataset.theme = theme === 'light' ? 'light' : 'dark';
+        root.dataset.theme = theme === 'dark' ? 'dark' : 'light';
     }
     read();
     let observer = null;

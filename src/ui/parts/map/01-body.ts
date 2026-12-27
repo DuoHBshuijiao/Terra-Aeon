@@ -13,6 +13,7 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
     const AREA_MAJOR: Record<string, number> = { plain: 900, plateau: 450, basin: 40 }; // 全图即显示的大片地貌（半格数）
     const PHONE_W = (w: number) => w < 600;
     const touchDisplay = G.AtlasViewport.android || matchMedia('(hover: none), (pointer: coarse)').matches;
+    const reducedMotionMap = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : { matches:false };
     const compactRaster = (width: number) => touchDisplay || width < 700;
     const cityIconBox = (x: number, y: number, r: number, port: boolean, hasHoly: boolean, hasWonderPip: boolean): [number, number, number, number] => [
         x - r - (hasHoly ? 9 : 1),
@@ -667,6 +668,7 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
     // 动画缩放（三次缓出 280ms，与原版一致）
     MP.zoomAt = function (this: any, sx: number, sy: number, f: number, duration: number = 280) {
         this.stopMotion();
+        if (reducedMotionMap.matches) duration = 0;
         const s0 = this.view.s, s1 = this.detail.scale(s0 * f, sx, sy);
         if (s1 === s0)
             return;
@@ -709,11 +711,11 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
         this.wheelGoal = null;
     };
     // 可见区域的中心：右侧纸页、底部时间轴、左侧抽屉盖住的部分不算（每帧重算——纸页常在镜头起飞后才展开）
-    const OCCLUDERS = '.tl-city,.tl-focus,.person-panel,#cityCard,#townBox,#timeline,#tlDrawer,#layerPanel,#infoPanel,#savedPanel,#stylePanel,#tipPanel,.mil-panel,#tlLegend:not(.min):has(.tl-pacts)';
-    MP.focusCenter = function (this: any) {
+    const OCCLUDERS = '.tl-city,.tl-focus,.person-panel,#cityCard,#townBox,#timeline,#tlDrawer,#layerPanel,#infoPanel,#savedPanel,#stylePanel,#tipPanel,#evPanel,#toolCard,.mil-panel,#tlLegend:not(.min):has(.tl-pacts)';
+    MP.focusBounds = function (this: { cv: HTMLCanvasElement; vw: number; vh: number }) {
         const cr = this.cv.getBoundingClientRect(), vw = this.vw, vh = this.vh;
-        let l: any = 0, t: any = 0, r: any = vw, b: any = vh;
-        for (const el of document.querySelectorAll(OCCLUDERS) as any) {
+        let l = 0, t = 0, r = vw, b = vh;
+        for (const el of document.querySelectorAll<HTMLElement>(OCCLUDERS)) {
             if (el.hidden || !el.offsetParent && getComputedStyle(el).position !== 'fixed')
                 continue;
             const q = el.getBoundingClientRect();
@@ -741,6 +743,10 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
             t = 0;
             b = vh;
         }
+        return { l, t, r, b };
+    };
+    MP.focusCenter = function (this: { focusBounds(): { l: number; t: number; r: number; b: number } }) {
+        const { l, t, r, b } = this.focusBounds();
         return [(l + r) / 2, (t + b) / 2];
     };
     // 镜头飞向某点：目标点在屏幕上沿直线滑向可见区域中心，同时按指数缩放——全程不会甩出画面、也不会先偏后回
@@ -757,9 +763,9 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
             tx -= this.W;
         while (cx0 - tx > this.W / 2)
             tx += this.W;
-        const px0 = v.x + tx * s0, py0 = v.y + gy * s0, t0 = performance.now(), dur = 720;
+        const px0 = v.x + tx * s0, py0 = v.y + gy * s0, t0 = performance.now(), dur = reducedMotionMap.matches ? 0 : 720;
         const step = (now: number) => {
-            const t = Math.min(1, Math.max(0, now - t0) / dur), e = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+            const t = dur ? Math.min(1, Math.max(0, now - t0) / dur) : 1, e = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
             const [fx, fy] = this.focusCenter(), s = t === 1 ? s1 : s0 * Math.pow(s1 / s0, e), sx = px0 + (fx - px0) * e, sy = py0 + (fy - py0) * e;
             v.s = s;
             v.x = sx - tx * s;
@@ -1698,6 +1704,8 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
                 this.detail.paint();
             }
             G.DeepMap?.draw();
+            // 经纬网独立于地形瓦片与运动快照，连续缩放和实景也按当前投影定位。
+            if (this.app.aux?.grid || this.app.aux?.polar || this.gridLayer) this.drawGridLayer();
             if (G.DeepMap?.opaque) this.app.onViewChange?.();
             if (this.surfaceRevision !== before) G.Studio?.onMapDraw?.();
         });
@@ -1728,13 +1736,13 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
             !!this.detail?.regionFade,
             aux.style || 'default',
             !!aux.coast, aux.lakes !== false, !!aux.rivers, !!aux.borders, !!aux.nominal,
-            !!aux.roads, !!aux.grid, !!aux.polar, !!aux.landform, !!aux.names,
+            !!aux.roads, !!aux.landform, !!aux.names,
             !!aux.cities, !!aux.wonders, !!aux.works, !!aux.naturals, !!aux.gray,
             tab === 'season' && sx ? [!!sx.srivers, !!sx.pressure, !!sx.currents, !!sx.wind] : 0,
             pf ? [pf.wonders, pf.works, pf.naturals, pf.heritage, pf.status, !!pf.showLost] : 0,
             topic === 'magic' && mg ? [mg.mode, mg.lay, mg.node, mg.storm] : 0,
             app.state?.names || 0,
-            app.customLabels?.length ? app.customLabels : 0,
+            !app.hideMapNotes && app.customLabels?.length ? app.customLabels : 0,
             this.d?.works?.length || 0,
             this.d?.cities?.length || 0,
             this.overlayDataVersion || 0
@@ -2048,7 +2056,7 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
         c.lineJoin = 'round';
         c.lineCap = 'round';
         const historical = !!G.Timeline?.on;
-        const POL = !!VS.political && !historical; // 政区图：不画陆地等高线，始终显示国界与经纬网
+        const POL = !!VS.political && !historical; // 政区图保留国界，经纬网遵循通用图层开关。
         const draftGeo = this.draftGeography(), smallLakes = draftGeo?.smallLakes || this.paths.smallLakes;
         if (aux.coast && !POL && topic !== 'compo' && !G.Render.analyticalTopics.has(topic))
             each(() => {
@@ -2301,10 +2309,6 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
         }
         drawWorkLayer(['point']);
         this.workHitCache = workCache;
-        if (aux.grid || POL)
-            this.drawGraticule(zr, POL);
-        if (aux.polar)
-            this.drawPolar();
         if (aux.landform && tab !== 'plates')
             this.drawSymbols(ks, zr);
         if (drawTools) app.drawTools && app.drawTools(c, this, ks);

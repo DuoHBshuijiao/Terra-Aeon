@@ -765,14 +765,14 @@
         }
         else if (st === 'night')
             vignette('0,0,0', 0.45);
-        else if (st === 'political') { // 地图集式图例框：国界、部族边疆、经纬线
-            const bw = 132, bh = 74, bx = w - bw - 76, by = h - bh - 46;
+        else if (st === 'political') { // 地图集式图例框只说明政区符号
+            const bw = 132, bh = 53, bx = w - bw - 76, by = h - bh - 46;
             c.fillStyle = 'rgba(255,255,255,.92)';
             c.fillRect(bx, by, bw, bh);
             c.strokeStyle = 'rgba(78,78,92,.7)';
             c.lineWidth = 1;
             c.strokeRect(bx + 0.5, by + 0.5, bw, bh);
-            const row = (k: any, label: any, col: any, wd: any, dash: any) => {
+            const row = (k: number, label: string, col: string, wd: number, dash: number[]) => {
                 const y = by + 16 + k * 21;
                 c.strokeStyle = col;
                 c.lineWidth = wd;
@@ -790,7 +790,6 @@
             };
             row(0, '国界', 'rgba(78,78,92,.9)', 1.2, []);
             row(1, '部族边疆', 'rgba(96,96,110,.75)', 1, [3, 2.5]);
-            row(2, '经纬线', 'rgba(70,140,200,.6)', 1, []);
         }
         c.restore();
     };

@@ -72,6 +72,6 @@ export function motionAt(config,hours,physical=false,scale=celestialScales(confi
 
 export function simulationClock(initialHours=0){
   let hours=initialHours,last=null;
-  return{get hours(){return hours;},suspend(){last=null;},
+  return{get hours(){return hours;},suspend(){last=null;},reset(){hours=0;last=null;},
     tick(now,hoursPerSecond){if(last!==null)hours+=Math.max(0,Math.min(.25,(now-last)/1000))*hoursPerSecond;last=now;return hours;}};
 }

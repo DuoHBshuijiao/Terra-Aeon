@@ -1,7 +1,7 @@
 /* 同一张地图中的地点资料。关联项只切换主地图选中对象，详情从本次推演读取。 */
 (function (G: any) {
     'use strict';
-    const number = (n: any) => n.toLocaleString('zh-CN');
+    const number = (n: number) => n.toLocaleString('zh-CN');
     const date = (y: any) => G.HistoryDate.shortLabel(y);
     function node(parent: any, tag: any, cls?: any, text?: any) {
         const el=document.createElement(tag);
@@ -218,6 +218,11 @@
             caption=rows[0][1];
         } else if(kind==='wonder') {
             const {facts:rows}=G.City.wonderProfile(item);
+            const place = d.cities?.[item.city];
+            if (place) rows.push(['今属',d.countries?.[place.country]?.name || '无国家统治']);
+            if (item.now==='ruin'||item.now==='lost'||item.now==='unfinished') {
+                rows.push(['实景范围',item.now==='lost'?'仅记录传说方位':'仅展示旧址与遗存']);
+            }
             if(item.builder?.ruler)rows.push(['营造君主',item.builder.ruler]);
             rows.push(['总营造师',item.builder?.architect?.name||'无名巧匠']);
             if(item.core && item.core!==item.form)rows.push(['主体',item.core]);
@@ -281,6 +286,10 @@
         }
         const actions=node(section(root),'div','di-actions');
         if(kind==='city') {
+            if (d.info?.hasHistory!==false && G.Timeline?.openPresentCity) {
+                button(actions,G.Timeline.data?'查看当月城史':'查看城史',()=>{detail.exit();G.Timeline.openPresentCity(id);});
+            }
+            prose(root,'路线',item.pop?'按现在的城市和路网规划。':'旧址没有常住人口，路线按当前路网查找可达位置。');
             button(actions,'设为起点',()=>{detail.exit();app.routeFromCity(id,0);});
             button(actions,'设为终点',()=>{detail.exit();app.routeFromCity(id,1);});
         }

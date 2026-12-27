@@ -1,5 +1,7 @@
 /* 在同一张地图上继续缩放。相邻聚落共用地表，退出时一并释放。 */
 interface MapDetailScope {
+    PoiUI: { clearWonder: () => void; STATE_LABEL: Record<string,string>; resumeWonder: (world:object|null, mode:'detail'|'town') => void };
+    FortLifecycle: { label: (fort:object, year:number) => string };
     DetailInspector: any;
     DeepMap: any;
     Studio: any;
@@ -48,10 +50,26 @@ interface MapDetailScope {
         declare opaque: any;
         declare deferred: any;
         declare fade: any;
+        private retry = document.createElement('button');
+        private restoreView(view: { s:number; x:number; y:number }) {
+            const m = this.map;
+            m.stopMotion();
+            this.release();
+            Object.assign(m.view, view);
+            m.clamp();
+            m.stillView = null;
+            m.draw();
+            m.scheduleFrame();
+            m.cv.focus({preventScroll:true});
+        }
         constructor(map: any) {
             this.map = map;
             this.inspector = new G.DetailInspector(this);
             this.reset();
+            this.retry.id = 'detailRetry';
+            this.retry.type = 'button';
+            this.retry.hidden = true;
+            $('detailMenu').after(this.retry);
             $('detailMenu').onclick = () => this.menu($('detailSites').hidden);
             $('detailClose').onclick = () => this.menu(false);
             $('detailBack').onclick = () => this.back();
@@ -68,6 +86,9 @@ interface MapDetailScope {
         get sites() { return this.index ||= G.ZoomSites.list(this.map.d); }
         get metres() { return this.map.kmPerGrid * 1000; }
         reset() {
+            G.PoiUI?.clearWonder();
+            this.retry.hidden = true;
+            this.retry.onclick = null;
             this.release();
             this.index = null;
             this.menu(false);
@@ -105,17 +126,15 @@ interface MapDetailScope {
                 m.stillView = null;
             }
             this.release();
+            G.PoiUI?.resumeWonder(null, 'detail');
         }
         back() {
-            const m = this.map;
             if (!this.active) return;
-            const {base, x, y} = this.entry;
-            this.glide = this.deferred = null;
-            m.zoomAt(x, y, base / m.view.s, 740);
-            m.cv.focus({preventScroll:true});
+            this.restoreView(this.entry.original);
+            G.PoiUI?.resumeWonder(this.map.d, 'detail');
         }
         // 世界地图经度可循环，始终使用指针所在的地图副本。
-        wrap(x: any, near: any) {
+        wrap(x: number, near: number) {
             return x + Math.round((near - x) / this.map.W) * this.map.W;
         }
         nearest(x: any, y: any, kind: any, limit = Infinity) {
@@ -209,10 +228,10 @@ interface MapDetailScope {
             const tx=(layer.x||0)+bounds.cx, ty=(layer.y||0)+bounds.cy;
             const target=Math.min(5.2,.83*Math.min(m.vw/bounds.width,m.vh/bounds.height));
             m.stopMotion();
-            const start=performance.now(), v=m.view;
+            const start=performance.now(), v=m.view, instant=typeof matchMedia==='function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
             const move=(now: any)=>{
                 if(e!==this.entry)return;
-                const t=clamp((now-start)/530,0,1), f=t*t*(3-2*t);
+                const t=instant ? 1 : clamp((now-start)/530,0,1), f=t*t*(3-2*t);
                 const z=s*Math.pow(target/s,f);
                 v.s=z*this.metres;
                 v.x=m.vw/2-(this.frame.originX*this.metres+cx+(tx-cx)*f-e.pivotX*(1-this.metres/this.frame.metresX))*z;
@@ -252,12 +271,14 @@ interface MapDetailScope {
             if (!list.children.length) list.textContent = '当前世界没有可查看的地表实景。';
         }
         go(t: any, scale: any, target: any) {
-            const m=this.map;
+            const m=this.map, original=this.entry?.original || {...m.view};
+            this.retry.hidden = true;
             if(t.kind==='natural' && t.item.lookout)t={...t,...t.item.lookout};
             m.flyTo(t.x,t.y,48,()=>{
                 if (!this.supported) return;
                 const [x,y]=m.focusCenter();
                 this.enter(t,x,y,target);
+                this.entry.original=original;
                 this.entry.autoFit=!scale;
                 const s=scale || Math.min(m.vw,m.vh)/t.radius * (t.kind==='city' ? .68 : 1.05);
                 m.zoomAt(x,y,s*this.metres/m.view.s,1000);
@@ -305,15 +326,24 @@ interface MapDetailScope {
             // 无人聚落保留旧址，不能套用有人城镇的街区和人口模型。
             this.area = t.kind==='city' && t.item.pop===0 ||
                 t.kind==='natural' && (t.area || !G.DataNaturals.BY_ID[t.item.proto].hasSiteView);
-            this.entry = {base:m.maxScale(), x, y, grid:m.toGrid(x, y), phase:0};
+            this.retry.hidden = true;
+            this.entry = {base:m.maxScale(), x, y, grid:m.toGrid(x, y), phase:0, original:{...m.view}};
             const entry = this.entry;
             this.load(t,entry).catch(err => this.failed(entry,err));
         }
-        failed(entry: any,error: any) {
+        failed(entry: unknown,error: unknown) {
             if (entry !== this.entry) return;
             console.error('实景绘制失败', error);
-            this.exit();
-            this.map.app.toast('未能生成该地点的实景，已返回世界地图。');
+            const target = this.selected, name = this.title(target), world = this.map.d;
+            this.restoreView(this.entry.original);
+            this.retry.textContent = '重试' + labels[target.kind];
+            this.retry.title = '重新加载' + name;
+            this.retry.onclick = () => {
+                if (world === this.map.d && this.supported) this.inspect(target);
+            };
+            this.retry.hidden = false;
+            this.map.app.toast(name + '的' + labels[target.kind] + '实景未能加载，已返回原视野。');
+            G.PoiUI?.resumeWonder(world, 'detail');
         }
         async load(t: any, entry: any) {
             const a = this.map.app, {kind, id, segIndex} = t;
@@ -487,18 +517,27 @@ interface MapDetailScope {
             $('detailMenu').hidden = this.active;
             this.opaque = false;
             if (!this.active) {
-                if (this.entry && !m.motion) this.release();
+                if (this.entry && !m.motion) {
+                    this.release();
+                    G.PoiUI?.resumeWonder(m.d, 'detail');
+                }
                 return;
             }
             if (this.glide && !m.motion && m.view.s >= this.glide*.9999) this.glide = null;
             const panel = $('detailNow'), site = this.selected;
-            const status = (this.regionFade ? labels[site.kind] + '实景' : this.region?'继续放大查看实景':'正在绘制' + labels[site.kind] + '…');
-            if (panel.firstElementChild.firstElementChild.textContent !== status) {
+            const kind = site.kind==='wonder' ? G.PoiUI.STATE_LABEL[site.item.now] || labels['wonder'] :
+                site.kind==='city' && !site.item.pop ? '无人旧址' :
+                site.kind==='fort' ? G.FortLifecycle.label(site.item,Infinity) || labels['fort'] : labels[site.kind];
+            if (this.renderer) this.constrain();
+            const metres = this.camera && Math.round(100/this.camera.s);
+            const scale = metres >= 1000 ? (metres/1000).toFixed(1)+' 千米' : metres+' 米';
+            const status = this.regionFade && metres ? kind+' · 北↑ · 100 px ≈ '+scale :
+                this.region ? kind + ' · 继续放大查看实景' : kind + ' · 正在绘制…';
+            if (panel.querySelector('small').textContent !== status) {
                 panel.querySelector('small').textContent = status;
-                $('detailPlaceName').textContent = this.title(site);
+                $('detailPlaceName').textContent = $('detailPlaceName').title = this.title(site);
             }
             if (!this.renderer) return;
-            this.constrain();
             const {cx, cy, w, h, s} = this.camera;
             const age = performance.now() - e.start;
             this.fade = smooth(age/200) * smooth((m.view.s/e.base - 1) / .8);

@@ -111,7 +111,7 @@ interface Window {
         $('cityCard').innerHTML = `<button class="city-x" id="cityCardX" title="关闭"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
       <p class="city-eyebrow">${safe(['无人聚落', TYPE[c.type], k ? k.name : '无国家统治'].filter(Boolean).join(' · '))}</p><h3 data-name-id="city:${idx}" title="双击改名">${safe(c.name)}</h3>
       <dl class="city-facts">${f('人口', fmtPop(c.pop))}${f('省份', pv ? `<span data-name-id="province:${c.prov}">${safe(pv.name)}</span>` : '—')}${absorbed.map(([fort, st]: any) => f('旧关沿革', `${safe(app.nameOf('fort:' + fort.id, fort.name))} · ${G.HistoryDate.label(fort.year)}建造，${G.HistoryDate.label(st.since)}并入已有聚落`)).join('')}${f('文明', safe(cu))}${f('语言', safe(la))}${f('宗教', safe(re))}</dl>
-      <div class="row" style="gap:6px;margin-top:8px"><button class="chip" id="cityZoom">地图定位</button><button class="chip" id="cityFrom">从这里出发</button><button class="chip" id="cityTo">到这里去</button></div>`;
+      <div class="row" style="gap:6px;margin-top:8px"><button class="chip" id="cityZoom">地图定位</button>${d.info?.hasHistory!==false?'<button class="chip" id="cityHistory">查看城史</button>':''}<button class="chip" id="cityFrom">从这里出发</button><button class="chip" id="cityTo">到这里去</button></div>`;
         {
             const el = $('cityCard');
             el.classList.add('has-vig');
@@ -122,6 +122,7 @@ interface Window {
         zoomTo();
         $('cityCardX').onclick = close;
         $('cityZoom').onclick = zoomTo;
+        if ($('cityHistory')) $('cityHistory').onclick = () => { close(); G.Timeline.openPresentCity(idx); };
         $('cityFrom').onclick = () => app.routeFromCity && app.routeFromCity(idx, 0);
         $('cityTo').onclick = () => app.routeFromCity && app.routeFromCity(idx, 1);
         app.map.draw();
@@ -219,7 +220,7 @@ interface Window {
     }
     function wonderProfile(w: any) {
         const stLabel = (G.PoiUI && G.PoiUI.STATE_LABEL && G.PoiUI.STATE_LABEL[w.now]) || WONDER_STATE[w.now] || w.now || '存世';
-        const fmtY = (y: any) => G.HistoryDate ? G.HistoryDate.shortLabel(y) : String(y);
+        const fmtY = (y: number) => G.HistoryDate ? G.HistoryDate.label(y) : String(y);
         const span = `${fmtY(w.start)} — ${w.done != null ? fmtY(w.done) : '未竟'}`;
         const eyebrowParts = ['奇观', w.form || w.nick || '', stLabel].filter(Boolean);
         const facts = [
@@ -589,6 +590,7 @@ interface Window {
         if (G.TownView && G.TownView.isOpen)
             G.TownView.close();
         app.map.draw();
+        G.PoiUI?.resumeWonder(app.data,'town');
     }
     function init(a: any) {
         app = a;

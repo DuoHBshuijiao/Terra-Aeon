@@ -48,7 +48,7 @@ export function createCelestial({scene,planet,camera,controls,mount,payload,name
   const labels=document.createElement('div');labels.id='celestial-labels';mount.appendChild(labels);
   const savedKey=`world-atlas-celestial:${payload.gridDigest}:${config.seed}`;
   if(config.mainRing.enabled&&config.satellites.length)throw new Error('主世界星环与卫星互斥');
-  const initial={hours:0,speed:1,physical:false,dayNight:true,orbits:true,ring:config.mainRing.enabled,focus:config.satellites.length?'moons':'world'};
+  const initial={hours:0,speed:1,physical:false,dayNight:true,orbits:true,ring:config.mainRing.enabled,focus:'world'};
   let stored=null;
   try{stored=JSON.parse(localStorage.getItem(savedKey));}catch{}
   const state={...initial};
@@ -56,7 +56,7 @@ export function createCelestial({scene,planet,camera,controls,mount,payload,name
     for(const key of ['physical','dayNight','orbits','ring'])if(typeof stored[key]==='boolean')state[key]=stored[key];
     if(Number.isFinite(stored.hours)&&stored.hours>=0)state.hours=stored.hours;
     if([.25,1,config.rotationPeriodHours,config.rotationPeriodHours*7].includes(stored.speed))state.speed=stored.speed;
-    if(['world','moons','system'].includes(stored.focus))state.focus=stored.focus;
+    if(window.parent===window&&['world','moons','system'].includes(stored.focus))state.focus=stored.focus;
   }
   state.ring=state.ring&&config.mainRing.enabled;
   if(state.physical&&state.focus==='system')state.focus='world';
@@ -200,7 +200,7 @@ export function createCelestial({scene,planet,camera,controls,mount,payload,name
       const anchor=center.clone().addScaledVector(right,radius).project(camera);
       let ancestor=mesh,visible=true;while(ancestor){if(!ancestor.visible){visible=false;break;}ancestor=ancestor.parent;}
       const pixelRadius=Math.abs(anchor.x-position.x)*bounds.width/2;
-      visible=visible&&pixelRadius>=1&&position.z>=-1&&position.z<=1&&Math.abs(position.x)<=1&&Math.abs(position.y)<=1;
+      visible=visible&&(state.focus!=='system'||mesh===star)&&pixelRadius>=1&&position.z>=-1&&position.z<=1&&Math.abs(position.x)<=1&&Math.abs(position.y)<=1;
       const direction=center.clone().sub(camera.position),distance=direction.length();direction.normalize();
       sight.direction.copy(direction);
       if(visible&&occluding.some(item=>item.mesh!==mesh&&sight.intersectSphere(item.sphere,hit)
@@ -328,6 +328,7 @@ export function createCelestial({scene,planet,camera,controls,mount,payload,name
   speedOptions[2].value=String(config.rotationPeriodHours);speedOptions[3].value=String(config.rotationPeriodHours*7);
   ui('globe-speed').value=String(state.speed);
   event('globe-speed','change',event=>{state.speed=Number(event.target.value);clock.suspend();save();});
+  event('globe-time-reset','click',()=>{clock.reset();motion();draw();save();});
   event('globe-orbits','click',()=>{state.orbits=!state.orbits;apply(false);});
   for(const [id,key] of [['globe-day-night','dayNight'],['globe-ring','ring']])
     event(id,'change',event=>{state[key]=event.target.checked;apply(false);});
@@ -440,7 +441,7 @@ export function createCelestial({scene,planet,camera,controls,mount,payload,name
   apply();ui('globe-play').textContent='暂停';ui('globe-play').setAttribute('aria-pressed','true');schedule();queueMicrotask(()=>{worker();worker();});
   function prepareFrame(){environment.refresh();const focal=mount.clientHeight/(2*Math.tan(camera.fov*Math.PI/360));
     relief.refresh(focal/Math.sqrt(Math.max(.001,camera.position.lengthSq()-1)),terrainUniform.value>.5);}
-  return{spin,updateLabels,prepareFrame,frameCamera,dispose,restoreTextures(){
+  return{spin,starPosition,updateLabels,prepareFrame,frameCamera,dispose,restoreTextures(){
     environment.restoreTextures?.();
     relief.restoreTextures?.();
     for(const texture of textures.values())texture.needsUpdate=true;

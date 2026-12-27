@@ -515,6 +515,42 @@ body #legend .poi-group summary input {
   color: var(--muted, #848990);
 }
 
+#wonderListsModal {
+  border: 0; background: transparent; color: inherit; padding: 0; margin: auto;
+}
+#wonderListsModal::backdrop { background: rgb(8 16 29 / .42); }
+#wonderListsModal .wlist-modal {
+  box-sizing: border-box; border: 1px solid var(--line, #464c56);
+  background: var(--plate, #151a21); color: var(--ink, #f2efe6);
+  border-radius: 18px; max-height: min(80vh, calc(100vh - 128px));
+  scrollbar-gutter: stable;
+}
+#wonderListsModal .wlist-head { position: sticky; top: -14px; z-index: 1; background: inherit; }
+#wonderListsModal .wlist-head .poi-close { position: static; min-width: 32px; min-height: 32px; }
+#wonderListsModal .wlist-head h3, #wonderListsModal .wlist-meta b { color: inherit; }
+#wonderListsModal .wlist-sub, #wonderListsModal .wlist-meta small {
+  color: var(--ink-2, var(--secondary, #b6c1d4)); line-height: 1.55; font-size: 13px; display:block;
+}
+#wonderListsModal .wlist-row {
+  color: inherit; background: transparent; width: 100%; text-align: left; font-family: inherit;
+  border: 0; border-bottom: 1px solid var(--line, #454b56); border-radius: 8px;
+  scroll-margin-top: 58px;
+}
+#wonderListsModal .wlist-rank { color: inherit; font-size: 13px; }
+#wonderListsModal .wlist-meta b { font-size: 14px; }
+#wonderListsModal .wlist-meta { overflow-wrap: anywhere; }
+#wonderListsModal .wlist-open { white-space: nowrap; color: var(--survey, #92bcff); font-size: 13px; }
+#wonderListsModal .wlist-tabs button {
+  font-size: 13px; color: inherit; background: transparent; border: 1px solid var(--line, #697380);
+  min-height: 34px; border-radius: 18px;
+}
+#wonderListsModal .wlist-row:is(:hover,:focus-visible), #wonderListsModal .wlist-tabs button:is(:hover,.on) {
+  background: var(--tint, #243047); color: var(--survey, #c9e0ff);
+}
+#wonderListsModal .wlist-row:disabled { cursor: default; opacity: .75; }
+#townBox .town-x[data-wl-return] { width: auto; }
+#townBox .town-x[data-wl-return]::after { content: attr(data-wl-return); font-size: 13px; white-space: nowrap; }
+
 /* 4. 向导 1.6.6 奇观与工程设置条（100% 沿用 .wiz 原生暗黑方形选项与 --build 任务色） */
 body .wiz .poi-wiz-box {
   margin-top: 14px;

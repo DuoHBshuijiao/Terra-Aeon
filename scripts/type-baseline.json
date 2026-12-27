@@ -907,7 +907,7 @@
       "colonAny": 23
     },
     "src/ui/city.ts": {
-      "colonAny": 58
+      "colonAny": 57
     },
     "src/ui/compo-map.ts": {
       "colonAny": 57,
@@ -924,7 +924,7 @@
       "doubleAssert": 1
     },
     "src/ui/deep-map.ts": {
-      "colonAny": 128,
+      "colonAny": 126,
       "doubleAssert": 4
     },
     "src/ui/deep-relief.ts": {
@@ -932,7 +932,7 @@
       "doubleAssert": 10
     },
     "src/ui/detail-info.ts": {
-      "colonAny": 72,
+      "colonAny": 71,
       "asAny": 1
     },
     "src/ui/detail-inspector.ts": {
@@ -963,9 +963,9 @@
       "colonAny": 9
     },
     "src/ui/inscribe.ts": {
-      "colonAny": 52,
+      "colonAny": 49,
       "arrayAny": 4,
-      "asAny": 4
+      "asAny": 2
     },
     "src/ui/left-dock.ts": {
       "colonAny": 7
@@ -989,7 +989,7 @@
       "doubleAssert": 1
     },
     "src/ui/map-detail.ts": {
-      "colonAny": 97,
+      "colonAny": 93,
       "doubleAssert": 1
     },
     "src/ui/military-map.ts": {
@@ -1049,15 +1049,14 @@
       "asAny": 3
     },
     "src/ui/parts/map/01-body.ts": {
-      "colonAny": 179,
-      "asAny": 1
+      "colonAny": 174
     },
     "src/ui/parts/map/02-body.ts": {
-      "colonAny": 227,
+      "colonAny": 219,
       "asAny": 3
     },
     "src/ui/parts/map/03-body.ts": {
-      "colonAny": 174
+      "colonAny": 169
     },
     "src/ui/parts/timeline/01-body.ts": {
       "colonAny": 363,
@@ -1091,7 +1090,7 @@
       "colonAny": 39
     },
     "src/ui/poi-ui.ts": {
-      "colonAny": 73,
+      "colonAny": 66,
       "doubleAssert": 1
     },
     "src/ui/pontiff-life.ts": {

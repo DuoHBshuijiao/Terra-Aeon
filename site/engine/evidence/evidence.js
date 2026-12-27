@@ -11,7 +11,8 @@
     function makeEvidence(G, cfg) {
     const BASE = 'evidence/';
     const PIN_SCALE = 0.11; // 图钉素材像素 → 屏幕像素
-    const MIN_PX = 16; // 纸张小于这个高度时只留图钉与线
+    const MIN_PX = 16; // 小于此高度的纸张改用便条标记
+    const THREAD_NAMES = { red: '红线', black: '黑线', white: '白线', yellow: '黄线', blue: '蓝线' };
     const THREAD = { red: ['#6e0b0e', '#b8181d'], black: ['#050505', '#2b2826'], white: ['#9c968c', '#efe9dd'], yellow: ['#7a5c08', '#e0b21b'], blue: ['#14254f', '#2f5bb3'] };
     const INKS = [['#1f1d1b', '墨黑'], ['#1e2a4a', '蓝黑'], ['#a3221c', '朱红'], ['#55524c', '铅笔'], ['#5a3b22', '褐墨'], ['#f3efe6', '白墨']];
     const FONTS = [
@@ -230,6 +231,7 @@
             t.a = safeToken(t.a, '');
             t.b = safeToken(t.b, '');
             t.color = Object.hasOwn(THREAD, t.color) ? t.color : 'red';
+            if (t.dashed !== true) delete t.dashed;
             if (t.label !== undefined) t.label = typeof t.label === 'string' ? t.label.slice(0, 500) : '';
         }
         d.marks = Array.isArray(d.marks) ? d.marks.filter(m => m && typeof m === 'object' && Number.isFinite(+m.x1) && Number.isFinite(+m.y1) && Number.isFinite(+m.x2) && Number.isFinite(+m.y2)) : [];
@@ -274,6 +276,45 @@
                 set.add(d.id);
         const pinSet = new Set(pins().filter(p => p.on && set.has(p.on)).map(p => p.id));
         return { items: [...set].map(itemById).filter(Boolean), pins: [...pinSet].map(pinById) };
+    }
+    function linkedChanges(kind, id, action) {
+        const p = kind === 'pin' && pinById(id);
+        const linked = threads().filter(t => t.a === id || t.b === id).length;
+        if (p) {
+            if (action === 'unlabel') return `仅移除名字，图钉和 ${linked} 条连线保留。`;
+            if (action === 'unpin') return `从 1 张纸上拔下图钉。纸张、图钉和 ${linked} 条连线保留。`;
+            return `删除 1 枚图钉和 ${linked} 条连线。${p.on ? '所钉的纸张保留。' : ''}`;
+        }
+        if (kind === 'thread') return '剪断这条连线，两端的图钉和其他连线保留。';
+        const it = kind === 'item' && itemById(id);
+        if (!it) return '';
+        if (it.binds) return `${action === 'unclip' ? '松开' : '删除'}夹子，保留夹住的 ${it.binds.length} 张纸和照片。`;
+        const removed = new Set([it.id, ...items().filter(x => x.on === it.id).map(x => x.id)]);
+        const detached = pins().filter(p => removed.has(p.on)).length;
+        const references = x => [x.photo?.id, ...(x.blocks || []).filter(b => b.type === 'photo').map(b => b.photo)].filter(Boolean);
+        const dropped = new Set(items().filter(x => removed.has(x.id)).flatMap(references));
+        const shared = items().filter(x => !removed.has(x.id)).flatMap(references).filter(k => dropped.has(k)).length;
+        return `删除所选${isSheet(it) ? '纸张或照片' : '物件'}和 ${removed.size - 1} 个附属物，${detached} 枚图钉留在地图上。` +
+            (dropped.size ? `涉及 ${dropped.size} 张照片。本图其他 ${shared} 处引用和照片原件保留。` : '');
+    }
+    let removal = null;
+    function confirmChange(kind, id, action, apply) {
+        const summary = linkedChanges(kind, id, action);
+        if (!summary) return apply();
+        if (removal) return;
+        const doc = S.doc;
+        const verb = ({ unpin: '拔下', unlabel: '去掉名字', unclip: '松开' })[action] || (kind === 'thread' ? '剪断' : '删除');
+        const popup = h('dialog', 'ev-confirm', `<form method="dialog"><h3>${verb}前确认</h3><p>${esc(summary)}</p>
+            <p>可按 Ctrl+Z 撤销。</p><footer><button value="cancel" autofocus>取消</button><button value="apply">${verb}</button></footer></form>`);
+        removal = popup;
+        popup.setAttribute('aria-label', verb + '前确认');
+        document.body.appendChild(popup);
+        popup.addEventListener('close', () => {
+            popup.remove();
+            removal = null;
+            if (popup.returnValue === 'apply' && S.open && doc === S.doc) apply();
+        }, { once: true });
+        popup.showModal();
     }
     function deleteItem(it) {
         const g = new Set([it.id]);
@@ -797,6 +838,13 @@
         return { a, sc, pw: a.w * PIN_SCALE * sc, ph: a.h * PIN_SCALE * sc };
     }
     let lastV = null, lastPinPos = null;
+    const compactSheet = it => isSheet(it) && it.h * M().view.s < MIN_PX;
+    const readButton = it => `<button type="button" class="ev-read" data-read="${it.id}" title="单击悬读，双击放大" aria-label="阅读${esc(sheetTitle(it))}">${it.kind === 'photo' ? '图' : '笺'}</button>`;
+    function reading(it) {
+        const content = (it.blocks || []).map(b => b.type === 'photo' ? '[照片]' :
+            unescBasic((b.html || '').replace(/<span class="ev-redact">[\s\S]*?<\/span>/gi, '██').replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' '))).join('\n').trim();
+        return `<div class="ev-reading"><span>${esc(content || sheetTitle(it))}</span><button data-act="readFull" class="pri" data-id="${it.id}">放大查看</button></div>`;
+    }
     function render() {
         if (!layer)
             return;
@@ -820,6 +868,7 @@
             return;
         }
         layer.classList.toggle('ev-live', S.open);
+        if (layer.inert === S.open) layer.inert = !S.open;
         layer.classList.toggle('ev-threadmode', S.open && S.mode === 'thread');
         layer.classList.toggle('ev-drawing', S.open && !!S.markTool);
         if (!cfg.noWall)
@@ -832,6 +881,8 @@
         }
         const live = new Set();
         const order = stacking();
+        const pinned = new Set(pins().map(p => p.on).filter(Boolean));
+        let compactCount = 0;
         const pos = new Map(); // id → {sx, sy, k, px}
         order.forEach((it, idx) => {
             live.add(it.id);
@@ -858,7 +909,15 @@
             const ph = it.h * V.v.s, pw = ph * aspectOf(it);
             pos.set(it.id, { sx, sy, k, px: ph });
             const tiny = ph < MIN_PX || sx + pw < -pw || sx - pw > V.m.vw + pw || sy + ph < -ph || sy - ph > V.m.vh + ph;
-            e.style.display = tiny ? 'none' : '';
+            const small = ph < MIN_PX && isSheet(it);
+            if (small) compactCount++;
+            const short = small && !pinned.has(it.id) && sx >= -20 && sy >= -20 && sx <= V.m.vw + 20 && sy <= V.m.vh + 20;
+            e.style.display = tiny && !short ? 'none' : '';
+            if (short) {
+                if (!e.querySelector('.ev-read')) e.insertAdjacentHTML('beforeend', readButton(it));
+                e.classList.add('ev-compact');
+                e.style.transform = `translate(${sx - 12}px,${sy - 12}px)`;
+            } else e.querySelector('.ev-read')?.remove();
             e.style.zIndex = String(idx + 1);
             if (!tiny) {
                 e.style.width = pw.toFixed(1) + 'px';
@@ -908,14 +967,15 @@
             for (let i = 0; i < total; i++)
                 loops.push({ y: ay0 - step * 0.35 + i * step, t: tl[Math.min(tl.length - 1, Math.floor(i / per))] });
             const label = p.label || '';
-            const sig = [p.style, pw.toFixed(1), loops.map(L => (L.t.color || 'red') + L.y.toFixed(1)).join(','), label].join('|');
+            const host = p.on ? itemById(p.on) : null;
+            const attached = compactSheet(host) ? readButton(host) : '';
+            const sig = [p.style, pw.toFixed(1), loops.map(L => (L.t.color || 'red') + L.y.toFixed(1)).join(','), label, attached].join('|');
             if (e._sig !== sig) {
                 e.innerHTML = `<img src="${BASE}assets/${a.file}" alt="" draggable="false" style="width:${pw}px;height:${ph}px">`
                     + (loops.length ? `<svg class="ev-wrapfront" width="${pw}" height="${ph}" viewBox="0 0 ${pw} ${ph}" style="stroke-width:${(1.5 * sc).toFixed(2)}">${loops.map(L => `<path d="M${(ax - rx).toFixed(2)} ${L.y.toFixed(2)} A${rx.toFixed(2)} ${ry.toFixed(2)} 0 0 0 ${(ax + rx).toFixed(2)} ${L.y.toFixed(2)}" style="stroke:${(THREAD[L.t.color] || THREAD.red)[1]}"/>`).join('')}</svg>` : '')
-                    + (label ? `<span class="ev-tag">${esc(label)}</span>` : '');
+                    + (label ? `<span class="ev-tag">${esc(label)}</span>` : '') + attached;
                 e._sig = sig;
             }
-            const host = p.on ? itemById(p.on) : null;
             const k = host && pos.has(host.id) ? pos.get(host.id).k : wrapK(V, p.x);
             const [sx, sy] = toScreen(V, p.x, p.y, k);
             const left = sx - a.tip.x * pw, top = sy - a.tip.y * ph;
@@ -927,6 +987,15 @@
             e.classList.toggle('from', S.threadFrom === p.id);
             const off = sx < -60 || sx > V.m.vw + 60 || sy < -80 || sy > V.m.vh + 60;
             e.style.display = off ? 'none' : '';
+            if (S.open && !off) {
+                e.tabIndex = 0;
+                e.setAttribute('role', 'button');
+                e.setAttribute('aria-label', (label || pinName(p)) + ' · ' + tl.length + ' 条线' + (S.threadFrom === p.id ? '，连线起点' : ''));
+            } else if (e.tabIndex === 0) {
+                e.removeAttribute('tabindex');
+                e.removeAttribute('role');
+                e.removeAttribute('aria-label');
+            }
             const ends = new Map();
             for (const L of loops)
                 ends.set(L.t.id, top + L.y);
@@ -942,6 +1011,8 @@
         drawThreads(V, pinPos);
         placeSel(pos);
         placeBar(pos, pinPos);
+        if (S.open && S.tab === 'list' && S.compactCount !== compactCount) renderList();
+        S.compactCount = compactCount;
     }
     /* ---------------- 手绘标注 ---------------- */
     const markBoxes = new Map();
@@ -1054,6 +1125,7 @@
             const sel = S.sel && S.sel.type === 'thread' && S.sel.id === t.id;
             const [dark, main] = THREAD[t.color] || THREAD.red;
             const k = clamp((A0.sc + B0.sc) / 2, 0.6, 1.8), n = pts.length - 1;
+            if (t.dashed) c.setLineDash([10 * k, 6 * k]);
             // 投影：两端贴着钉身，中间离纸面最远，影子也落得最远最虚
             c.save();
             c.filter = `blur(${(1.4 * k).toFixed(1)}px)`;
@@ -1075,7 +1147,7 @@
             c.lineWidth = 2 * k;
             strokePts(c, pts, 0, 0);
             // 捻线的纹路：亮、暗两组短斜纹错开排
-            c.setLineDash([1.5 * k, 1.9 * k]);
+            if (!t.dashed) c.setLineDash([1.5 * k, 1.9 * k]);
             c.strokeStyle = 'rgba(255,255,255,.28)';
             c.lineWidth = 0.9 * k;
             strokePts(c, pts, -0.35 * k, -0.55 * k);
@@ -1215,12 +1287,17 @@
     }
     function fontOptions(cur) { return FONTS.map(([g, list]) => `<optgroup label="${g}">${list.map(([id, n]) => `<option value="${id}"${id === cur ? ' selected' : ''}>${n}</option>`).join('')}</optgroup>`).join(''); }
     const sizeCtl = (act, v, min, max) => `<span class="ev-size"><button data-act="${act}-" title="小一点">−</button><input type="range" data-act="${act}" min="${min}" max="${max}" step="0.05" value="${v}" title="大小"><button data-act="${act}+" title="大一点">+</button><b>${Math.round(v * 100)}%</b></span>`;
+    function threadColors(attr, active) {
+        return Object.keys(THREAD).map(k => `<button ${attr}="tcolor" data-v="${k}" class="${k === active ? 'on' : ''}"
+            style="--c:${THREAD[k][1]}" aria-pressed="${k === active}" title="${THREAD_NAMES[k]}" aria-label="${THREAD_NAMES[k]}"></button>`).join('');
+    }
     function barHtml() {
         const s = S.sel;
         if (s.type === 'item') {
             const it = itemById(s.id);
             if (!it)
                 return '';
+            if (compactSheet(it)) return reading(it);
             if (S.editing === it.id) {
                 const bi = S.picked != null ? S.picked : S.focusBlock, b = bi != null && it.blocks && it.blocks[bi];
                 const f = b && b.font ? b.font : S.ink.font, col = b && b.color ? b.color : S.ink.color;
@@ -1250,15 +1327,19 @@
             const p = pinById(s.id);
             if (!p)
                 return '';
-            return `<span class="ev-bar-cap">${esc(pinName(p))}</span>${sizeCtl('psize', p.size || 1, 0.4, 2.5)}
-        <button data-act="thread" class="pri">拉线</button><button data-act="restyle" title="换一枚图钉">换钉</button>${p.on ? '<button data-act="unpin" title="从纸上拔下，留在地图上">拔下</button>' : ''}${p.label ? '<button data-act="unlabel" title="旧版标记带的名字">去掉名字</button>' : ''}<button data-act="del" class="danger">删除</button>`;
+            const host = p.on && itemById(p.on);
+            if (compactSheet(host)) return reading(host);
+            return `<input data-act="plabel" aria-label="图钉名称" value="${esc(p.label || '')}" placeholder="给地点命名" maxlength="500">${sizeCtl('psize', p.size || 1, 0.4, 2.5)}
+        <button data-act="thread" class="pri">拉线</button><button data-act="restyle" title="换一枚图钉">换钉</button>${p.on ? '<button data-act="unpin" title="从纸上拔下，保留图钉和连线">拔下</button>' : ''}<button data-act="unlabel" title="保留图钉和连线" ${p.label ? '' : 'hidden'}>去掉名字</button><button data-act="del" class="danger">删除</button>`;
         }
         if (s.type === 'thread') {
             const t = threads().find(x => x.id === s.id);
             if (!t)
                 return '';
-            return `<span class="ev-bar-cap" title="上下拖线可以调松紧">线</span><span class="ev-inks">${Object.keys(THREAD).map(k => `<button data-act="tcolor" data-v="${k}" class="${t.color === k ? 'on' : ''}" style="--c:${THREAD[k][1]}"></button>`).join('')}</span>
-        <input data-act="tlabel" value="${esc(t.label || '')}" placeholder="写在线上的关系" maxlength="40">
+            return `<span class="ev-inks">${threadColors('data-act', t.color)}</span>
+        <button data-act="dash" aria-pressed="${!!t.dashed}" title="切换实线或虚线">${t.dashed ? '虚线' : '实线'}</button>
+        <button data-act="number" title="给连线添加或移除编号">编号</button>
+        <input data-act="tlabel" aria-label="关系名称" value="${esc(t.label || '')}" placeholder="写在线上的关系" maxlength="40">
         <button data-act="sag-" title="拉紧">拉紧</button><button data-act="sag+" title="放松">放松</button><button data-act="del" class="danger">剪断</button>`;
         }
         if (s.type === 'mark') {
@@ -1301,6 +1382,20 @@
         S.doc.hidden = false;
         notify();
     } }
+    function dropArmed(sx, sy, e) {
+        const asset = S.armed, quick = S.quick;
+        S.armed = null;
+        syncArmed();
+        place(asset, sx, sy, e.clientX, e.clientY);
+        if (quick === 'pin') {
+            bar.querySelector('[data-act=plabel]')?.focus({ preventScroll: true });
+        } else if (quick === 'note' && S.sel?.type === 'item') {
+            const it = itemById(S.sel.id);
+            enterEdit(it);
+            const ie = els.get(it.id), bounds = ie.getBoundingClientRect();
+            addBlockAt(it, ie, { clientX: bounds.left + bounds.width * 0.12, clientY: bounds.top + bounds.height * 0.23 });
+        }
+    }
     function place(assetId, sx, sy, clientX, clientY) {
         const a = catById.get(assetId), V = view();
         if (!a || !V)
@@ -1345,6 +1440,12 @@
         S.sel = { type: 'pin', id: p.id };
         return p;
     }
+    function nextNumber() {
+        const used = new Set(threads().map(t => (t.label || '').match(/^#(\d+)/)?.[1]));
+        let n = 1;
+        while (used.has(String(n))) n++;
+        return '#' + n;
+    }
     function connect(a, b) {
         if (a === b)
             return false;
@@ -1353,6 +1454,8 @@
             return false;
         }
         const t = { id: nid('t'), a, b, color: S.threadColor, label: '', sag: 0.07 };
+        if (S.dashed) t.dashed = true;
+        if (S.numbered) t.label = nextNumber();
         threads().push(t);
         return t;
     }
@@ -1413,6 +1516,12 @@
         window.addEventListener('pointercancel', done);
     }
     function bindLayer() {
+        stageEl().addEventListener('keydown', e => {
+            if (e.key !== 'Enter' || e.repeat || e.isComposing || !S.open || !S.armed || hiddenNow() || e.target !== M().cv) return;
+            e.preventDefault();
+            const m = M(), r = m.cv.getBoundingClientRect(), [sx, sy] = m.focusCenter ? m.focusCenter() : [m.vw / 2, m.vh / 2];
+            dropArmed(sx, sy, { clientX: r.left + sx, clientY: r.top + sy });
+        }, true);
         // 地图上：画标注、放置待放的素材、点线、绕线模式下插钉拉线
         stageEl().addEventListener('pointerdown', e => {
             if (!S.open || hiddenNow() || e.button > 0)
@@ -1431,10 +1540,7 @@
             if (S.armed) {
                 e.stopPropagation();
                 e.preventDefault();
-                const a = S.armed;
-                S.armed = null;
-                syncArmed();
-                place(a, sx, sy, e.clientX, e.clientY);
+                dropArmed(sx, sy, e);
                 return;
             }
             const t = hitThread(sx, sy);
@@ -1480,9 +1586,54 @@
             redrawThreads();
         });
         layer.addEventListener('pointerdown', onItemDown);
+        layer.addEventListener('click', e => {
+            const read = e.target.closest('[data-read]');
+            if (!read || !S.open) return;
+            e.stopPropagation();
+            const it = itemById(read.dataset.read);
+            if (it) {
+                S.sel = { type: 'item', id: it.id };
+                render();
+            }
+        });
+        pinsEl.addEventListener('keydown', e => {
+            if (!S.open || hiddenNow() || !['Enter', ' '].includes(e.key) || e.repeat) return;
+            const p = pinById(e.target.dataset.pin);
+            if (!p) return;
+            e.preventDefault();
+            e.stopPropagation();
+            if (S.mode !== 'thread' && !S.threadFrom) {
+                S.sel = { type: 'pin', id: p.id };
+                render();
+                bar.querySelector('[data-act=plabel]')?.focus({ preventScroll: true });
+            } else if (!S.threadFrom || S.threadFrom === p.id) {
+                S.threadFrom = S.threadFrom ? null : p.id;
+                render();
+                foot();
+            } else {
+                const start = S.threadFrom;
+                if (threads().some(t => (t.a === start && t.b === p.id) || (t.a === p.id && t.b === start))) {
+                    toast('这两枚图钉之间已经有一根线了');
+                    return;
+                }
+                commit();
+                const edge = connect(start, p.id);
+                S.threadFrom = S.cursor = null;
+                S.sel = { type: 'thread', id: edge.id };
+                changed();
+                foot();
+            }
+        });
         layer.addEventListener('dblclick', e => {
             if (!S.open || S.mode === 'thread' || S.markTool)
                 return;
+            const read = e.target.closest('[data-read]');
+            if (read) {
+                e.stopPropagation();
+                e.preventDefault();
+                goTo('item', read.dataset.read);
+                return;
+            }
             const ie = e.target.closest('.ev-item');
             if (!ie)
                 return;
@@ -1546,18 +1697,33 @@
                     schedSave();
                 }
             }
-            if (a === 'tlabel') {
-                const t = threads().find(x => x.id === S.sel.id);
+            if (a === 'tlabel' || a === 'plabel') {
+                const t = a === 'plabel' ? pinById(S.sel.id) : threads().find(x => x.id === S.sel.id);
                 if (t) {
-                    t.label = e.target.value.slice(0, 40);
+                    if (!e.target.dataset.started) {
+                        commit();
+                        e.target.dataset.started = '1';
+                    }
+                    t.label = e.target.value.slice(0, a === 'plabel' ? 500 : 40);
+                    const removeName = bar.querySelector('[data-act=unlabel]');
+                    if (removeName) removeName.hidden = !t.label;
                     bar._html = barHtml();
                     render();
+                    renderList();
                     schedSave();
                 }
             }
         });
-        bar.addEventListener('focusin', e => { if ((e.target.dataset.act || '') === 'tlabel')
-            commit(); });
+        bar.addEventListener('focusout', e => {
+            delete e.target.dataset.started;
+        });
+        bar.addEventListener('keydown', e => {
+            if (e.key === 'Enter' && !e.isComposing && e.target.matches('[data-act=plabel],[data-act=tlabel]')) {
+                e.preventDefault();
+                const anchor = S.sel?.type === 'pin' ? pinEls.get(S.sel.id) : M().cv;
+                anchor?.focus({ preventScroll: true });
+            }
+        });
         // 把图片文件直接拖到地图上
         stageEl().addEventListener('dragover', e => { if (S.open && [...(e.dataTransfer?.items || [])].some(i => i.kind === 'file')) {
             e.preventDefault();
@@ -1577,7 +1743,7 @@
             addPhotoFile(f, m.vw / 2, m.vh / 2);
         });
         window.addEventListener('keydown', e => {
-            if (!S.open || blockedNow())
+            if (!S.open || blockedNow() || removal)
                 return;
             const ae = document.activeElement, inField = !!ae && /INPUT|TEXTAREA|SELECT/.test(ae.tagName), typing = !!ae && (ae.isContentEditable || inField);
             if (e.key === 'Escape') {
@@ -1716,6 +1882,10 @@
     function onItemDown(e) {
         if (!S.open || e.button > 0)
             return;
+        if (e.target.closest('[data-read]')) {
+            e.stopPropagation();
+            return;
+        }
         const [sx, sy] = stageXY(e);
         const bdel = e.target.closest('.ev-bdel');
         if (bdel && S.editing) {
@@ -1817,10 +1987,7 @@
         e.stopPropagation();
         e.preventDefault();
         if (S.armed && catById.get(S.armed)) {
-            const a = S.armed;
-            S.armed = null;
-            syncArmed();
-            place(a, sx, sy, e.clientX, e.clientY);
+            dropArmed(sx, sy, e);
             return;
         }
         if (S.mode === 'thread') {
@@ -2343,10 +2510,16 @@
         }
         act(a, t);
     }
-    function act(a, t) {
+    function act(a, t, confirmed = false) {
         const s = S.sel;
         if (!s)
             return;
+        if (a === 'readFull') return goTo('item', t.dataset.id);
+        if (!confirmed && ['del', 'unclip', 'unpin', 'unlabel'].includes(a)) {
+            return confirmChange(s.type, s.id, a, () => {
+                if (S.sel?.id === s.id && S.sel.type === s.type) act(a, t, true);
+            });
+        }
         if (s.type === 'item') {
             const it = itemById(s.id);
             if (!it)
@@ -2543,6 +2716,19 @@
             if (!th)
                 return;
             switch (a) {
+                case 'dash':
+                    commit();
+                    if (th.dashed) delete th.dashed;
+                    else th.dashed = true;
+                    changed();
+                    return;
+                case 'number': {
+                    const label = th.label || '';
+                    commit();
+                    th.label = /^#\d+(?:\s|$)/.test(label) ? label.replace(/^#\d+\s*/, '') : (nextNumber() + ' ' + label).trim();
+                    changed();
+                    return;
+                }
                 case 'tcolor':
                     commit();
                     th.color = t.dataset.v;
@@ -2683,14 +2869,22 @@
         if (cfg.panelClass)
             panel.classList.add(cfg.panelClass);
         panel.hidden = true;
-        panel.innerHTML = `<header class="ev-head"><div class="ev-title"><b>标签</b><span lang="en">EVIDENCE</span></div><button class="ev-eye" id="evEye" data-p="show"></button><button class="ev-x" data-p="close" title="收起面板（标签仍留在地图上）">✕</button></header>
+        panel.innerHTML = `<header class="ev-head"><div class="ev-title"><b>标签与图钉</b><span lang="en">EVIDENCE</span></div><button class="ev-eye" id="evEye" data-p="show"></button><button class="ev-x" data-p="close" aria-label="关闭标签与图钉" title="收起面板（标签仍留在地图上）">✕</button></header>
       <div class="ev-hidden-note" id="evHiddenNote" hidden>地图上的标签已隐藏<button data-p="show">显示</button></div>
+      <div class="ev-quick"><button data-p="quick" data-v="pin" aria-pressed="false">放图钉</button><button data-p="quick" data-v="note" aria-pressed="false">写备注</button><button data-p="photo">加照片</button></div>
       <div class="ev-modes"><button data-p="mode" data-v="select" class="on">摆放</button><button data-p="mode" data-v="thread">绕线</button>
-        <span class="ev-tcolors">${Object.keys(THREAD).map(k => `<button data-p="tcolor" data-v="${k}" style="--c:${THREAD[k][1]}" class="${k === 'red' ? 'on' : ''}" title="线的颜色"></button>`).join('')}</span></div>
+        <span class="ev-tcolors">${threadColors('data-p', S.threadColor)}</span></div>
+      <div class="ev-thread-options" hidden><label><input type="checkbox" data-p="dashed">虚线</label><label><input type="checkbox" data-p="numbered">新线编号</label><button data-p="pinStart">聚焦图钉</button></div>
       <nav class="ev-tabs">${TABS.map(([k, n]) => `<button data-p="tab" data-v="${k}"${k === 'paper' ? ' class="on"' : ''}>${n}</button>`).join('')}</nav>
       <div class="ev-body" id="evBody"></div>
       <footer class="ev-foot" id="evFoot"></footer>`;
         document.body.appendChild(panel);
+        panel.addEventListener('keydown', e => {
+            if (e.target.matches('.ev-row') && ['Enter', ' '].includes(e.key)) {
+                e.preventDefault();
+                e.target.click();
+            }
+        });
         panel.addEventListener('click', e => {
             const b = e.target.closest('[data-p]');
             if (!b)
@@ -2698,6 +2892,29 @@
             const p = b.dataset.p, v = b.dataset.v;
             if (p === 'close')
                 return toggle(false);
+            if (p === 'quick' || p === 'photo') {
+                const cancel = S.quick === v && S.quick;
+                panel.querySelector('[data-p=mode][data-v=select]').click();
+                S.markTool = S.armed = S.quick = null;
+                if (p === 'quick' && !cancel) {
+                    unhide();
+                    S.quick = v;
+                    S.armed = v === 'pin' ? S.pinStyle : 'index-card';
+                    if (!e.detail) M().cv?.focus({ preventScroll: true });
+                }
+                syncArmed();
+                if (p === 'quick') return;
+            }
+            if (p === 'pinStart') {
+                const first = pinsEl.querySelector('.ev-pin[tabindex="0"]');
+                if (first) first.focus({ preventScroll: true });
+                else toast('请先在当前视野放图钉，或从清单定位。');
+                return;
+            }
+            if (p === 'dashed' || p === 'numbered') {
+                S[p] = b.checked;
+                return;
+            }
             if (p === 'mode') {
                 S.mode = v;
                 S.threadFrom = null;
@@ -2713,6 +2930,7 @@
                         renderBody();
                 }
                 panel.querySelectorAll('[data-p=mode]').forEach(x => x.classList.toggle('on', x.dataset.v === v));
+                syncThreadOptions();
                 foot();
                 render();
                 return;
@@ -2725,6 +2943,10 @@
                 return;
             }
             if (p === 'tab') {
+                if (S.quick) {
+                    S.armed = null;
+                    syncArmed();
+                }
                 const switched = S.tab !== v;
                 S.tab = v;
                 if (v !== 'mark' && S.markTool) {
@@ -2864,6 +3086,7 @@
                 if (a.group === 'pin')
                     S.pinStyle = id;
                 if (!dragging) {
+                    S.quick = null;
                     S.armed = S.armed === id ? null : id;
                     S.markTool = null;
                     syncArmed();
@@ -2883,7 +3106,20 @@
         });
         syncHiddenUi();
     }
-    function syncThreadColor() { if (!panel) return; panel.querySelectorAll('[data-p=tcolor]').forEach(x => x.classList.toggle('on', x.dataset.v === S.threadColor)); }
+    function syncThreadOptions() {
+        if (!panel) return;
+        panel.querySelector('.ev-thread-options').hidden = S.mode !== 'thread';
+        for (const k of ['dashed', 'numbered']) panel.querySelector('[data-p=' + k + ']').checked = !!S[k];
+        panel.querySelectorAll('[data-p=mode]').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.v === S.mode)));
+    }
+    function syncThreadColor() {
+        if (!panel) return;
+        panel.querySelectorAll('[data-p=tcolor]').forEach(x => {
+            const active = x.dataset.v === S.threadColor;
+            x.classList.toggle('on', active);
+            x.setAttribute('aria-pressed', String(active));
+        });
+    }
     function syncHiddenUi() {
         const eye = panel && panel.querySelector('#evEye');
         if (!eye)
@@ -2898,6 +3134,8 @@
         }
     }
     function syncArmed() {
+        if (!S.armed) S.quick = null;
+        panel.querySelectorAll('[data-p=quick]').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.v === S.quick)));
         panel.querySelectorAll('[data-asset]').forEach(x => x.classList.toggle('armed', x.dataset.asset === S.armed));
         stageEl().classList.toggle('ev-armed', !!S.armed);
         stageEl().classList.toggle('ev-drawing', !!S.markTool);
@@ -2917,7 +3155,7 @@
         }
         f.textContent = a ? `在地图上点一下，放下「${a.name}」· Esc 取消`
             : tool ? `在地图上${tool[3] === 'glyph' ? '点一下放下，或按住拖出大小，画' : '按住拖动画'}「${toolName(tool)}」；可以连着画 · Esc 或再点一下这支笔停下`
-                : S.mode === 'thread' ? (S.threadFrom ? '点下一枚图钉，或在空白处点一下自动插钉；线会一路绕下去 · Esc 结束这一串' : '点一枚图钉开始（或在空白处点一下插钉），也可以从一枚钉直接拖到另一枚')
+                : S.mode === 'thread' ? (S.threadFrom ? '点下一枚图钉接线。键盘用 Tab 选择，再按回车。Esc 结束。' : '点击两枚图钉绕线，点空白处可插钉。键盘选「聚焦图钉」，用 Tab 和回车选起点、终点。')
                     : '拖到地图上，或点一下再到地图上点位置。双击纸张写字；图片可直接拖进地图或粘贴。';
     }
     function thumb(a) { return `<button class="ev-th ev-g-${a.group || a.kind}${S.armed === a.id ? ' armed' : ''}" data-asset="${a.id}" title="${esc(a.name)}"><img src="${BASE}assets/${a.thumb}" alt="" draggable="false"><span>${esc(a.name)}</span></button>`; }
@@ -2977,7 +3215,7 @@
         const insTier = (cl) => G0.Inscribe ? `${G0.Inscribe.presetLabel(cl.preset)} · ${G0.Inscribe.tierLabel(cl.minLv, cl.maxLv)} · ${cl.pts?.length >= 2 ? '曲线' + cl.pts.length + '点' : '单点'}` : '';
         const html = [
             ...(!cfg.noWall ? [sec('地图嵌字', customLabels.map(cl => row('inscribe', cl.id, `<i style="--c:${cl.color || '#5f88a8'}"></i>`, cl.text || '（未命名）', insTier(cl))), '还没有自定义嵌字，可在左侧工具栏打开「嵌字」添加。')] : []),
-            sec('纸张与照片', sheets.map(it => { const pinned = pins().some(p => p.on === it.id), clipped = items().some(c => c.binds && c.binds.includes(it.id)); return row('item', it.id, '<i class="sq"></i>', sheetTitle(it), [it.kind === 'photo' ? '照片' : assetOf(it)?.name, clipped ? '夹在一叠里' : '', pinned ? '已钉住' : ''].filter(Boolean).join(' · ')); }), '地图上还没有纸张。'),
+            sec('纸张与照片', sheets.map(it => { const pinned = pins().some(p => p.on === it.id), clipped = items().some(c => c.binds && c.binds.includes(it.id)); return row('item', it.id, '<i class="sq"></i>', sheetTitle(it), [it.kind === 'photo' ? '照片' : assetOf(it)?.name, S.doc.hidden ? '已隐藏' : compactSheet(it) ? '缩略显示' : '', clipped ? '夹在一叠里' : '', pinned ? '已钉住' : ''].filter(Boolean).join(' · ')); }), '地图上还没有纸张。'),
             sec('图钉', pins().map(p => { const n = threads().filter(t => t.a === p.id || t.b === p.id).length, host = p.on && itemById(p.on); return row('pin', p.id, `<i style="--c:${COLOR_OF(p.style)}"></i>`, pinLabel(p), [host ? `钉在「${sheetTitle(host)}」上` : '地图上', n ? `${n} 根线` : '', Math.round((p.size || 1) * 100) + '%'].filter(Boolean).join(' · ')); }), '还没有图钉。'),
             sec('线', threads().map(t => row('thread', t.id, `<i class="ln" style="--c:${(THREAD[t.color] || THREAD.red)[1]}"></i>`, t.label || `${pinLabel(pinById(t.a))} — ${pinLabel(pinById(t.b))}`, t.label ? `${pinLabel(pinById(t.a))} — ${pinLabel(pinById(t.b))}` : '')), '还没有拉线。'),
             sec('标注', marks().map(m => row('mark', m.id, `<i class="ln" style="--c:${m.color}"></i>`, markName(m), '')), '还没有箭头、线、圈或符号。'),
@@ -3034,16 +3272,19 @@
         if (S.editing)
             exitEdit(true);
         S.sel = sel;
-        m.flyTo(x, y, Math.max(3, m.zoomRel ? Math.min(8, m.zoomRel()) : 5));
+        const sheet = k === 'item' ? itemById(id) : k === 'pin' ? itemById(pinById(id)?.on) : null;
+        const rel = isSheet(sheet) && sheet.h > 0 && m.fitScale ? m.vh * 0.55 / (sheet.h * m.fitScale()) : Math.max(3, m.zoomRel ? Math.min(8, m.zoomRel()) : 5);
+        m.flyTo(x, y, rel);
         render();
     }
-    function removeEntry(k, id) {
+    function removeEntry(k, id, confirmed = false) {
         if (k === 'inscribe') {
             if (G0.Inscribe)
                 G0.Inscribe.removeById(id);
             renderList();
             return;
         }
+        if (!confirmed) return confirmChange(k, id, 'del', () => removeEntry(k, id, true));
         commit();
         if (k === 'pin') {
             const p = pinById(id);
@@ -3106,6 +3347,8 @@
         }
         S.open = want;
         panel.hidden = !want;
+        if (!want) removal?.close();
+        syncThreadOptions();
         if (!want) {
             exitEdit();
             S.sel = null;
@@ -3130,7 +3373,8 @@
         return;
     } try {
         if (window.parent !== window)
-            window.parent.postMessage({ channel: 'daylight-atlas', type: 'evidence', scope: board?.site.kind, place: board?.name, open: S.open, hidden: !!S.doc.hidden, count: count(), history: inHistory() }, location.origin);
+            window.parent.postMessage({ channel: 'daylight-atlas', type: 'evidence', scope: board?.site.kind, place: board?.name, open: S.open, hidden: !!S.doc.hidden, count: count(),
+                worldCount: world.doc.items.length + world.doc.pins.length + world.doc.threads.length + world.doc.marks.length, history: inHistory() }, location.origin);
     }
     catch (_) { } }
     let toastTimer = 0;
@@ -3329,7 +3573,7 @@
         if (panel) {
             const title = panel.querySelector('.ev-title');
             if (title) {
-                title.firstChild.textContent = board ? (board.site.kind === 'city' ? '城市标签' : '实景标签') : '标签';
+                title.firstChild.textContent = board ? (board.site.kind === 'city' ? '城市标签' : '实景标签') : '标签与图钉';
                 title.lastChild.textContent = board ? board.name : 'EVIDENCE';
                 title.title = board ? board.name : '';
                 title.style.overflow = 'hidden';
