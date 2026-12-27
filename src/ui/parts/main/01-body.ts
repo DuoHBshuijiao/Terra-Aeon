@@ -64,7 +64,7 @@
     // 法定身份取自国家本身，地图上的地方分布（含独立重摇）与历史人口构成分别展示。
     function countryFacts(d: any, k: {
         civ: number; culture: number; liege: number; capital: number; language: number; religion: number;
-        name: string; short?: string; regimeOverride?: string; formLabel?: string;
+        name: string; short?: string; regimeOverride?: string; formLabel?: string; fromHistory?: number;
     }) {
         const culture = d.cultures[k.civ] || d.cultures[k.culture], liege = d.countries[k.liege];
         const regime = k.regimeOverride ? G.AdminSys.regimeName(k.regimeOverride) : k.formLabel;
@@ -81,7 +81,11 @@
         const facts = [...identity, ...polity, ['行政制度', G.AdminSys.NAME[G.AdminSys.mapClass(k)]]];
         const subjects = d.countries.filter((c: { liege: number }) => d.countries[c.liege] === k);
         if (subjects.length) facts.push(['附庸国', subjects.map((c: { name: string }) => c.name).join('、')]);
-        return factsList(facts);
+        const p=k.fromHistory;
+        const link = typeof p==='number' && p>=0 && d.info.hasHistory && !d.cfg?.soloRolls?.country
+            ? `<button type="button" class="topic-rename" data-past="${p}" data-present="${d.countries.indexOf(k)}">本国历史</button>`
+            : '<small>本国尚无可关联的历史政权。</small>';
+        return factsList(facts)+link;
     }
     appMain.dejureName = (o: { aliasBare?: string; bare?: string; suffix: string; name: string }) => appMain.noPrefix && o.aliasBare ? o.aliasBare : appMain.noPrefix && o.bare ? o.bare + o.suffix : o.name; // 直属头衔（分治后旧帝国的余部称“西×”）
     appMain.dejureRootName = (o: { bare?: string; suffix: string; rootName?: string; name: string }) => appMain.noPrefix && o.bare ? o.bare + o.suffix : o.rootName || o.name; // 按法统看：本名
@@ -178,7 +182,7 @@
     function objOf(id: string) {
         const idx = id.indexOf(':');
         if (idx < 0 || !appMain.data) return null;
-        const k: any = id.slice(0, idx), v = id.slice(idx + 1);
+        const k = id.slice(0, idx), v = id.slice(idx + 1);
         if (k === 'wonder') return (appMain.data.wonders || []).find((x: { id: string | number }) => x.id === v) || null;
         if (k === 'work') return (appMain.data.works || []).find((x: { id: string | number }) => x.id === v) || null;
         if (k === 'natural') return (appMain.data.naturals || []).find((x: any) => x.id === v) || null;
@@ -325,7 +329,7 @@
         inp.addEventListener('blur', () => finish(true));
     };
     appMain.onRename = (id: string, current: string, cx: number, cy: number) => {
-        if (fixedEarthName(id)) { toastMain('这个名称属于实测底图'); return; }
+        if (fixedEarthName(id)) { toastMain('实测地球底图名称只读。可用嵌字另加标注。'); return; }
         if (id && id.startsWith('custom:') && G.Inscribe) {
             G.Inscribe.openFor(id.slice(7));
             return;
@@ -335,24 +339,42 @@
             else nameEditor.remove();
         }
         const box = document.createElement('div') as HTMLDivElement & { _cancelRename?: () => void };
-        box.className = 'name-editor';
-        box.innerHTML = `<input value="${escMain(current || '')}" maxlength="40"><small>回车保存 · Esc 取消 · 清空恢复原名</small>`;
+        box.className = 'name-editor place-name-editor';
+        const target = objOf(id);
+        const original = target?._n0 ?? target?._orig ?? (id==='world' ? appMain.data.stats.worldName+'星' : current);
+        box.setAttribute('role','dialog');
+        box.setAttribute('aria-label','修改名称');
+        box.innerHTML = `<label>当前名称<input value="${escMain(current || '')}" maxlength="40"></label>
+            <small>原名　${escMain(original||'未记录')}</small><small>只改本世界的显示名称，历史记录保留当时称谓。</small>
+            <div><button data-reset>恢复原名</button><button data-dismiss>取消</button><button data-apply>保存</button></div>`;
         document.body.appendChild(box);
         nameEditor = box;
-        box.style.left = Math.max(8, Math.min(innerWidth - 260, cx - 120)) + 'px';
-        box.style.top = Math.max(8, Math.min(innerHeight - 80, cy - 22)) + 'px';
+        box.style.left = Math.max(8,Math.min(innerWidth-box.offsetWidth-12,cx-130))+'px';
+        box.style.top = Math.max(64,Math.min(innerHeight-box.offsetHeight-72,cy-28))+'px';
         const inp = box.querySelector('input')!;
         inp.focus();
         inp.select();
         let done = false;
-        const finish = (ok: boolean) => { if (done)
-            return; done = true; if (ok)
-            setName(id, inp.value); box.remove(); if (nameEditor === box) nameEditor = null; };
+        const finish = (ok:boolean) => {
+            if (done) return;
+            done = true;
+            if (ok) setName(id, inp.value);
+            box.remove();
+            if (nameEditor === box) nameEditor = null;
+        };
         box._cancelRename = () => finish(false);
-        inp.addEventListener('keydown', (e: KeyboardEvent) => { if (e.key === 'Enter')
-            finish(true); if (e.key === 'Escape')
-            finish(false); e.stopPropagation(); });
-        inp.addEventListener('blur', () => finish(true));
+        box.querySelector('button[data-reset]')!.addEventListener('click',()=>{inp.value='';finish(true);});
+        box.querySelector('button[data-dismiss]')!.addEventListener('click',()=>finish(false));
+        box.querySelector('button[data-apply]')!.addEventListener('click',()=>finish(true));
+        box.addEventListener('keydown',e=>{
+            e.stopPropagation();
+            if (e.isComposing) return;
+            if (e.key==='Enter' && e.target===inp) finish(true);
+            if (e.key==='Escape') finish(false);
+        });
+        box.addEventListener('focusout',e=>{
+            if (!box.contains(e.relatedTarget as Node|null)) finish(false);
+        });
     };
     document.addEventListener('dblclick', (e: any) => { const el = e.target.closest('[data-name-id]'); if (!el || !appMain.data)
         return; e.preventDefault(); const id = el.dataset.nameId; const cur = id === 'world' ? mainDollar('worldName').textContent : ((objOf(id) || {}).name || appMain.names[id] || (el.textContent || '').trim()); appMain.onRename(id, cur, e.clientX, e.clientY); });
@@ -369,10 +391,11 @@
             toastMain(error.message, 9000);
     }
     function startWorker() {
-        worker = new Worker('core/worker.js?build=1711r87');
-        worker.onmessage = (e: MessageEvent) => onMsg(e.data);
-        worker.onerror = (e: ErrorEvent) => failWorkerPending(new Error('推演线程失败：' + (e.message || '未知错误')));
-        worker.onmessageerror = () => failWorkerPending(new Error('推演线程消息反序列化失败'));
+        worker = new Worker('core/worker.js?build=1711r91');
+        const owner = worker;
+        worker.onmessage = (e: MessageEvent) => { if (owner === worker) onMsg(e.data); };
+        worker.onerror = (e: ErrorEvent) => { if (owner === worker) failWorkerPending(new Error('推演线程失败：' + (e.message || '未知错误'))); };
+        worker.onmessageerror = () => { if (owner === worker) failWorkerPending(new Error('推演线程消息反序列化失败')); };
     }
     function postMain(m: unknown) { worker.postMessage(m); }
     function call(type: string, payload: Record<string, unknown>, onProgressCb?: (stage: string, fraction: number) => void): any {
@@ -486,7 +509,7 @@
             return;
         }
         if (m.type === 'ready')
-            return onReady(m);
+            return finishGeneration(m);
         if (m.type === 'overlays')
             return onOverlays(m);
         if (m.type === 'strip' || m.type === 'stripEnd' || m.type === 'frame') {
@@ -625,8 +648,45 @@
         [/等高线|气象场|渲染|图/, ['正在给地图上色', '正在描绘等高线']]
     ];
     let funKey = '';
-    let genCfg: any = null, pendingGeneration: any = null, spinT: any = 0, progMax: any = 0;
-    function generationFailed(error: any, restartWorker: boolean = false) {
+    let genCfg: any = null, pendingGeneration: any = null, spinT = 0, progMax = 0;
+    let jobSerialMain = 0;
+    function showTaskMain(name: string, seed: number | null, kind: string, cancelMode = ''): void {
+        const progress = mainDollar('progress');
+        delete progress.dataset.unload;
+        Object.assign(progress.dataset, { task: String(++jobSerialMain), name, seed: seed == null ? '' : String(seed), kind, cancelMode, snapshot: '' });
+        const actions = mainDollar('generationErrorActions');
+        if (actions) { actions.replaceChildren(); actions.hidden = true; }
+        mainDollar('progBar').style.width = '0%';
+        mainDollar('progStage').textContent = '正在准备' + kind;
+        progress.hidden = false;
+    }
+    function discardWorkerMain(): void {
+        map.cancelTiles();
+        worker.terminate();
+        for (const request of pending.values()) request.reject(new DOMException('已离开本次推演', 'AbortError'));
+        pending.clear();
+        // 此时线程已失效或已切到新世界，旧记录必须从存档恢复。
+        appMain.data = appMain.state = null;
+        history.replaceState(null, '', location.pathname + location.search);
+        startWorker();
+    }
+    appMain.dismissGeneration = (): void => {
+        if (!pendingGeneration && mainDollar('progress').dataset.unload) discardWorkerMain();
+    };
+    appMain.stopGeneration = (id: string): boolean => {
+        const task = mainDollar('progress').dataset;
+        if (!pendingGeneration || id !== task.task || !task.cancelMode) return false;
+        const edit = task.cancelMode === 'edit', started = pendingGeneration.posted;
+        generationFailed(new Error('已取消本次推演'));
+        if (started) discardWorkerMain();
+        const actions = mainDollar('generationErrorActions');
+        if (edit) actions.querySelector('[data-resume="edit"]')?.click();
+        else { mainDollar('progress').hidden = true; G.Home.show(); }
+        actions.hidden = true;
+        actions.replaceChildren();
+        return true;
+    };
+    function generationFailed(error: Error, restartWorker = false, resume?: () => void): void {
         const failed = pendingGeneration;
         if (!failed)
             return;
@@ -636,6 +696,8 @@
         mainDollar('terrainPreviewWrap').hidden = true;
         mainDollar('spinGlobe').hidden = false;
         mainDollar('progress').querySelector('.progress-card')!.classList.remove('has-terrain-preview');
+        mainDollar('progress').dataset.cancelMode = '';
+        if (restartWorker || failed.finishing) mainDollar('progress').dataset.unload = '1';
         mainDollar('progTitle').textContent = '世界推演失败';
         mainDollar('progTitle').style.opacity = '1';
         mainDollar('progStage').textContent = '已保留这次的世界设置';
@@ -650,27 +712,24 @@
             note.after(actions);
         }
         actions.replaceChildren();
-        const add = (label: any, action: any, primary?: any) => {
+        const add = (label: string, action: () => void, primary?: boolean) => {
             const button = document.createElement('button');
             button.className = 'btn ' + (primary ? 'primary' : 'ghost');
             button.textContent = label;
+            if (label === '修改设置') button.dataset['resume'] = 'edit';
+            if (label === '返回原地图' || label === '返回编辑修改') button.dataset['resume'] = 'return';
             button.onclick = action;
             actions.append(button);
         };
-        add('重试', () => {
+        add(resume ? '重新打开结果' : '重试', () => {
+            if (resume) { resume(); return; }
             mainDollar('progress').hidden = true;
-            if (restartWorker) {
-                worker.terminate();
-                startWorker();
-            }
+            if (restartWorker) discardWorkerMain();
             generate(failed.state, failed.restore, failed.preparedTerrain, failed.opts);
         }, true);
         add('修改设置', () => {
             mainDollar('progress').hidden = true;
-            if (restartWorker) {
-                worker.terminate();
-                startWorker();
-            }
+            if (restartWorker || failed.finishing) discardWorkerMain();
             const libraries = [['libs', () => G.Home.snapshot()], ['rlibs', () => G.RelLib.snapshot()], ['slibs', () => G.SpeciesLib.snapshot()]];
             const before = libraries.map(([, snapshot]: any) => { try {
                 return JSON.stringify(snapshot());
@@ -699,12 +758,15 @@
             }
             catch (_: unknown) { /* 回调失败不影响错误界面 */ }
             note.textContent += '　创作底稿已保存，没有受到影响。';
-            add('返回编辑修改', () => { mainDollar('progress').hidden = true; if (restartWorker) {
-                worker.terminate();
-                startWorker();
-            } cb.onReturn({ restartWorker }); });
+            add(cb.returnToMap ? '返回原地图' : '返回编辑修改', () => {
+                mainDollar('progress').hidden = true;
+                const restart = restartWorker || !!failed.finishing;
+                if (restart) discardWorkerMain();
+                cb.onReturn({ restartWorker: restart });
+            });
         }
-        add(appMain.data ? '返回地图' : '返回首页', () => {
+        if (!cb?.returnToMap) add(appMain.data && !restartWorker && !failed.finishing ? '返回地图' : '返回首页', () => {
+            appMain.dismissGeneration();
             mainDollar('progress').hidden = true;
             if (!appMain.data)
                 G.Home.show();
@@ -721,9 +783,15 @@
         G.Timeline?.cancelLoading();
         if (G.Evidence && typeof G.Evidence.flush === 'function')
             G.Evidence.flush();
-        pendingGeneration = { state: st, restore, preparedTerrain, opts };
+        const task = { state: st, restore, preparedTerrain, opts };
+        pendingGeneration = task;
+        const kind = opts?.creationBuild ? '草稿生成' : opts?.reroll ? '重新推演' : opts?.importedRecord ? '导入存档'
+            : st.earthReference ? '个人地球' : restore ? '打开存档' : st.terrainInput ? '图片建图' : '创建世界';
+        showTaskMain(st.worldName || opts?.creationBuild?.name || opts?.reroll?.name || restore?.name || '新世界', st.seed, kind,
+            opts?.creationBuild || opts?.reroll || opts?.importedRecord || opts?.editAfterLoad ? '' : restore ? 'home' : 'edit');
         try {
             await Promise.all([G.Home.loadBuiltin(), G.RelLib.load()]);
+            if (pendingGeneration !== task) return;
             if (G.City)
                 G.City.close();
             map.cancelTiles();
@@ -735,6 +803,7 @@
                 st.slibs = G.SpeciesLib.snapshot();
             if (!restore)
                 await G.MapImport.ensureGrid(st);
+            if (pendingGeneration !== task) return;
             G.Config.validateState(st);
             // 世界创作底稿：读出玩家确认的人文设定，随推演请求一起交给引擎（底稿本身只读，推演失败也不受影响）
             // 1.5.0 重摇编辑过的世界（partial）：只把你画过、改过的图层当设定，其余图层按种子与重摇版本重新推演
@@ -758,6 +827,7 @@
             }
             const earthReference = st.earthReference ? opts?.earthReference ?? await G.BuiltinEarth.load() : undefined;
             const current = st.humanEdit && !editRef ? G.Studio.engineInputFor(await G.Studio.docFromAsset(st.humanEdit.pack), { current: true }) : undefined;
+            if (pendingGeneration !== task) return;
             delete st.requiresLibraries;
             G.Home.hide();
             mainDollar('libPage').hidden = true;
@@ -793,18 +863,23 @@
             // 后段是阶段规则版本与重摇计数；带创作底稿/手绘地形/个人地球的世界不走这条路（见 Worker 守卫）。
             const snapshotSignature = st.earthReference || st.creation || st.humanEdit || st.terrainInput ? undefined
                 : [G.Config.encode({ ...st, soloRolls: {} }), VER, G.HumanRules.VERSION].join('\0') + '|' + [genCfg.terrainV, genCfg.soilV, genCfg.climateV, genCfg.histV, JSON.stringify(genCfg.rolls || {})].join('|');
+            pendingGeneration.posted = true;
             postMain({ type: 'generate', cfg: genCfg, terrainRaster, creation, creationFull, current, earthReference, earthCacheKey, snapshotSignature });
         }
         catch (error: unknown) {
-            generationFailed(error instanceof Error ? error : new Error(String(error)));
+            if (pendingGeneration === task) generationFailed(error instanceof Error ? error : new Error(String(error)));
         }
     }
     function onProgress(m: any) {
+        if (!pendingGeneration) return;
+        if (/本机(快照|存档)/.test(m.stage) && !m.stage.includes('保存'))
+            mainDollar('progress').dataset.snapshot = m.stage.split(' · ').pop()?.split('，')[0] || '';
         // 进度只进不退：各阶段的报告值偶有交错，界面上取已到达的最大值
         const f = progMax = Math.max(progMax, Math.min(1, m.f || 0));
         mainDollar('progStage').textContent = m.stage;
         mainDollar('progBar').style.width = Math.floor(f * 100) + '%';
-        G.Home.setJob({ name: pendingGeneration?.state?.worldName || '新世界', seed: pendingGeneration?.state?.seed ?? appMain.state?.seed, stage: m.stage, f });
+        const identity = mainDollar('progress').dataset;
+        G.Home.setJob({ name: identity.name, seed: identity.seed, stage: m.stage, f });
         const k: any = funKey !== 'restore' && FUN.find(([re]: any) => re.test(m.stage));
         if (k && k[0].source !== funKey) {
             funKey = k[0].source;
@@ -845,14 +920,46 @@
         c.stroke();
         requestAnimationFrame(() => spinGlobe(job));
     }
+    async function finishGeneration(m: Parameters<typeof onReady>[0]): Promise<void> {
+        const task = pendingGeneration;
+        if (!task || task.finishing) return;
+        task.finishing = true;
+        mainDollar('progress').dataset.cancelMode = '';
+        delete mainDollar('progress').dataset.unload;
+        mainDollar('progStage').textContent = '正在建立地点索引与绘制地图';
+        try {
+            if (!G.AdminSys?.NAME || typeof G.AdminSys.mapClass !== 'function') {
+                const url = document.querySelector<HTMLScriptElement>('script[src^="core/admin.js?"]')?.src;
+                if (url) await new Promise<void>((resolve) => {
+                    const tag = document.createElement('script');
+                    tag.onload = tag.onerror = () => resolve();
+                    tag.src = url;
+                    document.head.append(tag);
+                });
+                if (!G.AdminSys?.NAME || typeof G.AdminSys.mapClass !== 'function')
+                    throw new Error('行政制度组件 core/admin.js 缺失或版本不匹配。已保留推演结果，请恢复同版文件后重新打开。');
+            }
+            await onReady(m);
+        } catch (error) {
+            if (pendingGeneration !== task) return;
+            const reason = error instanceof Error ? error.message : String(error);
+            generationFailed(new Error('打开地图失败 · ' + reason), false, () => {
+                if (pendingGeneration) return;
+                mainDollar('generationErrorActions').hidden = true;
+                task.finishing = false;
+                pendingGeneration = task;
+                void finishGeneration(m);
+            });
+        }
+    }
     async function onReady(m: any) {
         if (!pendingGeneration)
             return;
         const myReadySeq = ++readySeq;
         if (m.worldGen !== undefined)
             appMain._worldGen = m.worldGen;
-        const { reroll, creationBuild, editAfterLoad, importedRecord, importHandle, earthArchive } = pendingGeneration.opts || {};
-        appMain.state = pendingGeneration.state;
+        const { reroll, creationBuild, editAfterLoad, importedRecord, importHandle, earthArchive, restoreMapView } = pendingGeneration.opts || {};
+        appMain.state = { ...pendingGeneration.state };
         const reference = pendingGeneration.earthGeography;
         appMain.earthGeography = reference && typeof reference === 'object' ? reference : null;
         appMain.historyShore = appMain.earthGeography ? (() => {
@@ -869,7 +976,6 @@
             };
         })() : null;
         genCfg = pendingGeneration.cfg;
-        pendingGeneration = null;
         const newKey = G.Config.encode(appMain.state);
         const previous = importedRecord || recordOf(creationBuild?.replacesKey || newKey);
         const stored = appMain.isBuiltinEarth() && reroll ? null : previous;
@@ -904,7 +1010,6 @@
             if (picked && !creationBuild && !reroll)
                 appMain.names = { ...appMain.names, world: picked };
         }
-        mainDollar('progress').hidden = true;
         const s = m.stats;
         if (stored?.name && !appMain.names.world && stored.name !== s.worldName + '星')
             appMain.names.world = stored.name;
@@ -927,7 +1032,7 @@
         if (G.Evidence)
             G.Evidence.load(isSoloOnly ? reroll.evidence : (reroll && !stored ? (keepGeoOverlays ? reroll.evidence : null) : stored?.evidence), tools.markers);
         clearTools();
-        const prevView = reroll?.scope === 'only' && reroll.view ? reroll.view : null;
+        const prevView = restoreMapView ?? (reroll?.scope === 'only' && reroll.view ? reroll.view : null);
         map.setData(m, appMain.tileKey());
         if (prevView) {
             Object.assign(map.view, prevView);
@@ -954,7 +1059,18 @@
         // 写入失败（配额等）时旧记录原样保留，不再先写新后删旧导致新旧皆失。
         const rerollOld = reroll && reroll.oldKey !== newKey ? recordOf(reroll.oldKey) : undefined;
         const rerollDrop = !!rerollOld && !(rerollOld.people && rerollOld.people.length);
-        const savedRec = await saveWorld(true, rerollDrop ? reroll.oldKey : creationBuild?.replacesKey, earthArchive, importedRecord);
+        mainDollar('progStage').textContent = '地图已绘制，正在保存本机存档';
+        const persist = () => saveWorld(true, rerollDrop ? reroll.oldKey : creationBuild?.replacesKey, earthArchive, importedRecord);
+        let savedRec = await persist();
+        while (myReadySeq === readySeq && !appMain._lastSaveSucceeded) {
+            const retry = await offerRetryMain('地图已生成，本机保存未完成', [
+                mainDollar('worldName').textContent + ' · 种子 ' + appMain.state.seed,
+                mainDollar('toast').textContent || '请检查存档位置的写入权限和可用空间。',
+                '结果保留在本次窗口。可释放空间后只重试保存，或先看地图并在退出前导出备份。'
+            ], '重试保存', '先看地图');
+            if (!retry || myReadySeq !== readySeq) break;
+            savedRec = await persist();
+        }
         if (myReadySeq !== readySeq)
             return;
         if (importHandle && savedRec && appMain._lastSaveSucceeded)
@@ -987,10 +1103,14 @@
                 console.warn('重摇后未能带上草稿关联', e);
             }
         }
-        G.Home.setJob({ name: mainDollar('worldName').textContent, seed: appMain.state.seed, stage: m.info.fromWorldPack ? '已从完整世界数据包载入（免推演）' : m.info.fromEarthCache ? '已读取本机地球存档' : m.info.fromSnapshot ? '已读取本机世界快照' : '推演完成 · 用时 ' + (m.info.ms / 1000).toFixed(1) + ' 秒', f: 1, done: true, thumb: worldThumb() });
+        pendingGeneration = null;
+        mainDollar('generationErrorActions')?.replaceChildren();
+        mainDollar('progress').hidden = true;
+        G.Home.setJob({ name: mainDollar('worldName').textContent, seed: appMain.state.seed, stage: !appMain._lastSaveSucceeded ? '地图已生成，未能保存到本机' : m.info.fromWorldPack ? '已从完整世界数据包载入（免推演）' : m.info.fromEarthCache ? '已读取本机地球存档' : m.info.fromSnapshot ? '已读取本机世界快照' : '推演完成 · 用时 ' + (m.info.ms / 1000).toFixed(1) + ' 秒', f: 1, done: true, thumb: worldThumb() });
         const rollToast = () => {
             if (importedRecord && !appMain._lastSaveSucceeded) return '已打开导入的地图，但本机保存失败。请先另存为文件。';
             if (reroll && !appMain._lastSaveSucceeded) return '已重新推演，但未能保存到本机：原世界仍保留在「我的世界」里。请导出世界文件备份，或清理浏览器空间后重新保存。';
+            if (!appMain._lastSaveSucceeded) return '地图已生成，但本机存档写入失败。请在离开前导出备份。';
             if (m.info.cacheWarning) return '本机缓存保存失败，下次打开可能需要重新计算：' + m.info.cacheWarning;
             if (creationNotice) return appMain._lastSaveSucceeded ? creationNotice : '地图已生成，但未能保存到本机';
             if (!reroll && m.info.fromWorldPack) return `已从完整世界数据包载入（免推演） · 网格 ${m.W}×${m.H}`;
@@ -1284,6 +1404,7 @@
         map.cancelTiles();
         G.Config.validateState(st);
         const cfg = G.Config.toCfg(st);
+        showTaskMain(rerollMeta.name || mainDollar('worldName').textContent, st.seed, '单图重摇');
         pendingGeneration = { state: st, cfg, opts: { reroll: rerollMeta }, earthGeography: appMain.earthGeography || undefined };
         genCfg = cfg;
         G.Home.setJob({ name: rerollMeta.name || '世界', seed: st.seed, stage: `正在仅重摇「${rerollMeta.label}」`, f: 0.25 });

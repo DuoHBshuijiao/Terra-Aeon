@@ -195,6 +195,17 @@
         if (!S)
             return;
         const t = e.target, d = doc();
+        if (t.hasAttribute('data-country-find')) {
+            const country = d.countries.find((c: {name:string}) => c.name === t.value.trim());
+            if (!country) return toast('请在候选中选择完整国名。');
+            const select = ui.panel.querySelector('[data-opt="provCountry"]');
+            select.value = String(country.id);
+            select.dispatchEvent(new Event('change',{bubbles:true}));
+            const h = C.humanView(d), i = h.layers.country.findIndex((id:number,j:number) => id === country.id && h.land[j]);
+            if (i >= 0) centerOn((i%h.W+.5)/2,(Math.floor(i/h.W)+.5)/2);
+            else toast('该国尚未划定国土。');
+            return;
+        }
         if (t.dataset.riverWidth) {
             const isSource = t.dataset.riverWidth === 'source';
             const selected: any = isSource ? null : selRiver();
@@ -242,7 +253,9 @@
         if (t.dataset.opt) {
             const k = t.dataset.opt;
             if (k === 'res') {
-                resampleTo(+t.value);
+                const target = Number(t.value);
+                t.value = String(d.W * 2);
+                void previewResolution(target);
                 return;
             }
             if (k === 'seed') {
@@ -365,7 +378,7 @@
         }
     }
     function onKey(e: any) {
-        if (!S || !on || S.busy || ui.modal.querySelector('.st-publish, .mge'))
+        if (!S || !on || S.busy || ui.modal.querySelector('.st-publish, .st-preview, .mge'))
             return;
         if (e.target.dataset?.riverWidth === 'segment' && e.key === 'Escape') {
             const selected = selRiver();
@@ -472,13 +485,18 @@
             if (e.repeat || S.space)
                 return;
             S.space = true;
+            ui.cv.style.cursor = 'grab';
+            draw(true);
             const endSpace = () => {
-                if (S)
+                if (S) {
                     S.space = false;
+                    ui.cv.style.cursor = S.tool === 'pan' ? 'grab' : '';
+                    draw(true);
+                }
                 window.removeEventListener('keyup', upSpace);
                 window.removeEventListener('blur', endSpace);
             };
-            function upSpace(ev: any) { if (ev.key === ' ') endSpace(); }
+            function upSpace(ev: KeyboardEvent) { if (ev.key === ' ') endSpace(); }
             window.addEventListener('keyup', upSpace);
             window.addEventListener('blur', endSpace);
             return;
@@ -527,7 +545,52 @@
                 return; m.hidden = true; m.innerHTML = ''; res(!!(b && b.dataset.r === '1')); };
         });
     }
-    function resampleTo(res: any) {
+    // 仅预览和确认后才改工作底稿。取消、失焦和草稿写入失败都保留原撤销栈。
+    function draftDecision(title: string, content: string, actions: string[]): Promise<number> {
+        const modal = ui.modal, opener = document.activeElement;
+        return new Promise(resolve => {
+            modal.hidden = false;
+            modal.innerHTML = `<section class="st-dlg st-preview" role="dialog" aria-modal="true" aria-labelledby="stDecision">
+                <h3 id="stDecision">${esc(title)}</h3>${content}
+                <div class="st-row">${['取消', ...actions].map((label,i) => `<button class="btn ${i === actions.length ? 'primary' : 'ghost'}" data-r="${i}">${esc(label)}</button>`).join('')}</div></section>`;
+            const finish = (index:number) => {
+                modal.hidden = true;
+                modal.onclick = modal.onkeydown = null;
+                modal.replaceChildren();
+                if (opener instanceof HTMLElement && opener.isConnected) opener.focus({preventScroll:true});
+                resolve(index);
+            };
+            modal.onclick = (e: MouseEvent) => {
+                const button = e.target instanceof Element ? e.target.closest<HTMLElement>('[data-r]') : null;
+                if (button || e.target === modal) finish(Number(button?.dataset['r'] || 0));
+            };
+            modal.onkeydown = (e: KeyboardEvent) => {
+                if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(0); }
+            };
+            modal.querySelector('button').focus();
+        });
+    }
+    async function previewResolution(res: number) {
+        const session = S, d = doc(), old = d.W * 2;
+        if (S.follow || res === old || !G.Config.GRID_WIDTHS.includes(res)) return;
+        const km = (width: number) => (2 * Math.PI * d.radius / width).toFixed(1);
+        const choice = await draftDecision('更改推演网格', `<p>${old} × ${old / 2} → ${res} × ${res / 2}（${+(res/old).toFixed(3)} 倍）</p>
+            <p>赤道每格约 ${km(old)} → ${km(res)} km。重采样会改变细小岛屿与窄河岸的边缘，缩小时不足一格的地物可能消失。</p>
+            <p>将清空 ${S.undo.length} 步撤销和 ${S.redo.length} 步重做。可将当前尺寸的草稿另存到本机后再应用。</p>`,
+            ['直接应用', '另存草稿并应用']);
+        if (!choice || !on || session !== S) return;
+        if (choice === 2) {
+            busy('正在另存原尺寸草稿…');
+            try {
+                await saveDraft({...d, id:C.newId(), name: d.name.slice(0,27) + ' · ' + old + ' 原尺寸', created:Date.now()}, thumb());
+            } catch (e) {
+                toast('另存失败，保留原尺寸。' + (e instanceof Error ? e.message : String(e)));
+                return;
+            } finally { busy(null); }
+        }
+        if (on && session === S) resampleTo(res);
+    }
+    function resampleTo(res: number) {
         const d = doc(), W2 = res / 2, H2 = res / 4;
         if (W2 === d.W)
             return;
@@ -734,7 +797,7 @@
             return;
         }
         if (kind === 'tectonic')
-            tectonic().then(() => { S.step = 'terrain'; S.tool = 'raise'; renderAll(); }).catch((err: any) => toast('生成失败：' + err.message));
+            tectonic(false).then(() => { S.step = 'terrain'; S.tool = 'raise'; renderAll(); }).catch((err: Error) => toast('生成失败：' + err.message));
         if (kind === 'blank' && !geography)
             hint('用画陆地笔在海上起稿，再用抬高、降低或山脉笔调整起伏。');
     }
@@ -817,7 +880,7 @@
             syncMap();
         S.pending = differsFromBase();
         S.opened = true;
-        if (!st.savedAt)
+        if (!st.savedAt && !opt.previewCopy)
             markDirty(false);
         renderAll();
         saveBadge();
@@ -1046,7 +1109,7 @@
         ui.busy.hidden = true;
         return confirmBox('草稿与当前地图的尺寸不同', `旧草稿为 ${draft.W * 2}×${draft.H * 2}，会保留在草稿库。继续将从当前地图的 ${world.W * 2}×${world.H * 2} 原始地形开始编辑。`, '保留旧草稿，编辑当前地图');
     }
-    async function editWorld(state: any, name: any) {
+    async function editWorld(state: typeof app.state, name: string, asCopy = false): Promise<boolean | void> {
         app.leaveGlobe?.();
         buildStudio();
         const sequence = ++openSequence;
@@ -1081,7 +1144,8 @@
                 seatScores: x.seatScores, fullW: x.fullW, fullH: x.fullH };
             if (creation) {
                 const key = curWorldKey(), links = worldDrafts(), linked = links[key];
-                let d = await loadDraft(linked || creation.draft);
+                // 历史副本只取这张地图实际使用的底稿，不读入或改写未应用的本机编辑。
+                let d = asCopy ? null : await loadDraft(linked || creation.draft);
                 const packDoc = await docFromAsset(creation.pack);
                 if (sequence !== openSequence || source !== app.data) return;
                 if (!packDoc)
@@ -1095,7 +1159,7 @@
                     return;
                 if (!d || belongsElsewhere || wrongSize) {
                     d = C.unpack(C.pack(packDoc));
-                    if (wrongSize || belongsElsewhere)
+                    if (asCopy || wrongSize || belongsElsewhere)
                         d.id = C.newId();
                     else if (linked)
                         d.id = linked;
@@ -1103,6 +1167,7 @@
                 d.seed = x.seed;
                 bindPublishedTerrain(d, packDoc, x.elev, creation.pack.hash);
                 alignWorldName(d, packDoc, name);
+                if (asCopy) d.name = (name || d.name) + ' · 历史副本';
                 if (packDoc.currentElevation)
                     packDoc.currentElevation = full.full;
                 if (packDoc && x.countries && (!state.humanEdit || state.humanEdit.partial))
@@ -1113,10 +1178,11 @@
                 C.bindCityAffiliations(d, x);
                 C.bindCityAffiliations(packDoc, x);
                 if (sequence !== openSequence || source !== app.data) return;
-                const opened = await open(d, { sequence, source, follow: true, baseT: packDoc.terrain, baseL: packDoc.layers, full, baseDoc: packDoc, worldKey: curWorldKey() });
-                if (opened && S.pending)
+                const opened = await open(d, { sequence, source, follow: true, baseT: packDoc.terrain, baseL: packDoc.layers, full, baseDoc: packDoc,
+                    worldKey: asCopy ? null : curWorldKey(), previewCopy: asCopy });
+                if (opened && S.pending && !asCopy)
                     toast('接着上次的改动继续编辑：这些改动还没应用到地图。');
-                return;
+                return opened;
             }
             const key = curWorldKey();
             const fresh = C.newDoc({ W: x.W, H: x.H, seed: x.seed, name: name || '我的世界', radius: x.radius });
@@ -1159,6 +1225,47 @@
             if (sequence === openSequence && !S?.busy) ui.busy.hidden = true;
         }
     }
+    let copyingHistory = false;
+    async function buildHistoryCopy() {
+        if (on || copyingHistory || app.data?.info.hasHistory !== false) return;
+        const source = app.data, key = curWorldKey(), topic = app.topic(), tab = app.tab, season = app.season;
+        if (!key || !(app.state.humanEdit || app.state.creation)?.pack) {
+            toast('尚未推演历史，缺少已发布的创作底稿。请从原草稿重新生成。');
+            return;
+        }
+        app.map.stopMotion();
+        const view = { ...app.map.view };
+        const restore = (restartWorker = false) => {
+            if (!restartWorker && app.data === source && key === curWorldKey()) {
+                app.season = season;
+                app.setTopic(tab, topic);
+                Object.assign(app.map.view, view);
+                app.map.draw();
+                app.map.scheduleFrame();
+            } else if (!app.openWorldKey(key, { restoreMapView: view })) {
+                toast('原世界暂时无法打开，请从本机存档重新打开。');
+            }
+        };
+        copyingHistory = true;
+        try {
+            if (!await editWorld(app.state, app.names?.world || $('worldName').textContent, true)) return;
+            const editor = S;
+            try {
+                const accepted = await draftDecision('历史尚未推演',
+                    '<p>基于已发布的地图另建历史副本，原存档和未应用的草稿都会保留。</p>' +
+                    '<p>保留当前地形和手绘设定，重新计算气候、水系，补齐空缺的人文图层与交通，从文明之初推演历史。</p>',
+                    ['保留原档并生成历史']);
+                if (accepted && on && S === editor) await buildHistory(restore);
+            } finally {
+                if (on && S === editor) {
+                    close();
+                    restore();
+                }
+            }
+        } finally {
+            copyingHistory = false;
+        }
+    }
     if (G.PlayTrace) {
         (drawNow as any) = G.PlayTrace.measure('studio.draw', drawNow);
         (prepLabels as any) = G.PlayTrace.measure('studio.preview', prepLabels);
@@ -1177,5 +1284,5 @@
             localStorage.setItem(WORLD_DRAFTS, JSON.stringify(links));
         }
         else
-            moveDraft(from, to, id); }, init: (a: any) => { app = a; buildStudio(); syncToggle(); }, startDialog, chooseStep, stepStatus, blank: (settings: any, name: any, geography: any) => newWorld('blank', settings, name, geography), editWorld, open: open, close: close, exit: () => { if (on && !S.busy)
+            moveDraft(from, to, id); }, init: (a: any) => { app = a; buildStudio(); syncToggle(); }, startDialog, buildHistoryCopy, chooseStep, stepStatus, blank: (settings: any, name: any, geography: any) => newWorld('blank', settings, name, geography), editWorld, open: open, close: close, exit: () => { if (on && !S.busy)
             exitEdit(); }, deferMapTopic, onMapTopic, onMapDraw, engineInputFor, docFromAsset, progress: progressStudio, get isOpen() { return on; }, get terrainPreview() { return on && !S.compare && (S.ro || !GEO_STEPS.includes(S.step)) ? S.terrainPreview : null; }, get replacesMapRivers() { return !!(on && follow() && riverPreview()); }, get territoryDraft() { return !!(on && S?.follow && !S.compare && !S.ro && editingTerritory()); }, get politicalDraft() { return !!(on && S && S.follow && !S.compare && !S.ro && ['country', 'province', 'people'].includes(S.step)); }, get cityDraft() { return !!(on && follow() && !S.compare && !S.ro && ['roads', 'province'].includes(S.step)); }, get terrainDraft() { return !!(on && follow() && !S.compare && !S.ro && GEO_STEPS.includes(S.step)); }, get roadDraft() { return !!(on && S && S.follow && !S.compare && !S.ro && S.step === 'roads'); }, _cellToScreen: (x: any, y: any) => { const p = vp(); return [p.x0 + x * p.s, p.y0 + y * p.s]; }, _doc: () => S && S.doc, _S: () => S };

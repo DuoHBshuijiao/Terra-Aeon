@@ -136,7 +136,7 @@ html[data-theme="light"] .xp-pack-err { color: #b3261e; background: rgba(217, 48
 }
 
 /* 当前视野自定义导出：预览、自由比例与图层分组 */
-dialog.xp .xp-vp-prev { aspect-ratio: 16 / 9; max-height: 280px; }
+dialog.xp .xp-vp-prev { width: 100%; height: clamp(184px, 80vh - 344px, 280px); aspect-ratio: auto; }
 dialog.xp .xp-vp-meta { color: var(--secondary); line-height: 1.45; }
 dialog.xp .xp-vp-meta b { color: var(--type); font-family: var(--mono, monospace); font-weight: 600; }
 dialog.xp .xp-vp-subrow { margin-top: 8px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }

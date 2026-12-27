@@ -919,12 +919,14 @@
         }
         if (S.step === 'water' && !S.compare && !S.ro)
             drawRiverOverlay(p);
-        if (!S.hover)
+        if (!S.hover || S.space || panning)
             return;
         const [x, y] = S.hover, b = brush(), cl = Math.max(0.05, Math.cos((90 - (y / doc().H) * 180) * Math.PI / 180));
         const sx = (p.x0 + x * p.s) * dpr, sy = (p.y0 + y * p.s) * dpr, isB = BRUSH_TOOLS.includes(S.tool), rx = isB ? Math.min(doc().W / 3, b.size / cl) * p.s * dpr : 6 * dpr, ry = b.size * p.s * dpr;
         ctx.setTransform(1, 0, 0, 1, 0, 0);
-        const tag = !S.stroke && !S.lasso && ownerTag(x, y);
+        const diameter = 2 * b.size, km = diameter * 2 * Math.PI * doc().radius / doc().W;
+        const tag = !S.stroke && !S.lasso && (ownerTag(x, y) || (isB && ['outline','terrain','water'].includes(S.step)
+            ? [`直径 ${+diameter.toFixed(2)} 格 · 约 ${+km.toFixed(1)} km`, false] : null));
         if (tag) {
             ctx.font = `600 ${13 * dpr}px "Noto Serif SC", serif`;
             ctx.textBaseline = 'middle';
@@ -1296,7 +1298,7 @@
     function tapMoved(tap: any, e: any) {
         return Math.hypot(e.offsetX - tap.sx, e.offsetY - tap.sy) >= tap.tolerance;
     }
-    function onDown(e: any) {
+    function onDown(e: PointerEvent) {
         if (ptrs.size >= 2)
             return;
         ui.cv.setPointerCapture(e.pointerId);
@@ -1316,6 +1318,8 @@
         const [x, y] = toCell(e.offsetX, e.offsetY);
         if (e.button === 1 || e.button === 2 || S.tool === 'pan' || S.space) {
             panning = { x: e.offsetX, y: e.offsetY };
+            ui.cv.style.cursor = 'grabbing';
+            draw(true);
             return;
         }
         if (S.busy || S.ro)

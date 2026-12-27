@@ -39,10 +39,16 @@ function createFakeIndexedDB(hooks = {}) {
             const tx = { oncomplete: null, onerror: null, onabort: null, error: null };
             const ops = [];
             let scheduled = false;
+            let aborted = false;
+            tx.abort = () => {
+                aborted = true;
+                fire(() => tx.onabort && tx.onabort());
+            };
             const scheduleCommit = () => {
                 if (scheduled) return;
                 scheduled = true;
                 queueMicrotask(() => {
+                    if (aborted) return;
                     try {
                         if (mode === "readwrite" && typeof hooks.beforeWrite === "function") {
                             hooks.beforeWrite(state.name, storeName, ops);
@@ -66,6 +72,7 @@ function createFakeIndexedDB(hooks = {}) {
             };
             tx.objectStore = () => ({
                 put(value, key) {
+                    hooks.beforePut?.(state.name, storeName, key);
                     const req = { result: key, error: null, onsuccess: null, onerror: null };
                     ops.push({
                         type: "put",
@@ -179,6 +186,133 @@ function loadRepo(extraGlobals = {}) {
     vm.runInContext(src, sandbox, { filename: "world-repository.js" });
     return sandbox.WorldRepository;
 }
+
+// Exercise the built pack importer and the save retry with the same record object, as onReady does.
+function packScenario(failure = "") {
+    const cityDb = "world-atlas-city-layouts-v3";
+    const ids = ["a", "b"];
+    const fixture = { failure, errors: [], writes: [], receipts: 0 };
+    const db = createFakeIndexedDB({
+        beforePut(name, store, key) {
+            if (fixture.failure === "second-put" && name === cityDb && JSON.parse(key)[1] === "b") {
+                throw new Error("second-put");
+            }
+        },
+        beforeWrite(name) {
+            if (name === cityDb && fixture.failure === "quota") throw new Error("quota");
+        }
+    });
+    const repo = loadRepo({ indexedDB: db.indexedDB });
+    const worldId = repo.cityWorldIdForKey("same");
+    const key = cityId => JSON.stringify([worldId, cityId]);
+    db.seed(cityDb, "layouts", ids.map(cityId => [key(cityId), { worldId, cityId, name: "old" }]));
+    fixture.names = () => ids.map(id => db.readStore(cityDb, "layouts").get(key(id)).name);
+    const state = { seed: 12, earthReference: true };
+    const decoded = {
+        token: 1,
+        manifest: { engineVersion: "1", rulesVersion: "1" },
+        state,
+        cityLayouts: ids.map(cityId => ({ worldId: "foreign", cityId, record: { name: "new" } }))
+    };
+    if (failure === "duplicate") decoded.cityLayouts[1].cityId = "a";
+    const commit = new Promise((resolve, reject) => {
+        fixture.commit = resolve;
+        fixture.reject = reject;
+    });
+    const noop = () => {};
+    const el = { hidden: true, style: {}, dataset: {}, querySelector: () => ({ classList: { remove: noop } }) };
+    const appMain = { state, data: { stats: {}, info: {} }, names: {}, isBuiltinEarth: () => false };
+    const context = {
+        DOMException, performance, worker: {}, VER: "1", pendingGeneration: null, appMain,
+        tools: { markers: [] }, map: { cancelTiles: noop }, spinGlobe: noop, showTaskMain: noop,
+        G: {
+            Home: { hide: noop, setJob: noop, loadBuiltin: noop }, Wizard: { close: noop },
+            HumanRules: { VERSION: "1" }, RelLib: { load: noop },
+            Config: { encode: () => "same", validateState: noop, toCfg: () => ({}) },
+            BuiltinEarth: { load: async () => { if (failure === "earth") throw new Error("earth"); } },
+            WorldRepository: {
+                cityWorldIdForKey: repo.cityWorldIdForKey,
+                mirrorRecords: noop,
+                putCityLayouts(items) {
+                    fixture.writes.push("layouts");
+                    return repo.putCityLayouts(items);
+                }
+            }
+        },
+        mainDollar: () => ({ ...el }), onProgress: noop, countEvidenceItems: () => 0, snapshotSignatureFor: noop,
+        loadSaved: () => [{ key: "same" }], worldThumb: noop, fmtPopMain: noop, currentRecord: () => true,
+        resolveWorldImport: async () => "local", reportImportFailureMain: (_, err) => fixture.errors.push(err.message),
+        toastMain: text => fixture.errors.push(text),
+        storeSaved: async () => {
+            fixture.writes.push("save");
+            return fixture.failure !== "save";
+        },
+        verifyImportedPack: () => fixture.receipts++,
+        async call(type) {
+            if (type === "decodeWorldPack") return decoded;
+            if (type === "commitWorldPack") return commit;
+            if (type === "flushMeso" && fixture.failure === "flush") throw new Error("flush");
+        }
+    };
+    const main = fs.readFileSync(path.join(root, "site/engine/app/main.js"), "utf8");
+    const part = (start, end) => {
+        const i = main.indexOf(start), j = main.indexOf(end, i + 1);
+        assert.ok(i >= 0 && j > i);
+        return main.slice(i, j);
+    };
+    vm.runInNewContext([
+        part("async function saveWorld(", "const fileHandleKey"),
+        part("const receiptItems =", "async function verifyImportedPack("),
+        part("async function importWorldPack(", "async function importWorld(")
+    ].join("\n"), context);
+    fixture.importing = context.importWorldPack({ name: "test.planet-pack.zip" });
+    fixture.persist = () => context.saveWorld(true, undefined, undefined, context.pendingGeneration.opts.importedRecord);
+    fixture.saved = () => appMain._lastSaveSucceeded;
+    return fixture;
+}
+
+test("完整包同键替换：地球加载失败与重复城图均不写原城图", async () => {
+    for (const failure of ["earth", "duplicate"]) {
+        const pack = packScenario(failure);
+        await pack.importing;
+        assert.match(pack.errors[0], failure === "earth" ? /earth/ : /重复/);
+        assert.deepEqual(pack.writes, []);
+        assert.deepEqual(pack.names(), ["old", "old"]);
+    }
+});
+
+test("完整包同键替换：ready 先到也必须等待提交回执，提交失败不写世界或城图", async () => {
+    const pack = packScenario();
+    await new Promise(resolve => setImmediate(resolve));
+    const save = pack.persist();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(pack.writes, []);
+    pack.reject(new Error("commit"));
+    await assert.rejects(save, /commit/);
+    await pack.importing;
+    assert.deepEqual(pack.writes, []);
+    assert.deepEqual(pack.names(), ["old", "old"]);
+});
+
+test("完整包同键替换：主档或城图失败均保留旧城图，重试成功才整批替换并核验", async () => {
+    for (const failure of ["save", "flush", "second-put", "quota"]) {
+        const pack = packScenario(failure);
+        pack.commit();
+        await pack.importing;
+        assert.deepEqual(pack.writes, []);
+        await pack.persist();
+        assert.equal(pack.saved(), false);
+        assert.equal(pack.receipts, 0);
+        assert.deepEqual(pack.names(), ["old", "old"]);
+        if (failure === "save" || failure === "flush") assert.deepEqual(pack.writes, ["save"]);
+        pack.failure = "";
+        await pack.persist();
+        assert.equal(pack.saved(), true);
+        assert.equal(pack.receipts, 1);
+        assert.deepEqual(pack.writes.slice(-2), ["save", "layouts"]);
+        assert.deepEqual(pack.names(), ["new", "new"]);
+    }
+});
 
 function sha256Hex(buf) {
     return crypto.createHash("sha256").update(buf).digest("hex");
@@ -668,6 +802,33 @@ test("scanOrphans：只统计不删，准确汇总无引用原图/照片/草稿�
     assert.equal(contents.has(HASH_B), true);
     assert.equal(contents.has("draft:d-orphan"), true);
     assert.equal(photos.has("ph-orphan"), true);
+});
+
+test("purgeOrphans：界面清理保护未关联的草稿，预览变化或保存中止时不删文件", async () => {
+    const { repo, dbs, nativeDeletes } = loadRepoWithStorage();
+    await repo.openDb();
+    const contents = dbs.get(repo.DB_NAME).stores.get("contents");
+    contents.set(HASH_A, new Uint8Array(64));
+    contents.set(HASH_B, new Uint8Array(128));
+    contents.set("draft:unlinked", new Uint8Array(80));
+    const worlds = [rec("w1", { asset: HASH_A })];
+    const preview = await repo.scanOrphans(worlds, {}, { protectDrafts: true });
+    assert.deepEqual(plain(preview.drafts), []);
+    assert.deepEqual(plain(preview.contents), [HASH_B]);
+    const safety = { protectDrafts: true, preview };
+    contents.set(HASH_C, new Uint8Array(40));
+    await assert.rejects(repo.purgeOrphans(worlds, {}, safety), /已变化/);
+    assert.equal(contents.has(HASH_B), true);
+    assert.equal(contents.has(HASH_C), true);
+    contents.delete(HASH_C);
+    const check = () => { throw new Error("保存中"); };
+    await assert.rejects(repo.purgeOrphans(worlds, {}, { ...safety, check }), /保存中/);
+    assert.equal(contents.has(HASH_B), true);
+    assert.equal(nativeDeletes.length, 0);
+    assert.equal((await repo.purgeOrphans(worlds, {}, safety)).totalCount, 1);
+    assert.equal(contents.has(HASH_A), true);
+    assert.equal(contents.has(HASH_B), false);
+    assert.equal(contents.has("draft:unlinked"), true);
 });
 
 test("purgeOrphans：删除前按全部现存世界复核，共享块绝不误删且同步清理旧库与原生存储", async () => {

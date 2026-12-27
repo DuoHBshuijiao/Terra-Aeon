@@ -184,22 +184,31 @@
         const size = canvas.width + ' × ' + canvas.height;
         encodingViewport = true;
         try {
+            const paths = pathData();
+            const layers = dlg?.open && S?.vp ? S.vp.layers : syncViewportLayersFromApp().layers;
             let frame = canvas;
             const deep = document.getElementById('deep-map');
-            if (deep instanceof HTMLCanvasElement && !deep.hidden && deep.width && deep.height) {
+            const hasDeep = deep instanceof HTMLCanvasElement && !deep.hidden && deep.width && deep.height;
+            const coordinates = document.getElementById('coordinateGrid');
+            if (hasDeep || coordinates instanceof HTMLCanvasElement || paths?.visible || layers.measure || layers.route) {
                 frame = document.createElement('canvas');
                 frame.width = canvas.width;
                 frame.height = canvas.height;
                 const ctx = frame.getContext('2d');
                 if (!ctx) throw new Error('无法合成地图');
-                ctx.drawImage(canvas, 0, 0);
-                ctx.drawImage(deep, 0, 0);
+                ctx.drawImage(paths?.visible ? a.captureBaseMap() : canvas, 0, 0);
+                if (paths && (layers.measure || layers.route)) {
+                    const { view, dpr } = a.map;
+                    paintPaths(ctx, layers, view.x * dpr, view.y * dpr, view.s * dpr, canvas.width, dpr);
+                }
+                if (hasDeep) ctx.drawImage(deep, 0, 0);
+                if (coordinates instanceof HTMLCanvasElement) ctx.drawImage(coordinates, 0, 0);
             }
             frame.toBlob(blob => {
                 encodingViewport = false;
                 if (!blob) return report('无法生成当前视野图片');
-                save(blob, name + '-' + (frame === canvas ? label : '深层地图') + '-当前视野.png');
-                report('已导出当前视野 · ' + size + ' 像素');
+                save(blob, name + '-' + (hasDeep ? '深层地图' : label) + sourceTag(topic) + '-当前视野.png');
+                report('已请求下载 · ' + (hasDeep ? '深层地图' : label) + ' · ' + size + ' 像素');
             }, 'image/png');
         } catch {
             encodingViewport = false;
@@ -210,6 +219,7 @@
     // ---------- 当前视野自定义导出（倍率、自由比例、中心点拖动、图层、共享瓦片缓存） ----------
     interface ViewportState {
         cx: number;
+        gridWorld: number;
         cy: number;
         spanW: number;
         spanH: number;
@@ -221,13 +231,17 @@
         ratioMode: string;
         ratioW: number;
         ratioH: number;
+        pad?: boolean;
+        padWidth?: number;
+        padHeight?: number;
         scale: number;
         layers: Record<string, boolean>;
         sx: Record<string, boolean>;
-        gratStyle: GratStyle;
+        gratStyle: GratStyle | 'follow';
+        gratScale: 'composition' | 'output';
         gratCells: number;
     }
-    type GratStyle = 'none' | 'grid' | 'ruler';
+    type GratStyle = 'none' | 'grid' | 'ruler' | 'layout';
     interface GratBounds {
         lon0: number;
         lon1: number;
@@ -256,9 +270,10 @@
         1 / 60, 2 / 60, 5 / 60, 10 / 60, 15 / 60, 30 / 60,
         1, 2, 5, 10, 15, 20, 30, 45, 60, 90
     ];
-    const GRAT_CELL_CHOICES: readonly number[] = [6, 8, 12, 16];
+    const GRAT_CELL_CHOICES: readonly number[] = [4, 6, 8, 12, 16];
+    const layoutRows = (cols: number) => cols === 4 ? 4 : cols / 2;
     function normGratStyle(value: unknown, legacyFlag?: unknown): GratStyle {
-        if (value === 'grid' || value === 'ruler' || value === 'none') return value;
+        if (value === 'grid' || value === 'ruler' || value === 'none' || value === 'layout') return value;
         return legacyFlag ? 'grid' : 'none';
     }
     function normGratCells(value: unknown, fallback: number = 12): number {
@@ -321,30 +336,64 @@
         const lat1 = 90 - ((vp.cy + vp.spanH / 2) / w.H) * 180;
         return { lon0, lon1, lat0, lat1 };
     }
-    function gratStepNote(bounds: GratBounds, style: GratStyle, cells: number): string {
-        if (style === 'none') return '可选择固定格数经纬网格，或仅在左侧与上侧绘制经纬尺子（不遮挡地图主体）。';
-        const step = pickGratStep(bounds.lon1 - bounds.lon0, cells);
-        const cols = Math.max(1, Math.round(Math.abs(bounds.lon1 - bounds.lon0) / step));
-        const rows = Math.max(1, Math.round(Math.abs(bounds.lat0 - bounds.lat1) / step));
-        const stepLabel = step >= 1
-            ? `${Math.round(step)}°`
-            : step >= 1 / 60
-                ? `${Math.round(step * 60)}′`
-                : `${Math.round(step * 3600)}″`;
-        const styleDesc = style === 'ruler' ? '左侧纬度尺 + 上侧经度尺，含细分刻度' : '全图经纬网格，缩放时自动保持相近格数';
-        return `${styleDesc} · 当前步长 <b>${stepLabel}</b>（约 ${cols} × ${rows} 格）`;
+    function followGrid(vp: ViewportState) {
+        const m = app().map, geo: typeof coordinatesMap = m.coordinates;
+        const w = world(), b = viewportGratBounds(vp);
+        // 预览与成图共用实际取景范围。保留构图按屏幕逻辑像素计算，重排按最终图像像素计算。
+        const reflow = vp.gratScale === 'output' && geo.options.mode === 'screen';
+        const vw = Math.max(32, vp.spanW * vp.baseS), vh = Math.max(32, vp.spanH * vp.baseS);
+        const met = reflow ? viewportMetrics(vp) : null;
+        const width = (met?.ow ?? vw) * w.W / vp.spanW, height = (met?.oh ?? vh) * w.H / vp.spanH;
+        const view = { vw: met?.ow ?? vw, vh: met?.oh ?? vh, width, height, x: -((b.lon0 + 180) / 360 + vp.gridWorld) * width, y: (b.lat0 - 90) * height / 180 };
+        const step = app().aux.grid ? geo.step(view, geo.options, m.gridStep) : null;
+        const tilt = app().aux.polar ? app().data.cfg.tilt : null;
+        return { view, step, tilt, geo, reflow };
     }
-    function gratRow(key: string, style: GratStyle, cells: number, bounds: GratBounds): string {
-        const styleBtns: [string, string, string][] = [
-            ['none', '关闭', ''],
-            ['grid', '经纬网格', '全图固定格数'],
-            ['ruler', '经纬尺子', '左侧 + 上侧']
-        ];
-        const cellBtns: [number, string, string][] = GRAT_CELL_CHOICES.map(n => [n, `${n} 格`, '']);
-        const sub = style !== 'none'
-            ? `<div class="xp-vp-subrow">${seg(key, 'gratCells', cellBtns, cells)}</div>`
-            : '';
-        return row('经纬标注', seg(key, 'gratStyle', styleBtns, style) + sub, gratStepNote(bounds, style, cells));
+    function gratStepNote(bounds: GratBounds, style: ViewportState['gratStyle'], cells: number): string {
+        if (style === 'none') return '不输出经纬线、极圈或边尺。';
+        if (style === 'follow') {
+            const { geo, step, tilt, reflow } = followGrid(S.vp);
+            if (!step) return tilt === null ? '地图未开经纬线和极圈，成图无网格。' : '仅跟随地图绘制极圈与极点。';
+            const spacing = geo.options.mode === 'screen'
+                ? (reflow ? '重排后每 ' : '保留构图，每 ') + geo.options.spacing + (reflow ? ' 个输出像素' : ' 个屏幕像素') + '一线。'
+                : '保持地图角距。';
+            return spacing + geo.describe(step) + (tilt === null ? '' : ' · 含极圈与极点');
+        }
+        if (style === 'layout') return `版面精确等分为 ${cells} 列 × ${layoutRows(cells)} 行，共 ${cells * layoutRows(cells)} 格。分隔线随画幅移动，不标经纬度。`;
+        const step = pickGratStep(bounds.lon1 - bounds.lon0, cells);
+        const cols = Math.max(1, Math.ceil(bounds.lon1 / step - 1e-8) - Math.floor(bounds.lon0 / step + 1e-8));
+        const rows = Math.max(1, Math.ceil(bounds.lat0 / step - 1e-8) - Math.floor(bounds.lat1 / step + 1e-8));
+        const stepLabel = step >= 1 ? `${Math.round(step)}°` : step >= 1 / 60
+            ? `${Math.round(step * 60)}′` : `${Math.round(step * 3600)}″`;
+        return `目标横向约 ${cells} 格，实际步长 ${stepLabel}。含边缘余格共 ${cols} 列 × ${rows} 行。`;
+    }
+    function gratRow(key: string, style: ViewportState['gratStyle'], cells: number, bounds: GratBounds): string {
+        const styles = [['none', '无', '']];
+        if (key === 'vp') styles.push(['follow', '跟随地图', '']);
+        styles.push(['grid', '自定网格', '按经纬度'], ['ruler', '边尺', '左侧与上侧'], ['layout', '版面等分', '精确行列']);
+        let sub = '';
+        if (style === 'follow' && app().aux.grid && app().map.coordinates.options.mode === 'screen') {
+            sub = seg(key, 'gratScale', [['composition', '保留构图', '随倍率放大'], ['output', '按输出像素重排', '保持像素间距']], S.vp.gratScale);
+        } else if (style !== 'none' && style !== 'follow') {
+            const choices = GRAT_CELL_CHOICES.map(n => [n, style === 'layout' ? `${n} × ${layoutRows(n)}` : `约 ${n} 格`, '']);
+            sub = seg(key, 'gratCells', choices, cells);
+        }
+        const note = gratStepNote(bounds, style, cells);
+        return row('网格与边尺', seg(key, 'gratStyle', styles, style) + (sub ? '<div class="xp-vp-subrow">' + sub + '</div>' : ''),
+            '<span data-grid-note>' + note + '</span>');
+    }
+    function drawViewportGrid(ctx: CanvasRenderingContext2D, vp: ViewportState, width: number, height: number, ox = 0, oy = 0, preview = false) {
+        if (vp.gratStyle === 'none') return;
+        if (vp.gratStyle !== 'follow') {
+            drawGratCanvas(ctx, width, height, viewportGratBounds(vp), vp.gratStyle, vp.gratCells, { ox, oy, preview });
+            return;
+        }
+        const { view, geo, step, tilt } = followGrid(vp);
+        if (!step && tilt === null) return;
+        ctx.save();
+        ctx.setTransform(width / view.vw, 0, 0, height / view.vh, ox, oy);
+        geo.paint(ctx, view, step, tilt, undefined, preview && width / view.vw < .6);
+        ctx.restore();
     }
     function drawGratCanvas(
         ctx: CanvasRenderingContext2D,
@@ -371,6 +420,20 @@
         const scale = Math.max(0.75, minSide / 800);
         ctx.save();
         ctx.setTransform(1, 0, 0, 1, ox, oy - yOff);
+        if (style === 'layout') {
+            const rows = layoutRows(cells);
+            ctx.beginPath();
+            for (let i = 1; i < cells; i++) { ctx.moveTo(ow * i / cells, 0); ctx.lineTo(ow * i / cells, oh); }
+            for (let j = 1; j < rows; j++) { ctx.moveTo(0, oh * j / rows); ctx.lineTo(ow, oh * j / rows); }
+            ctx.lineWidth = 2 * scale;
+            ctx.strokeStyle = 'rgba(0,0,0,.35)';
+            ctx.stroke();
+            ctx.lineWidth = scale;
+            ctx.strokeStyle = 'rgba(255,255,255,.85)';
+            ctx.stroke();
+            ctx.restore();
+            return;
+        }
         if (style === 'grid') {
             const lw = Math.max(0.75, Math.min(4, 1.0 * scale));
             const mainColor = opts?.lineColor || 'rgba(255,255,255,0.68)';
@@ -413,17 +476,20 @@
             ctx.lineWidth = lw * 1.6;
             ctx.stroke();
             if (!opts?.preview || minSide >= 120) {
-                const fs = Math.max(9, Math.min(34, Math.round(11 * scale)));
+                const fs = Math.max(12, Math.min(34, Math.round(12 * scale)));
                 const pad = Math.max(4, Math.round(5 * scale));
                 ctx.font = `600 ${fs}px system-ui, -apple-system, "Segoe UI", sans-serif`;
                 ctx.lineJoin = 'round';
                 ctx.textAlign = 'center';
                 ctx.textBaseline = 'top';
-                let guard = 0;
+                let guard = 0, right = pad;
                 for (let lon = firstLon; lon <= lastLon && guard++ < 200; lon += step) {
                     const x = ((lon - bounds.lon0) / lonSpan) * ow;
                     if (x < fs * 2.6 || x > ow - fs * 2.2) continue;
                     const txt = fmtGratDeg(lon, false, step);
+                    const half = ctx.measureText(txt).width / 2;
+                    if (x - half < right + 5 || x + half > ow - pad) continue;
+                    right = x + half;
                     ctx.strokeStyle = 'rgba(0,0,0,0.62)';
                     ctx.lineWidth = Math.max(2, fs * 0.28);
                     ctx.strokeText(txt, x, pad);
@@ -433,9 +499,11 @@
                 ctx.textAlign = 'left';
                 ctx.textBaseline = 'bottom';
                 guard = 0;
+                let lastY = oh + fs;
                 for (let lat = firstLat; lat <= lastLat && guard++ < 200; lat += step) {
                     const y = ((bounds.lat0 - lat) / latSpan) * oh;
-                    if (y < fs * 1.8 || y > oh - pad) continue;
+                    if (y < fs * 2.5 || y > oh - pad || lastY - y < fs * 1.5) continue;
+                    lastY = y;
                     const txt = fmtGratDeg(lat, true, step);
                     ctx.strokeStyle = 'rgba(0,0,0,0.62)';
                     ctx.lineWidth = Math.max(2, fs * 0.28);
@@ -578,6 +646,8 @@
         scale: number;
         ow: number;
         oh: number;
+        frameW: number;
+        frameH: number;
         pxPerGrid: number;
         worldPx: number;
         bounds: { gx0: number; gy0: number; gx1: number; gy1: number };
@@ -593,10 +663,52 @@
     const VP_LAYER_GROUPS: [string, [string, string][]][] = [
         ['地表与水文', [['elev', '高程设色'], ['depth', '海深设色'], ['coast', '海岸与等高线'], ['lakes', '湖泊'], ['rivers', '河流'], ['snow', '积雪与海冰'], ['frost', '冻土潜势']]],
         ['政区与交通', [['borders', '国界与国名'], ['nominal', '名义势力'], ['roads', '交通网络']]],
-        ['注记与符号', [['names', '地理名称'], ['cities', '城市聚落'], ['landform', '地貌符号'], ['works', '重大工程'], ['wonders', '奇观'], ['naturals', '自然胜景'], ['grid', '经纬线'], ['polar', '极圈与极点']]]
+        ['注记与符号', [['names', '地理名称'], ['cities', '城市聚落'], ['landform', '地貌符号'], ['works', '重大工程'], ['wonders', '奇观'], ['naturals', '自然胜景']]]
     ];
     const VP_SEASON_LAYERS: [string, string][] = [['wind', '风向'], ['pressure', '气压'], ['currents', '洋流'], ['srivers', '季节河流']];
     const VP_LAYER_KEYS = VP_LAYER_GROUPS.flatMap(([, items]) => items.map(([k]) => k));
+    interface ExportPaths {
+        measure: number[] | null;
+        route: Float32Array | null;
+        visible: boolean;
+        showMeasure: boolean;
+        showRoute: boolean;
+    }
+    const pathData = (): ExportPaths | undefined => app()?.toolPaths?.();
+    function pathOptions(): [string, string][] {
+        const paths = pathData(), options: [string, string][] = [];
+        if (paths?.measure) options.push(['measure', '本次测量']);
+        if (paths?.route) options.push(['route', '当前路线']);
+        return options;
+    }
+    // 与地图使用同一条经线展开逻辑，输出只保留线，不将编辑手柄和半截编号烘入图片。
+    function paintPaths(ctx: CanvasRenderingContext2D, layers: Record<string, boolean>,
+        x: number, y: number, scale: number, width: number, unit: number) {
+        if (!layers['measure'] && !layers['route']) return;
+        const data = pathData(), W = app().data.W;
+        for (const key of ['route', 'measure'] as const) {
+            const pts = data?.[key];
+            if (!pts || !layers[key]) continue;
+            const path = new Path2D() as Path2D & { west: number; east: number };
+            G.MapView.traceLine(path, pts, W);
+            const copies = G.MapView.lineCopies(W, path.west, path.east, -x / scale - 5, (width - x) / scale + 5);
+            ctx.save();
+            ctx.lineJoin = 'round';
+            for (const k of copies) {
+                ctx.setTransform(scale, 0, 0, scale, x + k * W * scale, y);
+                const px = unit / scale;
+                const measure = key === 'measure';
+                ctx.setLineDash(measure ? [7 * px, 5 * px] : []);
+                ctx.lineWidth = (measure ? 5 : 6) * px;
+                ctx.strokeStyle = 'rgba(255,255,255,.85)';
+                ctx.stroke(path);
+                ctx.lineWidth = (measure ? 2.2 : 3.5) * px;
+                ctx.strokeStyle = measure ? '#c35208' : '#1a73e8';
+                ctx.stroke(path);
+            }
+            ctx.restore();
+        }
+    }
     const VP_MAX_SIDE = 16384;
     function vpMaxPixels(): number {
         const lowMem = Boolean(G.AndroidDownload) || ((navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 4) < 4;
@@ -606,6 +718,9 @@
         const a = app(), aux = a?.aux || {}, sx0 = a?.sx || {};
         const layers: Record<string, boolean> = {};
         for (const k of VP_LAYER_KEYS) layers[k] = k === 'lakes' ? aux.lakes !== false : !!aux[k];
+        const paths = pathData();
+        layers['measure'] = !!(paths?.showMeasure && paths.measure);
+        layers['route'] = !!(paths?.showRoute && paths.route);
         const sx: Record<string, boolean> = {};
         for (const [k] of VP_SEASON_LAYERS) sx[k] = !!sx0[k];
         return { layers, sx };
@@ -626,10 +741,11 @@
         const { layers, sx } = syncViewportLayersFromApp();
         const scale = Number.isFinite(savedScale) && (savedScale as number) >= 0.5 ? (savedScale as number) : 1;
         return {
-            cx, cy, spanW, spanH, baseS, baseDpr, fitScale, liveVw, liveVh,
+            cx, cy, spanW, spanH, baseS, baseDpr, fitScale, liveVw, liveVh, gridWorld: Math.floor(rawCx / w.W),
             ratioMode: 'current', ratioW: Math.round(liveVw), ratioH: Math.round(liveVh),
             scale, layers, sx,
-            gratStyle: normGratStyle(savedGratStyle),
+            gratStyle: savedGratStyle == null || savedGratStyle === 'follow' ? 'follow' : normGratStyle(savedGratStyle),
+            gratScale: 'composition',
             gratCells: normGratCells(savedGratCells, 12)
         };
     }
@@ -690,23 +806,27 @@
     }
     function viewportMetrics(vp: ViewportState): ViewportMetrics {
         const w = world(), m = app().map;
-        const logicalW = Math.max(32, vp.spanW * vp.baseS);
-        const logicalH = Math.max(32, vp.spanH * vp.baseS);
+        const logicalW = vp.spanW * vp.baseS;
+        const logicalH = vp.spanH * vp.baseS;
         const basePxW = logicalW * vp.baseDpr;
         const basePxH = logicalH * vp.baseDpr;
         const maxPx = vpMaxPixels();
         const rawMax = Math.min(VP_MAX_SIDE / Math.max(1, basePxW), VP_MAX_SIDE / Math.max(1, basePxH), Math.sqrt(maxPx / Math.max(1, basePxW * basePxH)));
         const maxScale = Math.max(0.5, Math.min(16, Math.floor(rawMax * 10) / 10));
-        const scale = Math.max(0.5, Math.min(maxScale, Number.isFinite(vp.scale) ? vp.scale : 1));
-        const ow = Math.max(64, Math.min(VP_MAX_SIDE, Math.round(basePxW * scale)));
-        const oh = Math.max(64, Math.min(VP_MAX_SIDE, Math.round(basePxH * scale)));
+        const targetW = Math.round(vp.padWidth || vp.liveVw * vp.baseDpr);
+        const targetH = Math.round(vp.padHeight || vp.liveVh * vp.baseDpr);
+        const scale = vp.pad ? Math.min(targetW / basePxW, targetH / basePxH)
+            : Math.max(0.5, Math.min(maxScale, Number.isFinite(vp.scale) ? vp.scale : 1));
+        const ow = Math.max(1, Math.min(VP_MAX_SIDE, Math.round(basePxW * scale)));
+        const oh = Math.max(1, Math.min(VP_MAX_SIDE, Math.round(basePxH * scale)));
+        const frameW = vp.pad ? targetW : ow, frameH = vp.pad ? targetH : oh;
         const pxPerGrid = ow / vp.spanW;
         const worldPx = pxPerGrid * w.W;
         const bounds = { gx0: vp.cx - vp.spanW / 2, gy0: vp.cy - vp.spanH / 2, gx1: vp.cx + vp.spanW / 2, gy1: vp.cy + vp.spanH / 2 };
         const cache = typeof m?.tileCacheStats === 'function'
             ? m.tileCacheStats(bounds, worldPx, { ...app().aux, ...vp.layers })
             : { z: 0, total: 0, unique: 0, memHits: 0, diskHits: 0 };
-        return { logicalW, logicalH, basePxW, basePxH, maxScale, scale, ow, oh, pxPerGrid, worldPx, bounds, cache };
+        return { logicalW, logicalH, basePxW, basePxH, maxScale, scale, ow, oh, frameW, frameH, pxPerGrid, worldPx, bounds, cache };
     }
     function fmtVpCoord(vp: ViewportState): string {
         const w = world();
@@ -731,7 +851,13 @@
         const w = world();
         const ctxW = Math.min(w.W * 1.15, Math.max(vp.spanW * 1.65, 12));
         const ctxH = Math.min(w.H * 1.04, Math.max(vp.spanH * 1.65, 12));
-        const scale = Math.min(cw / ctxW, ch / ctxH);
+        // 低缩放可看见重复的世界。两侧仍需为裁剪手柄留出点击空间。
+        let scale = Math.min(cw / ctxW, ch / ctxH, (cw - 24) / vp.spanW, (ch - 24) / vp.spanH);
+        if (vp.pad) {
+            const met = viewportMetrics(vp);
+            scale = Math.min(scale, (cw - 24) * met.ow / met.frameW / vp.spanW,
+                (ch - 24) * met.oh / met.frameH / vp.spanH);
+        }
         const ox = cw / 2 - vp.cx * scale;
         const oy = ch / 2 - vp.cy * scale;
         const rw = vp.spanW * scale;
@@ -794,29 +920,22 @@
         ctx.rect(0, 0, cw, ch);
         ctx.rect(g.rx, g.ry, g.rw, g.rh);
         ctx.fill('evenodd');
-        // 经纬标注预览（网格或尺子）
-        if (vp.gratStyle !== 'none') {
-            drawGratCanvas(ctx, g.rw, g.rh, viewportGratBounds(vp), vp.gratStyle, vp.gratCells, {
-                ox: g.rx,
-                oy: g.ry,
-                preview: true
-            });
-        } else {
-            // 三分辅助线
-            ctx.save();
-            ctx.strokeStyle = 'rgba(255, 255, 255, 0.24)';
-            ctx.lineWidth = 1;
-            ctx.setLineDash([4, 4]);
+        if (vp.pad) {
+            const met = viewportMetrics(vp);
+            const fw = g.rw * met.frameW / met.ow, fh = g.rh * met.frameH / met.oh;
+            ctx.fillStyle = '#fff';
             ctx.beginPath();
-            for (const f of [1 / 3, 2 / 3]) {
-                ctx.moveTo(g.rx + g.rw * f, g.ry);
-                ctx.lineTo(g.rx + g.rw * f, g.ry + g.rh);
-                ctx.moveTo(g.rx, g.ry + g.rh * f);
-                ctx.lineTo(g.rx + g.rw, g.ry + g.rh * f);
-            }
-            ctx.stroke();
-            ctx.restore();
+            ctx.rect((cw - fw) / 2, (ch - fh) / 2, fw, fh);
+            ctx.rect(g.rx, g.ry, g.rw, g.rh);
+            ctx.fill('evenodd');
         }
+        drawViewportGrid(ctx, vp, g.rw, g.rh, g.rx, g.ry, true);
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(g.rx, g.ry, g.rw, g.rh);
+        ctx.clip();
+        paintPaths(ctx, vp.layers, g.ox, g.oy, g.scale, cw, .8);
+        ctx.restore();
         // 裁剪框主边框
         ctx.strokeStyle = '#ff6a26';
         ctx.lineWidth = Math.max(2, Math.round(cw / 320));
@@ -856,20 +975,26 @@
         if (!dlg || !S?.vp) return;
         const vp: ViewportState = S.vp;
         const met = viewportMetrics(vp);
+        const gridNote = $('[data-grid-note]', dlg);
+        if (gridNote) gridNote.textContent = gratStepNote(viewportGratBounds(vp), vp.gratStyle, vp.gratCells);
         const meta = $('.xp-vp-meta', dlg);
         if (meta) {
-            const hits = met.cache.memHits + met.cache.diskHits;
-            const cacheText = met.cache.z > 0
-                ? `瓦片 z=${met.cache.z} · 共享缓存命中 <b>${hits}/${met.cache.unique}</b>`
-                : '使用当前全图底图（z=0）';
-            meta.innerHTML = `中心 <b>${esc(fmtVpCoord(vp))}</b> · 输出 <b>${met.ow.toLocaleString('zh-CN')} × ${met.oh.toLocaleString('zh-CN')}</b>（${fmtMP(met.ow * met.oh)}） · ${cacheText}`;
+            const pixels = met.frameW * met.frameH;
+            meta.innerHTML = `中心 ${esc(fmtVpCoord(vp))} · 有效地图 ${met.ow} × ${met.oh} · 成图 <b>${met.frameW} × ${met.frameH} px</b>`
+                + `<br>单张画布约 ${fmtBytes(pixels * 4)} · 预计 ${fmtTime(pixels / rate['map'])} · ${vp.pad ? '等比补白' : '裁去留边'} · 不含界面`;
         }
+        for (const [axis, v] of [['lon', mod(vp.cx, world().W) / world().W * 360 - 180], ['lat', 90 - vp.cy / world().H * 180]] as const) {
+            const field = $<HTMLInputElement>(`input[data-vp-center="${axis}"]`, dlg);
+            if (field && document.activeElement !== field) field.value = v.toFixed(4);
+        }
+        const undo = $<HTMLButtonElement>('[data-xp="vpUndo"]', dlg);
+        if (undo) undo.disabled = !previousCrop || !!job;
         const rwInput = $<HTMLInputElement>('input[data-vp-ratio="w"]', dlg);
         const rhInput = $<HTMLInputElement>('input[data-vp-ratio="h"]', dlg);
         if (rwInput && document.activeElement !== rwInput) rwInput.value = String(vp.ratioW);
         if (rhInput && document.activeElement !== rhInput) rhInput.value = String(vp.ratioH);
         const scInput = $<HTMLInputElement>('input[data-vp-scale]', dlg);
-        if (scInput && document.activeElement !== scInput) {
+        if (scInput && !vp.pad && document.activeElement !== scInput) {
             scInput.max = String(met.maxScale);
             scInput.value = String(met.scale);
         }
@@ -893,6 +1018,21 @@
         nw: 'nwse-resize', se: 'nwse-resize', ne: 'nesw-resize', sw: 'nesw-resize',
         n: 'ns-resize', s: 'ns-resize', e: 'ew-resize', w: 'ew-resize'
     };
+    function currentCrop(vp: ViewportState) {
+        const { cx, cy, spanW, spanH, ratioMode, ratioW, ratioH, gridWorld } = vp;
+        return { cx, cy, spanW, spanH, ratioMode, ratioW, ratioH, gridWorld };
+    }
+    let previousCrop: ReturnType<typeof currentCrop> | null = null;
+    let ratioAnchor: ReturnType<typeof currentCrop> | null = null;
+    function layerChanges(vp: ViewportState) {
+        const live = syncViewportLayersFromApp();
+        const diff = [...VP_LAYER_GROUPS.flatMap(([, layers]) => layers), ...pathOptions()]
+            .filter(([k]) => !!vp.layers[k] !== !!live.layers[k]).map(([, name]) => name);
+        if (app().tab === 'season')
+            diff.push(...VP_SEASON_LAYERS.filter(([k]) => !!vp.sx[k] !== !!live.sx[k]).map(([, name]) => name));
+        if (vp.gratStyle !== 'follow') diff.push('经纬网');
+        return diff.length ? '与地图不同 · ' + diff.join('、') : '已沿用地图图层';
+    }
     function paneViewport(): string {
         const vp: ViewportState = S.vp || (S.vp = captureViewportState());
         const met = viewportMetrics(vp);
@@ -911,16 +1051,29 @@
         const seasonGroup = app().tab === 'season'
             ? `<div class="xp-vp-lg"><div class="xp-vp-lgh">季节叠图</div><div class="xp-chks">${VP_SEASON_LAYERS.map(([k, label]) => chk('vpSx', k, label, vp.sx[k])).join('')}</div></div>`
             : '';
+        const pathLayers = pathOptions();
+        const included = pathLayers.filter(([k]) => vp.layers[k]).map(([, label]) => label).join('、');
+        const live = Math.round(vp.liveVw * vp.baseDpr) + ' × ' + Math.round(vp.liveVh * vp.baseDpr);
+        const d = app(), topic = TOPIC_NAME[d.topic() + ':' + d.season] || TOPIC_NAME[d.topic()] || '地图';
+        const sheets = ['names', 'cities', 'works', 'wonders', 'naturals'];
+        const marks = VP_LAYER_GROUPS.flatMap(([, group]) => group)
+            .filter(([key]) => sheets.includes(key) && vp.layers[key]).map(([, label]) => label);
+        const pad = chk('vp', 'pad', '等比补白至指定尺寸', !!vp.pad);
+        const padding = vp.pad ? `<span class="xp-ratio-free"><input type="number" data-vp-pad="padWidth" aria-label="成图宽度" min="64" max="${VP_MAX_SIDE}" value="${met.frameW}"> × <input type="number" data-vp-pad="padHeight" aria-label="成图高度" min="64" max="${VP_MAX_SIDE}" value="${met.frameH}"> px</span>` : '';
         return row('视野预览',
-            `<div class="xp-prev xp-vp-prev"><canvas data-vp aria-label="拖动地图调整中心点，拖动边框手柄调整自由比例"></canvas><span class="xp-wait">正在加载视野预览…</span></div>`
-            + `<div class="xp-panbar"><span class="xp-vp-meta"></span><span class="xp-sp"></span><button type="button" class="xp-link" data-xp="vpSync">同步当前视野</button></div>`,
-            '拖动画面可自由调整中心点，滚轮缩放视野范围，拖动边框八向手柄可自由裁剪比例；高倍率导出直接复用并回填正常浏览的瓦片缓存。')
+            `<p class="xp-note"><b>${esc(topic)}</b> · 窗口 ${live} px · 截屏保留窗口留边，调整构图按橙框输出。</p>`
+            + (pathLayers.length ? `<div class="xp-chks">${pathLayers.map(([k, name]) => chk('vpLayer', k, '含' + name, vp.layers[k])).join('')}<small role="status">随图输出 · ${included || '无测线或路线'}</small></div>` : '')
+            + `<div class="xp-panbar"><span class="xp-vp-meta"></span></div>`
+            + `<div class="xp-panbar"><span>拖动平移 · 滚轮缩放 · 拖框裁剪</span><span class="xp-sp"></span><button type="button" class="xp-link" data-xp="vpUndo">撤销裁剪</button><button type="button" class="xp-link" data-xp="vpSync">恢复取景</button></div>`
+            + `<div class="xp-prev xp-vp-prev"><canvas data-vp aria-label="拖动地图调整中心点，拖动边框手柄调整自由比例"></canvas><span class="xp-wait">正在加载视野预览…</span></div>`
+            + `<div class="xp-vp-subrow"><label class="xp-num">中心经度 <input type="number" min="-180" max="180" step="any" data-vp-center="lon">°</label><label class="xp-num">中心纬度 <input type="number" min="-90" max="90" step="any" data-vp-center="lat">°</label></div>`,
+            `成图注记 · ${marks.join('、') || '无'}。${esc(layerChanges(vp))}。`)
             + row('画面比例', seg('vpRatio', 'mode', ratioBtns, vp.ratioMode) + `<div class="xp-vp-subrow">${freeInputs}</div>`)
-            + row('放大倍率', seg('vpScale', 'scale', scaleButtons, vp.scale) + scaleInput,
-                '高倍率会自动按对应瓦片层级加载高清地形，并与主地图共享内存及本地瓦片缓存，避免重复渲染。')
+            + row('成图尺寸', pad + padding + (vp.pad ? '' : seg('vpScale', 'scale', scaleButtons, met.scale) + scaleInput),
+                `取景范围固定。${vp.pad ? '地图等比居中，空余区域填白。' : '提高倍率增加输出像素。'}最长边 ${VP_MAX_SIDE} px，总像素上限 ${fmtMP(vpMaxPixels())}。可随时停止。`)
             + gratRow('vp', vp.gratStyle, vp.gratCells, viewportGratBounds(vp))
             + row('图层设置',
-                `<div class="xp-vp-lbar"><button type="button" class="xp-link" data-xp="vpLayersSync">同步当前地图图层</button><button type="button" class="xp-link" data-xp="vpLayersClean">仅地形底图</button><button type="button" class="xp-link" data-xp="vpLayersAll">全部开启</button></div>`
+                `<div class="xp-vp-lbar"><button type="button" class="xp-link" data-xp="vpLayersSync">复制地图图层</button><button type="button" class="xp-link" data-xp="vpLayersClean">仅地形底图</button><button type="button" class="xp-link" data-xp="vpLayersAll">全部开启</button></div>`
                 + `<div class="xp-vp-layers">${layerGroups}${seasonGroup}</div>`,
                 '仅影响本次导出，不会改动主地图的当前图层开关。仅开关矢量与注记图层时 100% 复用既有瓦片缓存。');
     }
@@ -928,6 +1081,10 @@
     const app = (): any => G.app;
     const imageExport = G.MapImageExport;
     const layerExport = G.MapLayerExport;
+    function sourceTag(topic: string): string {
+        const source = app().topicSource?.(topic);
+        return source ? '-' + source : '';
+    }
     function world(): any {
         const a = app(), d = a.data, W = d.W, H = d.H, r = d.cfg?.radius || 6371;
         const name = (document.getElementById('worldName')?.textContent || (d.stats.worldName + '星')).trim();
@@ -939,7 +1096,7 @@
     const worldKey = () => { const w = world(); return `${w.name}|${w.W}|${w.d.info?.ms ?? ''}`; };
     const mod = (a: number, n: number): number => ((a % n) + n) % n;
     function centerLon(): string {
-        const w = world(), lon = -180 + mod(S.shift + w.W / 2, w.W) / w.W * 360, r = Math.round(lon);
+        const w = world(), lon = -180 + mod(S.shift + w.W / 2, w.W) / w.W * 360, r = +lon.toFixed(4);
         return r === 0 || r === 180 || r === -180 ? Math.abs(r) + '°' : Math.abs(r) + '°' + (r > 0 ? 'E' : 'W');
     }
     const lonTag = () => S.shift ? `-中心${centerLon().replace('°', '')}` : '';
@@ -995,10 +1152,11 @@
         if (prefs.rate?.[k] > 2e5 && prefs.rate[k] < 3e7)
             rate[k] = prefs.rate[k];
     const keep = () => { try {
-        localStorage.setItem(PREFS, JSON.stringify({ svg: S.svg, gray: S.gray, topics: { ...S.topics, picked: [...S.topics.picked] }, layers: S.layers, vp: S.vp ? { scale: S.vp.scale, gratStyle: S.vp.gratStyle, gratCells: S.vp.gratCells } : undefined, tab: S.tab, rate, shift: { key: worldKey(), x: S.shift } }));
+        localStorage.setItem(PREFS, JSON.stringify({ svg: S.svg, gray: S.gray, topics: { ...S.topics, picked: [...S.topics.picked] }, layers: S.layers, vp: S.vp ? { scale: S.vp.scale, gratStyle: S.vp.gratStyle, gratCells: S.vp.gratCells, gratScale: S.vp.gratScale } : undefined, tab: S.tab, rate, shift: { key: worldKey(), x: S.shift } }));
     }
     catch (e) { } };
     function initState(initialTab?: string): void {
+        previousCrop = null;
         const w = world();
         const touchDevice = Boolean(G.AndroidDownload) || G.matchMedia('(pointer: coarse)').matches;
         const defaultScale = touchDevice ? 1 : sizes(w.W, w.H).filter((o: { w: number }) => o.w <= 11000).pop()?.m || 1;
@@ -1007,12 +1165,13 @@
         const chosenTab = initialTab && validTabs.includes(initialTab) ? initialTab : (validTabs.includes(p.tab) ? p.tab : 'svg');
         S = {
             tab: chosenTab,
-            vp: captureViewportState(p.vp?.scale, p.vp?.gratStyle, p.vp?.gratCells),
+            vp: captureViewportState(p.vp?.scale, p.vp?.gratStyle === 'none' && !p.vp.gratScale ? 'follow' : p.vp?.gratStyle, p.vp?.gratCells),
             svg: Object.assign({ levels: 'standard', step: 250, detail: touchDevice ? 1 : 2, sea: true, lines: true, smooth: true, lakes: true, rivers: true, coast: true, graticule: false, gratStyle: 'none', gratCells: 12, legend: true }, p.svg),
             gray: Object.assign({ kind: 'relief', sea: 'navy', rivers: true, coast: true, borders: false, graticule: false, gratStyle: 'none', gratCells: 12, depth: 16, range: 'full', m: defaultScale }, p.gray),
             layers: Object.assign({ country: true, province: false, roads: false, cities: false }, p.layers),
             topics: Object.assign({ m: defaultScale, rivers: true, borders: false, graticule: false, gratStyle: 'none', gratCells: 12, transparentSea: false, transparentLakes: false }, p.topics, { picked: new Set(Array.isArray(p.topics?.picked) ? p.topics.picked : [app().tab === 'season' && app().topic() !== 'scurrent' ? app().topic() + ':' + app().season : app().topic()]) })
         };
+        if (p.vp?.gratScale === 'output') S.vp.gratScale = 'output';
         for (const owner of [S.svg, S.gray, S.topics]) {
             owner.gratStyle = normGratStyle(owner.gratStyle, owner.graticule);
             owner.gratCells = normGratCells(owner.gratCells, 12);
@@ -1075,18 +1234,18 @@
         const base = o.sea ? { color: ramp(SEA, Math.min(w.minE, all[0] - 500)), label: `低于 ${fmtM(all[0])}` } : { color: '#cfe7f2', label: '海洋' };
         return { levels, base };
     }
-    // 开台时按网格分辨率扫一遍实际地表（不到一秒）；放大后的山体细节会略高于网格峰值，白点上留余量，海底是平滑水深、只留一点
-    let scan: any = null, scanning: any = null, panRevision = 0;
-    function scanRange(): Promise<any> {
+    // 仅在读高度或选择自动接缝时测算地表。放大后的山体细节略高于网格峰值，所以白点上留余量。
+    type HeightScan = { d: unknown; mn: number; mx: number; col: Float64Array };
+    let scan: HeightScan | null = null, scanning: { d: unknown; promise: Promise<HeightScan> } | null = null, panRevision = 0;
+    function scanRange(): Promise<HeightScan> {
         const d = app().data;
-        if (scan?.d === d) return Promise.resolve(scan);
-        if (scanning?.d === d) return scanning.promise;
-        const task: { d: unknown; promise?: ReturnType<typeof measureRange> } = { d };
+        if (scan && scan.d === d) return Promise.resolve(scan);
+        if (scanning && scanning.d === d) return scanning.promise;
+        const task = { d, promise: measureRange(d).finally(() => { if (scanning === task) scanning = null; }) };
         scanning = task;
-        task.promise = measureRange(d).finally(() => { if (scanning === task) scanning = null; });
         return task.promise;
     }
-    async function measureRange(d: any): Promise<any> {
+    async function measureRange(d: unknown): Promise<HeightScan> {
         const w = world();
         let mn = Infinity, mx = -Infinity;
         const col = new Float64Array(w.W);
@@ -1145,7 +1304,7 @@
         }
         return bx;
     }
-    function grayRange(): any {
+    function grayRange(): { lo: number; hi: number } {
         const w = world(), sc = scan && scan.d === w.d ? scan : { mn: w.minE, mx: w.maxE };
         const lo = S.gray.range === 'land' ? 0 : Math.floor((sc.mn - 100) / 100) * 100, hi = Math.ceil((sc.mx + 500) / 100) * 100;
         return { lo, hi };
@@ -1154,7 +1313,7 @@
         const w = world(), o = S.svg, { levels } = svgLevels(), dw = w.W * o.detail;
         return panRow(false) + row('色阶', seg('svg', 'levels', [['simple', '简明', '约 10 档'], ['standard', '标准', '约 20 档'], ['fine', '精细', `${(w.d.contourLevels || []).length + 1} 档`], ['step', '等距', '自定间隔']], o.levels)
             + (o.levels === 'step' ? `<label class="xp-num">每 <input type="number" min="10" max="2000" step="10" data-k="svg" data-f="step" value="${o.step}"> 米一档</label>` : ''),
-            `本次共 <b>${levels.length}</b> 个高度档（${o.sea ? '含海底' : '仅陆地'}），每档单独成一层。`)
+            `本次共 <b>${levels.length}</b> 个高度档（${o.sea ? '含海底' : '仅陆地'}），海平面为 0 m，每档单独成一层。读取逐像素海拔请用「灰度地形 → 读高度」。`)
             + row('精度', seg('svg', 'detail', [[1, '网格原样', `${w.W} × ${w.H}`], [2, '加密细节', `${dw === w.W ? w.W * 2 : dw} × ${w.H * 2}`]], o.detail), '加密细节会把地图放大时才出现的山体细节一并描进去，曲线更细，文件更大。')
             + row('图层', '<div class="xp-chks">' + chk('svg', 'sea', '海底深度', o.sea) + chk('svg', 'lines', '等高线描边', o.lines) + chk('svg', 'smooth', '平滑曲线', o.smooth) + chk('svg', 'lakes', '湖泊', o.lakes) + chk('svg', 'rivers', '河流', o.rivers) + chk('svg', 'coast', '海岸线', o.coast) + chk('svg', 'legend', '图例条', o.legend) + '</div>',
             '可在 Illustrator、Inkscape、Figma 里逐层显隐、改色。')
@@ -1207,6 +1366,10 @@
         return getPreview(['map', worldKey(), aux.style].join('|'), (token: { cancelled?: boolean }) => rasterImage(token, w, pw, ph, 'terrain', 0, aux, { rivers: true, riverK: 0.8 }, null, 'preview'));
     }
     function paintPan(): void {
+        const meridian = $('[data-batch-center]', dlg);
+        if (meridian) meridian.textContent = centerLon();
+        const gridNote = $('[data-grid-note]', dlg);
+        if (gridNote) gridNote.textContent = gratStepNote(fullWorldGratBounds(), S[S.tab].gratStyle, S[S.tab].gratCells);
         const cv = dlg && $('canvas[data-pan]', dlg);
         if (!cv)
             return;
@@ -1231,7 +1394,7 @@
             '左右拖动图幅调整中心经度。专题图与独立图层共用图幅，可直接对齐叠放。');
     }
     function paneGray(): string {
-        const o = S.gray, kind = row('样式', seg('gray', 'kind', [['relief', '晕渲底图', '白色陆地 · 山体明暗 · 深色海面'], ['data', '高程数据', '海拔直接映射灰度 · 给引擎与建模']], o.kind));
+        const o = S.gray, kind = row('样式', seg('gray', 'kind', [['relief', '看光影', '晕渲底图 · 无法反推海拔'], ['data', '读高度', '灰度高程 · 海平面为 0 m']], o.kind));
         if (o.kind === 'relief') {
             return kind + formatRow('gray') + panRow(true)
                 + row('海面', seg('gray', 'sea', [['navy', '深蓝', '沿岸泛光'], ['gray', '深灰', '整张纯灰阶']], o.sea))
@@ -1242,7 +1405,8 @@
         const { lo, hi } = grayRange(), steps = o.depth === 16 ? 65535 : 255;
         return kind + panRow(false) + row('位深', seg('gray', 'depth', [[16, '16 位', '65 536 级 · 给引擎与建模'], [8, '8 位', '256 级 · 通用图片']], o.depth))
             + row('映射', seg('gray', 'range', [['full', '含海底', '最深处为黑'], ['land', '仅陆地', '海平面以下为黑']], o.range),
-                `黑 = <b>${fmtM(lo)}</b> · 白 = <b>${fmtM(hi)}</b> · 每级约 ${((hi - lo) / steps).toFixed(o.depth === 16 ? 2 : 1)} m。对应关系同时写进 PNG 文字信息与文件名。`)
+                scan?.d !== app().data ? '正在测算海拔范围…' :
+                `黑 = <b>${fmtM(lo)}</b> · 白 = <b>${fmtM(hi)}</b> · 每级约 ${((hi - lo) / steps).toFixed(o.depth === 16 ? 2 : 1)} m。海平面为 0 m，对应灰度 ${Math.round(-lo / (hi - lo) * steps)}。换算式写入 PNG 元数据。`)
             + row('分辨率', resList('gray', o.m, 1, rate['height']), '高于网格的分辨率会补上缩放细节（与地图放大后看到的山体一致），不是简单拉伸。');
     }
     let loadingThumbs: any = null;
@@ -1282,12 +1446,19 @@
     }
     function weatherPending(): boolean {
       if (app().data?.isobars) return false;
-      return Array.from(S.topics.picked).some((key: any) => {
+      return Array.from<string>(S.topics.picked).some(key => {
         const t = key.split(':')[0];
         if (!['sprecip', 'stemp', 'smonsoon', 'scurrent'].includes(t)) return false;
         const flags = app().weatherForTopic(t);
         return flags.pressure;
       });
+    }
+    function batchSummary(labels: string[], transparent: string) {
+        const { W, H } = world(), m = S.topics.m;
+        return row('输出清单', `<b>${labels.length} 张${labels.length > 1 ? ' · ZIP' : ''} · ${W * m} × ${H * m} px</b> · 中心经线 <span data-batch-center>${centerLon()}</span>
+            <p class="xp-note">全球等距圆柱投影 · 经度 360°、纬度 90°S 至 90°N · ${transparent}</p>
+            <p class="xp-note">${labels.map(esc).join('、') || '请勾选要导出的图。'}</p>`,
+            '专题图和独立图层共用分辨率与中心经线，修改一处会同步另一处。');
     }
     function paneTopics(): string {
         const o = S.topics, thumbs = app().thumbs || {};
@@ -1295,21 +1466,29 @@
         const n = o.picked.size;
         const water = o.format === 'png' ? row('水域', '<div class="xp-chks">'
             + chk('topics', 'transparentSea', '海洋透明', o.transparentSea)
-            + chk('topics', 'transparentLakes', '湖泊透明', o.transparentLakes) + '</div>') : '';
-        return formatRow('topics') + water + panRow(false) + `<div class="xp-topics">${grid}</div>`
-            + row('分辨率', resList('topics', o.m, Math.max(1, n), rate['map']), n > 1 ? `共 ${n} 张，导出后打包成一个 ZIP。时间按全部张数估算。` : '')
+            + chk('topics', 'transparentLakes', '湖泊透明', o.transparentLakes) + '</div>') :
+            row('水域', '此处的 ' + imageExport.formats[o.format].label + ' 输出使用不透明水域。切回 PNG 可恢复透明选项。');
+        const resolution = resList('topics', o.m, Math.max(1, n), rate['map']);
+        const labels = TOPICS.flatMap(group => group[2].filter(available).filter(([key]) => o.picked.has(key)).map(([, label]) => label));
+        const alpha = o.format === 'png' ? [o.transparentSea && '海洋', o.transparentLakes && '湖泊'].filter(Boolean).join('、') : '';
+        return formatRow('topics') + water + batchSummary(labels, alpha ? alpha + '透明' : '不透明')
+            + panRow(false) + `<div class="xp-topics">${grid}</div>`
+            + row('共享分辨率', resolution, '各季共用图幅和经纬网步长，屏幕图例不随图输出。')
             + row('叠加', '<div class="xp-chks">' + chk('topics', 'rivers', '河流', o.rivers) + chk('topics', 'borders', '国界', o.borders) + '</div>', weatherPending() ? '正在准备本世界的等压线。' : '风场、洋流和等压线沿用各专题的叠图开关。城市点位可在「独立图层」导出。')
             + gratRow('topics', o.gratStyle, o.gratCells, fullWorldGratBounds());
     }
-    const pickedLayers = (): any[] => layerExport.layers.filter(([key]: any) => S.layers[key]);
+    const allLayerOptions = (): [string, string][] => [...layerExport.layers, ...pathOptions()];
+    const pickedLayers = () => allLayerOptions().filter(([key]) => S.layers[key]);
     const borderLayersPending = (): boolean => (S.layers.country || S.layers.province) && !world().d.borders;
     function paneLayers(): string {
-        const checks = layerExport.layers.map(([key, label]: any) => chk('layers', key, label, S.layers[key])).join('');
+        const checks = allLayerOptions().map(([key, label]) => chk('layers', key, label, S.layers[key])).join('');
         const note = borderLayersPending()
             ? '国界和省界正在生成。'
             : '每层保存为透明 PNG。多选时打包成一个 ZIP。';
+        const resolution = resList('layers', S.topics.m, 1, rate['map']);
         return row('图层', '<div class="xp-chks">' + checks + '</div>', note)
-            + row('分辨率', resList('layers', S.topics.m, 1, rate['map']), '与专题 PNG 共用分辨率。')
+            + batchSummary(pickedLayers().map(([, label]) => label), '透明背景 PNG')
+            + row('共享分辨率', resolution, '与专题图共用分辨率。')
             + panRow(false);
     }
     interface PackEstimateView {
@@ -1329,6 +1508,7 @@
         cityLayoutCount: number;
         cityLayoutBytes: number;
         assetCount: number;
+        missingAssetCount: number;
         assetBytes: number;
         estimatedSnapshotBytes: number;
         estimatedTotalBytes: number;
@@ -1362,9 +1542,11 @@
         const bigWarn = est && est.estimatedTotalBytes >= 50 * 1024 * 1024
             ? `<p class="xp-pack-warn">预计包体约 <b>${esc(fmtBytes(est.estimatedTotalBytes))}</b>，打包与写入可能需要数秒至数十秒，导出完成前请勿关闭页面。</p>`
             : '';
-        const missingWarn = est?.missingPhotoError
-            ? `<p class="xp-pack-err">检测到证据照片缺失：${esc(est.missingPhotoError)}。为避免生成残包，补齐或移除缺失照片引用前无法导出。</p>`
-            : '';
+        const missing = [est?.missingPhotoError && '照片缺失 · ' + est.missingPhotoError,
+            est?.missingAssetCount && `${est.missingAssetCount} 项原图或底稿无法读取`].filter(Boolean);
+        const missingWarn = missing.length
+            ? `<p class="xp-pack-err">${esc(missing.join('。'))}。请补齐资源后重新检查。</p>`
+            : est ? '<p class="xp-note">已核对原图与照片引用，无缺失。</p>' : '';
         const itemsHtml = est
             ? `<div class="xp-pack-grid">
   <div class="xp-pack-item"><span>推演快照</span><b>${est.W} × ${est.H}</b><small>${est.hasHistory ? '含完整列国历史与军事日志' : '无历史推演'} · 约 ${esc(fmtBytes(est.estimatedSnapshotBytes))}</small></div>
@@ -1375,9 +1557,11 @@
             : `<p class="xp-note">${packInfo?.state === 'error' ? '统计失败：' + esc(packInfo.error) : '正在统计当前世界快照、城图布局与覆盖层体积…'}</p>`;
         const appVer = String(G.Config?.APP_VERSION || '');
         const engVer = String(G.Config?.VERSION || '');
-        return row('包含内容', itemsHtml, '完整世界数据包始终全量包含推演快照、城图布局、人物、标记、改名、嵌字、标签文档与照片，不设跳过开关；每块附带 SHA-256 校验，损坏即报错拒装。')
+        const retry = packInfo?.state === 'error' || missing.length
+            ? '<button type="button" class="xp-link" data-xp="packRetry">重新检查</button>' : '';
+        return row('包含内容', itemsHtml + retry, '0 表示世界中没有此项目。地形与历史可以用配方重算，手工编辑的城图和照片需保留原件。')
             + row('预计体积', `<div class="xp-pack-size"><b>${esc(sizeText)}</b><span>.planet-pack.zip（导入后直接点亮地图，免推演）</span></div>${bigWarn}${missingWarn}`)
-            + row('版本说明', `<p class="xp-note">本数据包绑定当前引擎与规则版本（应用 <b>${esc(appVer)}</b> · 内核 <b>${esc(engVer)}</b>），仅支持在同版本下免推演导入。<br>跨版本备份或仅分享世界设定，请继续使用菜单中的「保存到世界文件」（.planet.zip 配方包）。</p>`);
+            + row('版本说明', `<p class="xp-note">应用 <b>${esc(appVer)}</b> · 内核 <b>${esc(engVer)}</b> · 规则 ${esc(String(G.HumanRules.VERSION))}。同版本可免推演导入，逐块校验后核对各项数量。跨版本请选择「保存到文件」导出 .planet.zip 世界配方。</p>`);
     }
     function goLabel(): string {
         if (S.tab === 'viewport')
@@ -1395,6 +1579,17 @@
         const n = S.topics.picked.size;
         return n > 1 ? `导出 ${n} 张（ZIP）` : n ? '导出 ' + imageExport.formats[S.topics.format].label : '先选专题';
     }
+    let overviewTimer: number | undefined;
+    function waitForOverview(): void {
+        if (overviewTimer !== undefined) return;
+        const resume = () => {
+            overviewTimer = undefined;
+            if (!dlg.open || S.tab !== 'viewport' || job) return;
+            if (app().map?.waitingOverview) return waitForOverview();
+            draw();
+        };
+        overviewTimer = window.setTimeout(resume, 250);
+    }
     function draw(): void {
         const body = $('.xp-body', dlg);
         if (!body) return;
@@ -1405,14 +1600,26 @@
             else if (S.tab !== 'pack') paintPan();
         }
         if (S.tab === 'topics') queueMicrotask(() => loadTopicThumbs().catch(console.warn));
+        if (S.tab === 'gray' && S.gray.kind === 'data' && !job && scan?.d !== app().data && scanning?.d !== app().data) {
+            scanRange().then(() => {
+                if (dlg.open && !job && S.tab === 'gray') draw();
+            }, () => {
+                if (dlg.open && !job && S.tab === 'gray') status('暂时无法测算海拔，导出时会重试。');
+            });
+        }
         dlg.querySelectorAll('.xp-tabs button').forEach((b: HTMLButtonElement) => b.setAttribute('aria-selected', String(b.dataset['tab'] === S.tab)));
         const go = $<HTMLButtonElement>('[data-xp="go"]', dlg);
         if (go) {
             go.textContent = goLabel();
             const w = world();
             const sizeAvailable = S.tab === 'viewport' || S.tab === 'svg' || S.tab === 'pack' || sizes(w.W, w.H, null, rasterFormat(S.tab)).length > 0;
-            const packBlocked = S.tab === 'pack' && Boolean(packInfo?.state === 'ready' && packInfo.info?.missingPhotoError);
+            const packBlocked = S.tab === 'pack' && (packInfo?.state !== 'ready'
+                || Boolean(packInfo.info?.missingPhotoError || packInfo.info?.missingAssetCount));
             const vpBlocked = S.tab === 'viewport' && Boolean(app().map?.waitingOverview);
+            if (vpBlocked) {
+                go.textContent = '正在加载地图…';
+                waitForOverview();
+            }
             go.disabled = !!job || !sizeAvailable || packBlocked || vpBlocked
                 || (S.tab === 'topics' && (!S.topics.picked.size || weatherPending()))
                 || (S.tab === 'layers' && (!pickedLayers().length || borderLayersPending()));
@@ -1427,9 +1634,9 @@
         dlg.innerHTML = `<form method="dialog" class="xp-shell">
   <header class="xp-head"><div><h2>导出地图</h2><p class="xp-sub"></p></div><button type="button" class="btn ghost" data-xp="viewport" title="按地图画布原始像素一键保存当前画面">快速截屏</button><button type="button" class="xp-x" data-xp="close" aria-label="关闭">×</button></header>
   <nav class="xp-tabs" role="tablist">
-    <button type="button" role="tab" data-tab="viewport"><b>当前视野</b><small>PNG · 倍率与图层</small></button>
-    <button type="button" role="tab" data-tab="svg"><b>高程图</b><small>SVG 矢量 · 分层设色</small></button>
-    <button type="button" role="tab" data-tab="gray"><b>灰度地形</b><small>晕渲底图 / 高程数据</small></button>
+    <button type="button" role="tab" data-tab="viewport"><b>调整构图</b><small>当前视野 · PNG</small></button>
+    <button type="button" role="tab" data-tab="svg"><b>矢量分层</b><small>SVG · 高程设色</small></button>
+    <button type="button" role="tab" data-tab="gray"><b>灰度地形</b><small>看光影 / 读高度</small></button>
     <button type="button" role="tab" data-tab="topics"><b>专题图</b><small>PNG / JPG / WebP · 可批量</small></button>
     <button type="button" role="tab" data-tab="layers"><b>独立图层</b><small>透明 PNG · 可批量</small></button>
     <button type="button" role="tab" data-tab="pack"><b>世界数据包</b><small>完整存档 · 免推演</small></button>
@@ -1464,24 +1671,38 @@
             if (job)
                 return;
             if (ds['xp'] === 'viewport') return saveViewport();
+            if (ds['xp'] === 'packRetry') {
+                packInfo = null;
+                return draw();
+            }
+            if (ds['xp'] === 'vpUndo' && previousCrop) {
+                Object.assign(S.vp, previousCrop);
+                previousCrop = null;
+                return draw();
+            }
             if (ds['xp'] === 'vpSync') {
-                S.vp = captureViewportState(S.vp?.scale, S.vp?.gratStyle, S.vp?.gratCells);
+                previousCrop = currentCrop(S.vp);
+                Object.assign(S.vp, currentCrop(captureViewportState()));
                 return draw();
             }
             if (ds['xp'] === 'vpLayersSync') {
                 const synced = syncViewportLayersFromApp();
                 S.vp.layers = synced.layers;
+                S.vp.gratStyle = 'follow';
                 S.vp.sx = synced.sx;
                 return draw();
             }
             if (ds['xp'] === 'vpLayersClean') {
+                S.vp.gratStyle = 'none';
                 const keepBase = new Set(['elev', 'depth', 'coast', 'lakes', 'rivers', 'snow']);
                 for (const k of VP_LAYER_KEYS) S.vp.layers[k] = keepBase.has(k);
+                S.vp.layers.measure = S.vp.layers.route = false;
                 for (const [k] of VP_SEASON_LAYERS) S.vp.sx[k] = false;
                 return draw();
             }
             if (ds['xp'] === 'vpLayersAll') {
                 for (const k of VP_LAYER_KEYS) S.vp.layers[k] = true;
+                for (const [key] of pathOptions()) S.vp.layers[key] = true;
                 for (const [k] of VP_SEASON_LAYERS) S.vp.sx[k] = true;
                 return draw();
             }
@@ -1503,6 +1724,7 @@
             }
             if (ds['tab']) {
                 S.tab = ds['tab'];
+                $('.xp-body', dlg)!.scrollTop = 0;
                 if (S.tab === 'pack') packInfo = null;
                 if (S.tab === 'viewport' && !S.vp) S.vp = captureViewportState();
                 status('');
@@ -1514,6 +1736,7 @@
                 return draw();
             }
             if (ds['k'] === 'vpRatio' && ds['v']) {
+                previousCrop = currentCrop(S.vp);
                 applyViewportRatio(S.vp, ds['v']);
                 return draw();
             }
@@ -1536,9 +1759,30 @@
             if (!t || job)
                 return;
             const ds = t.dataset;
+            if (ds['vpCenter']) {
+                const vp: ViewportState = S.vp, w = world();
+                const v = Number(t.value);
+                if (!Number.isFinite(v) || !t.reportValidity()) return;
+                previousCrop = currentCrop(vp);
+                if (ds['vpCenter'] === 'lon') vp.cx = mod((v + 180) * w.W / 360, w.W);
+                else vp.cy = clampVpY((90 - v) * w.H / 180, vp.spanH, w.H);
+                return draw();
+            }
+            if (ds['vpPad'] === 'padWidth' || ds['vpPad'] === 'padHeight') {
+                const vp: ViewportState = S.vp;
+                const other = viewportMetrics(vp);
+                const max = Math.min(VP_MAX_SIDE, Math.floor(vpMaxPixels() / (ds['vpPad'] === 'padWidth' ? other.frameH : other.frameW)));
+                const value = Math.round(Number(t.value));
+                vp[ds['vpPad']] = Math.min(max, Math.max(64, value || 64));
+                status(value !== vp[ds['vpPad']] ? `已调至可用范围 64–${max} px。` : '');
+                return draw();
+            }
             if (ds['vpRatio']) {
                 const rw = Number($<HTMLInputElement>('input[data-vp-ratio="w"]', dlg)?.value) || S.vp.ratioW;
                 const rh = Number($<HTMLInputElement>('input[data-vp-ratio="h"]', dlg)?.value) || S.vp.ratioH;
+                // 宽高分两次输入时，从同一幅取景计算，不让临时极端比例缩小第二次的范围。
+                if (previousCrop && previousCrop === ratioAnchor) Object.assign(S.vp, ratioAnchor);
+                else ratioAnchor = previousCrop = currentCrop(S.vp);
                 applyViewportRatio(S.vp, 'free', rw, rh);
                 return draw();
             }
@@ -1546,6 +1790,7 @@
                 const met = viewportMetrics(S.vp);
                 const val = Number(t.value);
                 S.vp.scale = Number.isFinite(val) ? Math.max(0.5, Math.min(met.maxScale, Math.round(val * 100) / 100)) : 1;
+                status(val > met.maxScale ? `超出上限，已改用 ${met.maxScale}×。` : '');
                 return draw();
             }
             if (ds['k'] === 'vpLayer' && ds['f']) {
@@ -1584,6 +1829,7 @@
             if (nh > w.H) { const k = w.H / nh; nh = w.H; nw *= k; }
             if (nw > w.W * 1.5) { const k = (w.W * 1.5) / nw; nw = w.W * 1.5; nh *= k; }
             if (nw >= 4 && nh >= 4) {
+                previousCrop = currentCrop(vp);
                 vp.spanW = nw;
                 vp.spanH = nh;
                 vp.cy = clampVpY(vp.cy, vp.spanH, w.H);
@@ -1603,13 +1849,16 @@
                 const g0 = vpPreviewGeom(vp, vpCv.width, vpCv.height);
                 const x0 = e.clientX, y0 = e.clientY;
                 const cx0 = vp.cx, cy0 = vp.cy, sw0 = vp.spanW, sh0 = vp.spanH;
+                const original = currentCrop(vp);
                 vpCv.classList.add('drag');
                 const move = (ev: PointerEvent) => {
+                    previousCrop = original;
                     const dxGrid = ((ev.clientX - x0) * dprScale) / g0.scale;
                     const dyGrid = ((ev.clientY - y0) * dprScale) / g0.scale;
                     if (!handle) {
                         // 拖动地图，平滑调整视野中心点
                         vp.cx = mod(cx0 - dxGrid, w.W);
+                        vp.gridWorld = original.gridWorld + Math.floor((cx0 - dxGrid) / w.W);
                         vp.cy = clampVpY(cy0 - dyGrid, vp.spanH, w.H);
                         paintViewportPreview();
                         return;
@@ -1688,7 +1937,7 @@
             bar.firstElementChild.style.width = (Math.max(0, Math.min(1, p)) * 100).toFixed(1) + '%';
     }
     let jobSeq = 0;
-    function open(initialTab?: string): void {
+    function open(initialTab?: string, tool?: 'route' | 'measure'): void {
         if (!app()?.data)
             return app()?.toast?.('先创建或打开一个世界');
         if (!dlg)
@@ -1701,12 +1950,14 @@
         if (!job) {
             packInfo = null;
             initState(initialTab);
+            if (tool) S.vp.layers[tool] = true;
             const cancelBtn = $('[data-xp="cancel"]', dlg);
             if (cancelBtn) cancelBtn.hidden = true;
         }
         const w = world();
         const sub = $('.xp-sub', dlg);
-        if (sub) sub.textContent = `${w.name} · 网格 ${w.W} × ${w.H} · 每格约 ${w.km.toFixed(1)} km`;
+        if (sub) sub.textContent = `${w.name} · 网格 ${w.W} × ${w.H} · 每格约 ${w.km.toFixed(1)} km` +
+            (app().isBuiltinEarth?.() ? ' · 实测底图含地形、板块、河流与湖泊，其他专题为推演结果' : '');
         draw();
         if (!job)
             status('');
@@ -1715,9 +1966,6 @@
             if (S.tab === 'viewport') paintViewportPreview();
             else if (S.tab !== 'pack') paintPan();
         }
-        if (S.tab !== 'viewport' && S.tab !== 'layers' && S.tab !== 'pack' && (!scan || scan.d !== w.d))
-            scanRange().then(() => { if (dlg.open && !job)
-                draw(); }, (error: unknown) => console.warn(error));
     }
     // ---------- 导出任务 ----------
     function startJob(): { id: number; d: unknown; cancelled: boolean; t0: number; cancel(): void } {
@@ -1754,20 +2002,29 @@
         if (typeof a?.exportWorldPack !== 'function' || typeof a?.saveWorldPackFile !== 'function') {
             throw new Error('完整世界数据包导出接口未就绪');
         }
-        const result = await a.exportWorldPack((stage: string, fraction: number) => {
-            if (job === j && !j.cancelled) {
-                status(`${esc(stage)} · ${Math.round(Math.max(0, Math.min(1, fraction)) * 100)}%`, fraction * 0.96);
-            }
-        });
-        check(j);
-        status('数据包 · 写入文件…', 0.98);
-        const saved = await a.saveWorldPackFile(result.blob, result.suggestedName);
+        let bytes = 0;
+        const picking = typeof window.showSaveFilePicker === 'function';
+        if (picking) status('请选择数据包保存位置…');
+        const saved = await a.saveWorldPackFile(async (): Promise<Blob> => {
+            check(j);
+            const result = await a.exportWorldPack((stage: string, fraction: number) => {
+                if (job === j && !j.cancelled) {
+                    status(`${esc(stage)} · ${Math.round(Math.max(0, Math.min(1, fraction)) * 100)}%`, fraction * 0.96);
+                }
+            });
+            check(j);
+            bytes = result.blob.size;
+            status(picking ? '数据包 · 正在写入…' : '数据包 · 正在准备下载…', 0.98);
+            const cancelBtn = $('[data-xp="cancel"]', dlg);
+            if (cancelBtn) cancelBtn.hidden = true;
+            return result.blob;
+        }, world().name);
         if (saved.cancelled) {
             status('已取消保存。');
             return;
         }
         const elapsed = fmtTime((performance.now() - j.t0) / 1000);
-        status(`已导出完整世界数据包 <b>${esc(saved.fileName)}</b> · ${fmtBytes(result.blob.size)} · 用时 ${elapsed}`, 1);
+        status(`${saved.picked ? '已写入' : '已请求下载'} <b>${esc(saved.fileName)}</b> · ${fmtBytes(bytes)} · 用时 ${elapsed}`, 1);
     }
     async function exportViewport(j: { id: number; d: unknown; cancelled: boolean; t0: number; cancel(): void }, w: { name: string }): Promise<void> {
         const a = app(), m = a?.map;
@@ -1784,7 +2041,7 @@
             for (const id of activeIds) a.cancelRender?.(id);
             activeIds.clear();
         };
-        const exportLayers = vp.gratStyle === 'none' ? vp.layers : { ...vp.layers, grid: false };
+        const exportLayers = { ...vp.layers, grid: false, polar: false };
         const { canvas, stats } = await m.renderViewportExport({
             cx: vp.cx, cy: vp.cy, spanW: vp.spanW, spanH: vp.spanH,
             ow: met.ow, oh: met.oh, logicalW: met.logicalW, logicalH: met.logicalH,
@@ -1796,46 +2053,57 @@
         activeIds.clear();
         if (vp.gratStyle !== 'none') {
             const gctx = canvas.getContext('2d');
-            if (gctx) {
-                drawGratCanvas(gctx, met.ow, met.oh, viewportGratBounds(vp), vp.gratStyle, vp.gratCells);
-            }
+            if (gctx) drawViewportGrid(gctx, vp, met.ow, met.oh);
+        }
+        const pathContext = canvas.getContext('2d');
+        if (pathContext) {
+            const scale = met.ow / vp.spanW;
+            paintPaths(pathContext, vp.layers, met.ow / 2 - vp.cx * scale, met.oh / 2 - vp.cy * scale,
+                scale, met.ow, met.ow / met.logicalW);
         }
         const topic = a.topic();
-        const label = TOPIC_NAME[topic + ':' + a.season] || TOPIC_NAME[topic] || '地图';
-        const scaleStr = Number.isInteger(met.scale) ? String(met.scale) : String(met.scale).replace(/\.?0+$/, '');
+        const label = (TOPIC_NAME[topic + ':' + a.season] || TOPIC_NAME[topic] || '地图') + sourceTag(topic);
+        const scaleStr = String(+met.scale.toFixed(4));
+        const { frameW, frameH } = met;
+        const offsetX = Math.floor((frameW - met.ow) / 2), offsetY = Math.floor((frameH - met.oh) / 2);
         const text = {
             Title: `${w.name} · ${label} · 视野导出`,
-            Description: `Viewport export ${met.ow}x${met.oh} (${scaleStr}x), center ${fmtVpCoord(vp)}.`,
+            Description: `Viewport export ${frameW}x${frameH}, map ${met.ow}x${met.oh} (${scaleStr}x), center ${fmtVpCoord(vp)}.`,
             Software: '星球推演 · 世界生成器'
         };
-        const png = new PngStream(met.ow, met.oh, { depth: 8, color: 2, text });
+        const png = new PngStream(frameW, frameH, { depth: 8, color: 2, text });
         try {
             const ctx = canvas.getContext('2d', { willReadFrequently: true });
             if (!ctx) throw new Error('无法读取导出画布像素');
-            const rows = bandRows(met.ow);
-            for (let y = 0; y < met.oh; y += rows) {
+            const rows = bandRows(frameW);
+            for (let y = 0; y < frameH; y += rows) {
                 check(j);
-                const n = Math.min(rows, met.oh - y);
-                const rgba = ctx.getImageData(0, y, met.ow, n).data;
-                const rgb = new Uint8Array(met.ow * n * 3);
-                for (let i = 0, q = 0; q < rgb.length; i += 4, q += 3) {
-                    rgb[q] = rgba[i];
-                    rgb[q + 1] = rgba[i + 1];
-                    rgb[q + 2] = rgba[i + 2];
+                const n = Math.min(rows, frameH - y), rgb = new Uint8Array(frameW * n * 3);
+                if (vp.pad) rgb.fill(255);
+                const top = Math.max(y, offsetY), bottom = Math.min(y + n, offsetY + met.oh);
+                if (bottom > top) {
+                    const rgba = ctx.getImageData(0, top - offsetY, met.ow, bottom - top).data;
+                    for (let row = top, i = 0; row < bottom; row++) {
+                        for (let x = 0, q = ((row - y) * frameW + offsetX) * 3; x < met.ow; x++, i += 4, q += 3) {
+                            rgb[q] = rgba[i];
+                            rgb[q + 1] = rgba[i + 1];
+                            rgb[q + 2] = rgba[i + 2];
+                        }
+                    }
                 }
                 await png.write(rgb, n);
-                const p = (y + n) / met.oh;
+                const p = (y + n) / frameH;
                 status(`编码 PNG ${Math.round(p * 100)}%`, 0.78 + p * 0.2);
             }
             check(j);
-            status('写入文件…', 0.99);
+            status('正在完成编码…', 0.99);
             const { blob } = await png.finish();
             check(j);
-            const name = `${safeName(w.name)}-${safeName(label)}-视野-${met.ow}x${met.oh}-${scaleStr}x.png`;
+            const name = `${safeName(w.name)}-${safeName(label)}-视野-${frameW}x${frameH}-${scaleStr}x.png`;
             save(blob, name);
             const hits = stats.memHits + stats.diskHits;
             const cacheNote = stats.total > 0 ? ` · 瓦片缓存命中 ${hits}/${stats.total}` : '';
-            status(`已导出 <b>${esc(name)}</b> · ${fmtBytes(blob.size)}${cacheNote} · 用时 ${fmtTime((performance.now() - j.t0) / 1000)}`, 1);
+            status(`已请求下载 <b>${esc(name)}</b> · ${fmtBytes(blob.size)}${cacheNote} · 用时 ${fmtTime((performance.now() - j.t0) / 1000)}`, 1);
         } catch (error) {
             png.abort();
             throw error;
@@ -1864,8 +2132,8 @@
         }
         catch (error) {
             if (job === j) {
-                if (error === CANCEL)
-                    status('已停止，没有生成文件。');
+                if (error === CANCEL || j.cancelled)
+                    status('已停止，设置已保留。没有请求下载。');
                 else {
                     console.error(error);
                     status('导出失败：' + esc(error instanceof Error ? error.message : String(error)));
@@ -1921,7 +2189,7 @@
             graticuleStyle: o.gratStyle,
             graticuleCells: o.gratCells,
             lakeColor: '#a7d3ea', baseColor: base.color, baseLabel: base.label,
-            title: `${w.name} · 高程图`,
+            title: `${w.name} · 高程图${sourceTag('terrain')}`,
             shift: S.shift,
             desc: `${w.name}；等距圆柱投影 ${ow}×${oh}；中心经度 ${centerLon()}；每像素约 ${(w.km / m).toFixed(2)} km；海拔 ${Math.round(mn)} 至 ${Math.round(mx)} m；${use.length} 个高度档。`,
             scaleNote: `等距圆柱投影 · 每像素约 ${(w.km / m).toFixed(2)} km · 海拔 ${fmtM(mn)} 至 ${fmtM(mx)}`,
@@ -1929,7 +2197,7 @@
             rivers: o.rivers && d.rivers ? { pts: d.rivers.pts, offs: d.rivers.offs, tiers: d.rivers.tiers, widths: d.rivers.widths, measuredStrokes, qth: d.qth, maxTier: m > 1 ? 3 : 2 } : null,
             riverW: Math.max(0.5, ow / 2600)
         };
-        const worker = new Worker('app/export-worker.js?build=1711r87');
+        const worker = new Worker('app/export-worker.js?build=1711r91');
         const blob = await new Promise<Blob>((resolve, reject) => {
             j.cancel = function () { this.cancelled = true; reject(CANCEL); };
             worker.onmessage = ({ data }: MessageEvent) => {
@@ -1946,16 +2214,16 @@
         }).finally(() => worker.terminate());
         if (j.cancelled)
             throw CANCEL;
-        const name = `${safeName(w.name)}-高程图-${ow}x${oh}${lonTag()}.svg`;
+        const name = `${safeName(w.name)}-高程图${sourceTag('terrain')}-${ow}x${oh}${lonTag()}.svg`;
         save(blob, name);
-        status(`已导出 <b>${esc(name)}</b> · ${fmtBytes(blob.size)} · ${use.length} 个高度档 · 用时 ${fmtTime((performance.now() - j.t0) / 1000)}`, 1);
+        status(`已请求下载 <b>${esc(name)}</b> · ${fmtBytes(blob.size)} · ${use.length} 个高度档 · 用时 ${fmtTime((performance.now() - j.t0) / 1000)}`, 1);
     }
     async function exportGray(j: any, w: any): Promise<void> {
         status('测算海拔范围…', 0);
         await scanRange();
         const o = S.gray, m = o.m, ow = w.W * m, oh = w.H * m, { lo, hi } = grayRange(), sixteen = o.depth === 16, top = sixteen ? 65535 : 255, k = top / (hi - lo);
         const text = {
-            Title: `${w.name} 灰度高程`,
+            Title: `${w.name} 灰度高程${sourceTag('terrain')}`,
             Description: `Equirectangular heightmap ${ow}x${oh}, ${o.depth}-bit. black(0) = ${lo} m, white(${top}) = ${hi} m. elevation_m = ${lo} + value / ${top} * ${hi - lo}. ${o.range === 'land' ? 'Sea and seabed clamped to 0.' : 'Includes seabed.'}`,
             Comment: `黑 = ${lo} m，白 = ${hi} m；海拔 = ${lo} + 灰度 / ${top} × ${hi - lo}；每像素约 ${(w.km / m).toFixed(2)} km；中心经度 ${centerLon()}。`,
             Software: '星球推演 · 世界生成器'
@@ -1997,13 +2265,13 @@
             png.abort();
             throw error;
         }
-        status('写入文件…', 0.98);
+        status('正在完成编码…', 0.98);
         const { blob } = await png.finish();
         check(j);
         rate['height'] = ow * oh / ((performance.now() - j.t0) / 1000);
-        const name = `${safeName(w.name)}-灰度高程-${o.depth}bit-${ow}x${oh}-黑${lo}m-白${hi}m${lonTag()}.png`;
+        const name = `${safeName(w.name)}-灰度高程${sourceTag('terrain')}-${o.depth}bit-${ow}x${oh}-黑${lo}m-白${hi}m${lonTag()}.png`;
         save(blob, name);
-        status(`已导出 <b>${esc(name)}</b> · ${fmtBytes(blob.size)} · 实际海拔 ${fmtM(mn)} 至 ${fmtM(mx)}${clipped ? ` · ${clipped} 个像素超出黑白点被截平` : ''} · 用时 ${fmtTime((performance.now() - j.t0) / 1000)}`, 1);
+        status(`已请求下载 <b>${esc(name)}</b> · ${fmtBytes(blob.size)} · 实际海拔 ${fmtM(mn)} 至 ${fmtM(mx)}${clipped ? ` · ${clipped} 个像素超出黑白点被截平` : ''} · 用时 ${fmtTime((performance.now() - j.t0) / 1000)}`, 1);
     }
     function overlayPainter(w: { W: number; H: number; d: Record<string, unknown> }, o: GratOverlayOptions, ow: number): ((ctx: CanvasRenderingContext2D, y: number, height: number) => void) | null {
         const map = app().map, k = ow / w.W, paths = map?.paths;
@@ -2181,12 +2449,12 @@
     }
     async function exportRelief(j: any, w: any): Promise<void> {
         const o = S.gray, m = o.m, ow = w.W * m, oh = w.H * m;
-        const ov = Object.assign(reliefOverlay(o), { shift: S.shift, text: { Title: `${w.name} · 晕渲底图`, Description: `Shaded relief ${ow}x${oh}, equirectangular, ~${(w.km / m).toFixed(2)} km/px, center longitude ${centerLon()}.`, Software: '星球推演 · 世界生成器' } });
+        const ov = Object.assign(reliefOverlay(o), { shift: S.shift, text: { Title: `${w.name} · 晕渲底图${sourceTag('terrain')}`, Description: `Shaded relief ${ow}x${oh}, equirectangular, ~${(w.km / m).toFixed(2)} km/px, center longitude ${centerLon()}.`, Software: '星球推演 · 世界生成器' } });
         const r = await rasterImage(j, w, ow, oh, 'terrain', 0, reliefAux(o, ow), ov, (p: number) => status(`渲染并压缩 ${Math.round(p * 100)}%${eta(j, p)}`, p * 0.98), o.format);
         rate['map'] = ow * oh / Math.max(1e-3, (performance.now() - j.t0) / 1000);
-        const name = `${safeName(w.name)}-晕渲底图-${o.sea === 'gray' ? '灰' : '蓝'}-${ow}x${oh}${lonTag()}.${o.format}`;
+        const name = `${safeName(w.name)}-晕渲底图${sourceTag('terrain')}-${o.sea === 'gray' ? '灰' : '蓝'}-${ow}x${oh}${lonTag()}.${o.format}`;
         save(r.blob, name);
-        status(`已导出 <b>${esc(name)}</b> · ${fmtBytes(r.blob.size)} · 用时 ${fmtTime((performance.now() - j.t0) / 1000)}`, 1);
+        status(`已请求下载 <b>${esc(name)}</b> · ${fmtBytes(r.blob.size)} · 用时 ${fmtTime((performance.now() - j.t0) / 1000)}`, 1);
     }
     async function exportTopics(j: any, w: any): Promise<void> {
         const o = S.topics, m = o.m, ow = w.W * m, oh = w.H * m, format = o.format;
@@ -2200,7 +2468,7 @@
             const season = topic === 'scurrent' || topic === 'magic' ? a.season : Number(seasonKey) || 0;
             const weather = topic === 'scurrent' ? { currents: a.weatherForTopic(topic).currents, season } :
               ['sprecip', 'stemp', 'smonsoon'].includes(topic) ? { ...a.weatherForTopic(topic), currents: false, season } : null;
-            const label = TOPIC_NAME[key];
+            const label = TOPIC_NAME[key] + sourceTag(topic);
             const aux = { ...baseAux, ...a.auxForTopic(topic), dpr: 1, gray: false, humA: topic === 'compo' ? a.aux.humA : 0 };
             if (transparentWater) aux.lakes = true;
             const ov = { ...o, graticule: o.gratStyle !== 'none', gratStyle: o.gratStyle, gratCells: o.gratCells, shift: S.shift, transparentWater, weather, magic: topic === 'magic' && a.magic, season, riverColor: topic === 'compo' ? '#4d7590' : undefined, text: rasterText(w, label) };
@@ -2227,8 +2495,12 @@
         const ctx = canvas.getContext('2d', { willReadFrequently: true });
         if (!ctx) throw new Error('无法创建图层画布，请降低分辨率后重试');
         try {
-            for (const [index, [key, label]] of picked.entries()) {
-                const paint = layerExport.painter(key, { width: w.W, outputWidth: ow, shift: S.shift }, paths, w.d.cities || [], app().customLabels || []);
+            for (const [index, [key, layerName]] of picked.entries()) {
+                const suffix = !app().isBuiltinEarth?.() ? '' : key === 'customLabels' || key === 'measure' ? '-用户标绘' : '-推演结果';
+                const label = layerName + suffix;
+                const paint = key === 'route' || key === 'measure'
+                    ? (ctx: CanvasRenderingContext2D, y: number) => paintPaths(ctx, { [key]: true }, -S.shift * m, -y, m, ow, m)
+                    : layerExport.painter(key, { width: w.W, outputWidth: ow, shift: S.shift }, paths, w.d.cities || [], app().customLabels || []);
                 const png = new PngStream(ow, oh, { depth: 8, color: 6, text: rasterText(w, label) });
                 try {
                     for (let y = 0; y < oh; y += rows) {
@@ -2271,12 +2543,12 @@
         }
         if (blob) {
             save(blob, name);
-            status(`已导出 <b>${esc(name)}</b> · ${fmtBytes(blob.size)} · 用时 ${fmtTime((performance.now() - j.t0) / 1000)}`, 1);
+            status(`已请求下载 <b>${esc(name)}</b> · ${fmtBytes(blob.size)} · 用时 ${fmtTime((performance.now() - j.t0) / 1000)}`, 1);
         }
         else { // 超过 ZIP 上限：逐张下载
             for (const f of files)
                 save(f.blob, f.name);
-            status(`已分别导出 ${files.length} 个文件 · 共 ${fmtBytes(total2)}`, 1);
+            status(`已分别请求下载 ${files.length} 个文件 · 共 ${fmtBytes(total2)}`, 1);
         }
     }
     function exportPoiGazetteer(): void {
@@ -2331,7 +2603,7 @@
         const blob = new Blob([md.join('\n')], { type: 'text/markdown;charset=utf-8' });
         const safeWName = wName.replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').replace(/[. ]+$/g, '').trim().slice(0, 100) || '世界';
         save(blob, `${safeWName}-奇观大工志.md`);
-        status(`已导出《${esc(wName)} · 奇观大工志.md》`, 1);
+        status(`已请求下载《${esc(wName)} · 奇观大工志.md》`, 1);
     }
     G.ExportStudio = { open, saveViewport, _png: PngStream, _zip: zipStore, _state: () => S };
 })(window);

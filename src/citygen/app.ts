@@ -145,11 +145,54 @@ interface Window {
         payloads.set(place.id, payload);
         return payload;
     }
-    async function openCity(place: any, { regenerate = false, snapshot = null, keepSeed = false, resetCamera = false, forceReload = false }: any = {}): Promise<void> {
+    function previewLayout(previous: Parameters<CityMapReview>[0], otherCity: boolean): Promise<boolean> {
+        const panel = byId('layout-preview'), keep = byId('preview-keep'), save = byId('preview-save'), accept = byId('preview-accept');
+        const recipe = map.recipe, stats = map.stats();
+        describe(recipe);
+        byId('generation-hint').textContent = '当前为预览，确认后才会保存。';
+        byId('preview-title').textContent = '预览 · ' + recipe.name + (otherCity ? '（另一座城市）' : '');
+        const style = CULTURES.find(entry => entry.id === recipe.culturePreset)?.label || stats.character;
+        byId('preview-summary').textContent = [WorldAtlasCityEra.eraLabel[recipe.era] || recipe.era, style,
+            '布局种子 ' + stats.seed, previous ? '确认后替换该城原布局（种子 ' + previous.seed + '）' : '确认后保存这座城市'].join(' · ');
+        accept.textContent = previous ? '确认替换该城布局' : '保存新布局';
+        keep.textContent = previous ? '保留原布局' : '取消';
+        save.hidden = !previous;
+        panel.hidden = false;
+        keep.focus({ preventScroll: true });
+        panel.scrollIntoView({ block: 'start' });
+        return new Promise(resolve => {
+            function finish(ok: boolean): void {
+                panel.hidden = true;
+                save.onclick = keep.onclick = accept.onclick = null;
+                document.removeEventListener('keydown', cancel);
+                resolve(ok);
+            }
+            function cancel(e: KeyboardEvent): void {
+                if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+            }
+            keep.onclick = () => finish(false);
+            accept.onclick = () => finish(true);
+            save.onclick = () => {
+                if (previous) download(JSON.stringify(previous), safeFilename(previous.cityId) + '-' + previous.seed + '-layout.json', 'application/json');
+            };
+            document.addEventListener('keydown', cancel);
+        });
+    }
+    async function openCity(place: any, { regenerate = false, snapshot = null, keepSeed = false, resetCamera = false, forceReload = false }: {
+        regenerate?: boolean; snapshot?: object | null; keepSeed?: boolean; resetCamera?: boolean; forceReload?: boolean;
+    } = {}): Promise<void> {
         if (busy || !place)
             return;
         status.textContent = '';
         setBusy(true);
+        const prior = selected, previousKey = mapIdentity;
+        const reviewNeeded = !EMBED && (snapshot || regenerate || forceReload);
+        let cancelled = false;
+        const review: CityMapReview | undefined = reviewNeeded ? async original => {
+            const other = prior && (prior.sourceId !== place.sourceId || mapIdentity !== previousKey);
+            cancelled = !await previewLayout(original, Boolean(other));
+            return !cancelled;
+        } : undefined;
         try {
             let value;
             if (snapshot)
@@ -160,7 +203,8 @@ interface Window {
                 value = await loadInput(place);
             ensureMap(value);
             selected = place;
-            const recipe = snapshot ? await map.importSnapshot(snapshot, place, { replace: true }) : await map.open(place, { regenerate, keepSeed, resetCamera, forceReload });
+            const recipe = snapshot ? await map.importSnapshot(snapshot, place, { review }) :
+                await map.open(place, { regenerate, keepSeed, resetCamera, forceReload, review });
             if (!recipe)
                 throw new Error(byId('city-map-status').textContent || '城市生成失败。');
             describe(recipe);
@@ -171,8 +215,21 @@ interface Window {
                 url.searchParams.set('city', place.id);
             history.replaceState(null, '', url);
         }
-        catch (error: any) {
-            status.textContent = error.message;
+        catch (error) {
+            const reason = cancelled ? '已取消，原布局保留。' : error instanceof Error ? error.message : String(error);
+            if (reviewNeeded && prior) {
+                if (place !== prior && place.imported) {
+                    catalog = catalog.filter(city => city !== place);
+                    payloads.delete(place.id);
+                    refreshOptions();
+                }
+                selected = prior;
+                select.value = prior.id;
+                ensureMap(prior.snapshotIdentity || await loadInput(prior));
+                const recipe = await map.open(prior);
+                if (recipe) describe(recipe);
+            }
+            status.textContent = reason;
         }
         finally {
             setBusy(false);
@@ -188,7 +245,7 @@ interface Window {
         document.body.append(link); link.click(); link.remove();
         setTimeout(() => URL.revokeObjectURL(url), 30000);
     }
-    function safeFilename(name: any): string { return String(name).replace(/[<>:"/\\|?*\x00-\x1f]/g, '_'); }
+    function safeFilename(name: string): string { return String(name).replace(/[<>:"/\\|?*\x00-\x1f]/g, '_'); }
     function refreshOptions(): void {
         select.replaceChildren(...catalog.map(city => {
             const option = document.createElement('option');
@@ -244,10 +301,17 @@ interface Window {
     byId('regenerate').addEventListener('click', () => openCity(selected, { regenerate: true }));
     byId('import-city-button').addEventListener('click', () => byId('import-city').click());
     byId('import-layout-button').addEventListener('click', () => byId('import-layout').click());
-    byId('export-input').addEventListener('click', () => {
-        const payload = structuredClone(payloads.get(selected.id));
-        payload.recipe.seed = map.stats().seed;
-        download(JSON.stringify(payload), `${safeFilename(selected.sourceId)}-input.json`, 'application/json');
+    byId('export-input').addEventListener('click', async () => {
+        try {
+            setBusy(true);
+            const payload = await withChoices(payloads.get(selected.id));
+            payload.recipe.seed = map.stats().seed;
+            download(JSON.stringify(payload), `${safeFilename(selected.sourceId)}-input.json`, 'application/json');
+        } catch (error) {
+            status.textContent = error instanceof Error ? error.message : String(error);
+        } finally {
+            setBusy(false);
+        }
     });
     byId('export-json').addEventListener('click', () => {
         try {
@@ -278,8 +342,9 @@ interface Window {
             return;
         try {
             const payload = validateInput(JSON.parse(await file.text()));
-            const place = addImported(payload, '导入的城市输入');
-            await openCity(place);
+            const place = addImported(payload, '导入的重建参数');
+            syncChoices(payload.recipe);
+            await openCity(place, { forceReload: true });
         }
         catch (error: any) {
             status.textContent = `导入失败：${error.message}`;

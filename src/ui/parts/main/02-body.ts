@@ -1,10 +1,10 @@
 declare let auxOpen: any;
     appMain.rollDialog = rollDialog;
     // ---------- 图层面板 ----------
-    function toggleMain(key: string, label: string, on: unknown, group: string) { return `<button class="tg${on ? ' on' : ''}" data-${group}="${key}"><span>${label}</span><i class="sw-ui"></i></button>`; }
+    function toggleMain(key: string, label: string, on: unknown, group: string) { return `<button class="tg${on ? ' on' : ''}" data-${group}="${key}" aria-pressed="${!!on}"><span>${label}</span><i class="sw-ui"></i></button>`; }
     appMain.seasonOverlays = () => SEASON_OVERLAYS
-      .filter(([key]: any) => allowsWeatherOverlay(appMain.topic(), key))
-      .map(([key, label]: any) => ({ key, label, on: appMain.sx[key] }));
+      .filter(([key]: string[]) => allowsWeatherOverlay(appMain.topic(), key))
+      .map(([key, label]: string[]) => ({ key, label, on: appMain.sx[key] }));
     appMain.toggleSeasonOverlay = (key: any) => {
         if (!Object.hasOwn(appMain.sx, key) || !allowsWeatherOverlay(appMain.topic(), key))
             return;
@@ -22,9 +22,27 @@ declare let auxOpen: any;
         ['经纬', [['grid', '经纬线'], ['polar', '极圈与极点']]],
         ['注记与人文', [['names', '地理名称', '山脉湖海河流'], ['cities', '城市聚落'], ['roads', '交通网络'], ['borders', '国界与国名'], ['works', '重大工程', '运河、长城、驰道、灌区…'], ['wonders', '奇观', '城旁金印与城外圣域'], ['naturals', '自然胜景', '极峰、瀑布、峡谷、火山…'], ['nominal', '名义势力范围', '宣称地画条纹'], ['nopre', '去掉国号前缀', '后唐 → 唐']]],
     ];
-    function auxTile(k: any, label: any, sub: any) {
+    function auxTile(k: string, label: string, sub?: string) {
         const on = k === 'nopre' ? appMain.noPrefix : appMain.aux[k];
         return `<button class="ax-tg${on ? ' on' : ''}" ${k === 'nopre' ? 'data-pre="1"' : `data-aux="${k}"`} aria-pressed="${!!on}"><span class="ax-t"><b>${label}</b>${sub ? `<small>${sub}</small>` : ''}</span><i class="sw-ui"></i></button>`;
+    }
+    function gridControlsMain() {
+        const o: MapGridOptions = map.coordinates.options;
+        const step: MapGridStep = map.coordinates.step({ width: map.W * map.view.s, height: map.H * map.view.s }, o, map.gridStep);
+        const modes = [['screen', '屏幕等距'], ['angle', '固定角度'], ['auto', '自动整度']];
+        const button = (k: string, v: string | number, title: string, selected: boolean) =>
+            `<button type="button" data-grid-${k}="${v}" aria-pressed="${selected}">${title}</button>`;
+        const angle = (key: 'lon' | 'lat', title: string) =>
+            `<label>${title}<input type="number" data-grid-val="${key}" min="1" max="90" step="any" value="${o[key]}"> °</label>`;
+        const controls = o.mode === 'screen'
+            ? '<div>' + [64, 96, 128].map(n => button('px', n, String(n), n === o.spacing)).join('') +
+                `<label><input aria-label="自定间距（32 到 320 像素）" type="number" data-grid-val="spacing" min="32" max="320" value="${o.spacing}"> px</label></div>`
+            : o.mode === 'angle' ? '<div>' + angle('lon', '经度') + angle('lat', '纬度') + '</div>' : '';
+        const description = o.mode === 'screen' ? '以初始 0° 为锚，缩放与跨越 180° 时保持等距，只有经度读数折返。'
+            : o.mode === 'angle' ? '经纬分别设为 1° 至 90°。缩放时角度不变，箭头指向画面外最近的网线。'
+                : '随缩放优先取整度、分、秒，间距约 96 px。';
+        return `<section class="ax-coordinates" aria-label="经纬线间距"><div>${modes.map(([key, title]) => button('mode', key, title, o.mode === key)).join('')}</div>
+            ${controls}<output id="gridStep">${map.coordinates.describe(step)}</output><small>${description}</small></section>`;
     }
     function renderPanelMain() {
         const tab = appMain.tab;
@@ -35,8 +53,10 @@ declare let auxOpen: any;
             h += '<div class="ax-grid">' + appMain.seasonOverlays().map(({ key, label, on }: any) =>
                 '<button class="ax-tg' + (on ? ' on' : '') + '" data-sx="' + key + '" aria-pressed="' + on + '"><span class="ax-t"><b>' + label + '</b></span><i class="sw-ui"></i></button>').join('') + '</div>';
         }
-        for (const [title, list] of AUX_GROUPS)
+        for (const [title, list] of AUX_GROUPS) {
             h += `<h3>${title}</h3><div class="ax-grid">${list.map(([k, n, sub]: any) => auxTile(k, k === 'coast' && G.Render.analyticalTopics.has(appMain.topic()) ? '海岸与湖岸' : n, sub)).join('')}</div>`;
+            if (title === '经纬' && appMain.aux.grid) h += gridControlsMain();
+        }
         h += `<p class="note">地貌、冰雪、河流、地名、城市、交通和国界的开关按专题分别记忆。</p>`;
         mainDollar('panelBody').innerHTML = h;
     }
@@ -72,7 +92,33 @@ declare let auxOpen: any;
         p.textContent = r.value + '%'; clearTimeout(humTimer); humTimer = setTimeout(() => applyHum(), 140); });
     mainDollar('tabs').addEventListener('click', (e: any) => { const b = e.target.closest('button'); if (b)
         appMain.setTopic(b.dataset.tab); });
+    mainDollar('panelBody').addEventListener('change', (e: Event) => {
+        const input = e.target;
+        if (!(input instanceof HTMLInputElement)) return;
+        const key = input.dataset['gridVal'];
+        if (key !== 'spacing' && key !== 'lon' && key !== 'lat') return;
+        const o: MapGridOptions = map.coordinates.options;
+        const n = input.valueAsNumber;
+        if (Number.isFinite(n)) {
+            o[key] = Math.max(+input.min, Math.min(+input.max, key === 'spacing' ? Math.round(n) : n));
+        }
+        input.value = String(o[key]);
+        for (const btn of document.querySelectorAll<HTMLElement>('[data-grid-px]'))
+            btn.setAttribute('aria-pressed', String(Number(btn.dataset['gridPx']) === o.spacing));
+        map.drawGridLayer();
+    });
     mainDollar('panelBody').addEventListener('click', (e: any) => {
+        const gridBtn = e.target.closest('[data-grid-mode],[data-grid-px]');
+        if (gridBtn) {
+            const o: MapGridOptions = map.coordinates.options;
+            const mode = gridBtn.dataset.gridMode;
+            if (mode === 'screen' || mode === 'angle' || mode === 'auto') o.mode = mode;
+            else o.spacing = Number(gridBtn.dataset.gridPx);
+            renderPanelMain();
+            map.drawGridLayer();
+            document.querySelector<HTMLElement>(mode ? '[data-grid-mode][aria-pressed=true]' : '[data-grid-px][aria-pressed=true]')?.focus({ preventScroll: true });
+            return;
+        }
         const rb = e.target.closest('[data-roll]');
         if (rb) {
             e.stopPropagation();
@@ -82,8 +128,6 @@ declare let auxOpen: any;
         const hb = e.target.closest('[data-hum]');
         if (hb) {
             appMain.aux.hum = hb.dataset.hum;
-            if (!(appMain.aux.humA > 0))
-                appMain.aux.humA = 0.6;
             renderPanelMain();
             applyHum();
             return;
@@ -115,6 +159,11 @@ declare let auxOpen: any;
             const k = a.dataset.aux;
             appMain.aux[k] = !appMain.aux[k];
             renderPanelMain();
+            if (k === 'grid' || k === 'polar') {
+                map.drawGridLayer();
+                document.querySelector<HTMLElement>('[data-aux=' + k + ']')?.focus({ preventScroll: true });
+                return;
+            }
             map.refreshRaster();
             map.draw();
             renderLegendMain();
@@ -125,7 +174,7 @@ declare let auxOpen: any;
             return;
         }
     });
-    function onTopicChange() { renderTipPanel(); refreshTip(); appMain.syncAux(); if (!mainDollar('layerPanel').hidden)
+    function onTopicChange() { stopPickingSurface(); renderTipPanel(); refreshTip(); appMain.syncAux(); if (!mainDollar('layerPanel').hidden)
         renderPanelMain(); if (G.Studio?.isOpen)
         G.Studio.onMapTopic(appMain.tab, appMain.topic()); map.refreshRaster(); map.draw(); renderLegendMain(); syncRollBtn(); }
     // 编辑器切换要改的内容时，地图跟着换到对应的专题图（改国家就看国家疆域图）
@@ -223,7 +272,7 @@ declare let auxOpen: any;
         h += `<p>按成土因素推出：母质（火山灰、河流冲积、盐湖与海滨）、气候（年均温、年降水）、地形（坡度、海拔、洼地）、植被与水文（河漫滩、三角洲、沼泽、冻土）。改地形、画河流后随之变化。</p>`;
         h += d.soilV >= 2 ? '<p>基岩、沉积物和气候共同决定土壤肥力。砂土容易失水，重黏土早期难耕，冶铁术传入后可改善耕作。土类用于描述当地成土条件。</p>'
             : (d.soilV || 0) >= 1 ? '<p>土壤肥力已计入农业潜力：冲积土、黑土、火山灰土最肥，盐碱土、冻土、泥炭与石质薄土最瘦，人口与城市随之分布。</p>'
-            : '<p>这颗星球按 1.6.3 以前的规则推演，农业潜力里的土壤仍按气候带粗估；用“同样设定，换一颗星球”或新建世界即可用上土壤规则。</p>';
+            : '<p>当前农业估算沿用 1.6.3 以前的规则，未计入本图各土类的肥力差异。</p>';
         return h;
     }
     function topicRow(d: any, kind: any, i: any) {
@@ -262,21 +311,269 @@ declare let auxOpen: any;
             h += '<h5>' + escMain(country.name) + '</h5>' + countryProfile(d, country);
         }
         if (item && topicRow(d, kind, i).x == null) h += '<p>此项尚无可定位的范围。</p>';
+        if (item && kind!=='species') {
+            if (d.cfg.soloRolls?.[kind]) h+='<p>此专题单独生成，名称不写入原始世界。</p>';
+            else h+='<button type="button" class="topic-rename">名称与改名</button>';
+        }
         panel.innerHTML = h;
+        panel.querySelector('.topic-rename')?.addEventListener('click',(event:MouseEvent)=>{
+            appMain.onRename(kind+':'+i,item.name,event.clientX,event.clientY);
+        });
         mainDollar('legend').hidden = false;
         mainDollar('legendBtn').classList.add('open');
         mainDollar('legend').scrollTop = 0;
     }
-    function flyTopic(e: any) {
-        const row = e.target.closest('[data-fly]');
+    document.addEventListener('click',async event=>{
+        const button = event.target instanceof Element ? event.target.closest<HTMLButtonElement>('[data-past]') : null;
+        if (!button || button.disabled || !appMain.data) return;
+        const id=Number(button.dataset['past']), present=Number(button.dataset['present']);
+        const world=appMain.data, archive=!!button.closest('#countryRecord');
+        const oldScroll=mainDollar(archive?'infoBody':'legend').scrollTop;
+        const view={...map.view};
+        const restore=()=>{
+            if (appMain.data!==world) return;
+            if (G.Timeline.on) G.Timeline.close(true);
+            map.stopMotion();
+            Object.assign(map.view,view);
+            map.clamp();
+            map.draw();
+            if (archive) {
+                mainDollar('infoPanel').hidden=false;
+                document.querySelector('[data-tool=info]')?.classList.add('on');
+                const field = mainDollar('countryArchive');
+                field.value=String(present);
+                field.dispatchEvent(new Event('change'));
+            } else topicSummary('country',present);
+            const panel=mainDollar(archive?'infoBody':'legend');
+            panel.scrollTop=oldScroll;
+            panel.querySelector(`[data-past="${id}"]`)?.focus({preventScroll:true});
+        };
+        if (G.Timeline.on) return;
+        button.disabled=true;
+        mainDollar('infoPanel').hidden=true;
+        document.querySelector('[data-tool=info]')?.classList.remove('on');
+        mainDollar('legend').hidden=true;
+        try {
+            await G.Timeline.open();
+            if (!G.Timeline.on || world!==appMain.data) return;
+            const h=G.Timeline.data, q=h?.polities[id];
+            if (!q) {
+                restore();
+                toastMain('未找到本国对应的历史政权，已返回当代。');
+                return;
+            }
+            G.Timeline.pause();
+            G.Timeline.setYear(q.died==null?h.E:Math.max(q.born,q.died-1/12));
+            G.Timeline.setFocus(id,false);
+            const card = mainDollar('tlFocus');
+            const back=document.createElement('button');
+            back.type='button';
+            back.textContent=archive?'返回国家档案':'返回当代国家';
+            back.className='ch-records';
+            back.addEventListener('click',restore);
+            card.querySelector('.tf-head')?.after(back);
+            card.scrollTop=0;
+            back.focus({preventScroll:true});
+        } catch {
+            restore();
+            toastMain('本国历史未载入。已保留原视野，可重试。');
+        } finally {button.disabled=false;}
+    });
+    function flyTopic(e: MouseEvent) {
+        if (!(e.target instanceof Element)) return;
+        const row = e.target.closest<HTMLElement>('[data-fly]');
         if (!row || e.detail > 1) return;
-        const [kind, id] = row.dataset.fly.split(':');
+        const [kind, id] = row.dataset['fly']!.split(':');
         pick(topicRow(appMain.data, kind, +id));
     }
     function topicSwatch(kind: any, i: any, name: any, color: any) {
         const id = kind + ':' + i, rename = kind !== 'species' && !appMain.data.cfg.soloRolls?.[kind];
         return `<button class="dj-pick" data-fly="${id}" ${rename ? 'data-name-id="' + id + '"' : ''} title="定位${rename ? ' · 双击改名' : ''}"><span><i style="background:${color}"></i><em>${escMain(name)}</em></span></button>`;
     }
+    // 定点只读当前地表。点选时一次取回全年样本，换季只改变读表的两列。
+    type PinRow = [string, string];
+    type PinSeason = { ts: number; ps: number; monsoon: number };
+    type PinPoint = [number, number];
+    interface SurfacePin {
+        world: object;
+        point: PinPoint;
+        position: string;
+        rows: Record<string, PinRow[]>;
+        seasons: PinSeason[];
+        base: number;
+        section?: [PinPoint, PinPoint];
+    }
+    let surfacePin: SurfacePin | null = null, pickingSurface = false, pinRequest = 0;
+    function surfaceAvailable() {
+        return !G.Timeline?.on && !G.Studio?.isOpen && !G.DeepMap?.layer;
+    }
+    function stopPickingSurface() {
+        if (!pickingSurface) return;
+        pickingSurface = false;
+        pinRequest++;
+        mainDollar('map').classList.remove('crosshair');
+        refreshSurfacePin();
+    }
+    function pinSeasons(pin: SurfacePin, now: number) {
+        const a = pin.seasons[pin.base], b = pin.seasons[now];
+        if (!a || !b) return '<p>这处坐标没有四季样本。</p>';
+        const comparison = (label: string, key: keyof PinSeason, digits: number) => {
+            const start = a[key].toFixed(digits), end = b[key].toFixed(digits);
+            const delta = (Number(end) - Number(start)).toFixed(digits);
+            return `<tr><th scope="row">${label}</th><td>${start}</td><td>${end}</td><td>${Number(delta)>0?'+':''}${delta}</td></tr>`;
+        };
+        return `<label>基准季 <select data-pin-base>${SEASONS.map((s,i) =>
+            `<option value="${i}"${pin.base === i ? ' selected' : ''}>${s}</option>`).join('')}</select></label>
+            <table><thead><tr><th>同一地点</th><th>${SEASONS[pin.base]}</th><th>${SEASONS[now]}</th><th>差值</th></tr></thead>
+            <tbody>${comparison('气温 °C','ts',1)}${comparison('降水 mm/季','ps',0)}${comparison('季风 m/s','monsoon',1)}</tbody></table>
+            <p>差值为当季减基准季。切换季节时色标固定。</p>`;
+    }
+    function surfacePinContent() {
+        const pin = surfacePin;
+        let h = `<div class="pin-actions"><button type="button" data-probe="pick" aria-pressed="${pickingSurface}">${pickingSurface ? '取消取点' : pin ? '换个位置' : '定点对照'}</button>` +
+            (pin ? '<button type="button" data-probe="clear">清除定位</button>' : '') + '</div>';
+        if (pickingSurface) h += '<p>点选地图上的一处，Esc 取消。</p>';
+        if (!pin) return h;
+        const t = appMain.topic(), rows = pin.rows;
+        h += '<h5>' + escMain(pin.position) + '</h5>';
+        if (t === 'stemp' || t === 'sprecip' || t === 'smonsoon') return h + pinSeasons(pin, appMain.season);
+        const keys = t === 'plates' || t === 'terrain' ? ['elev','section','plate','landform']
+            : t === 'basin' ? ['basin','discharge','runoff']
+            : t === 'scurrent' ? ['current']
+            : t === 'koppen' || t === 'biome' ? ['koppen','biome','tann','pann']
+            : ['country','govern','province','system','dejure'].includes(t) ? ['date','country','govern','province','admin','title']
+            : ['pop','culture','language','religion','species'].includes(t) ? ['date','pop','speciesMix','culture','language','faith','cultureMix','religionMix','shares']
+            : ['soil','soilfert','veg','agri','hab','stress'];
+        const details = keys.flatMap(k => rows[k] || []);
+        return h + (details.length ? factsList(details) : '<p>这处坐标没有本专题的陆地数据。</p>');
+    }
+    function refreshSurfacePin() {
+        const panel = mainDollar('surfacePin');
+        if (panel) panel.innerHTML = surfacePinContent();
+    }
+    // 沿最近的可见板块边界取一条短法线。只在板块图手动取点时查找。
+    function plateSamples(groups: Float32Array[][], gx: number, gy: number, W: number, H: number) {
+        const shortest = (x:number) => x - Math.round(x/W)*W;
+        let best = Math.min(12, 9 / map.view.s) ** 2;
+        let hit: { label: string; ends: [PinPoint, PinPoint] } | undefined;
+        for (const [kind, lines] of groups.entries()) for (const line of lines) {
+            for (let j=2; j<line.length; j+=2) {
+                const dx = shortest(line[j] - line[j-2]), dy = line[j+1] - line[j-1];
+                const x = shortest(line[j-2] - gx), y = line[j-1] - gy, l2 = dx*dx + dy*dy;
+                if (!l2) continue;
+                const f = Math.max(0, Math.min(1, -(dx*x + dy*y) / l2));
+                const u = x + f*dx, v = y + f*dy, dist = u*u + v*v;
+                if (dist >= best) continue;
+                best = dist;
+                const sample = (s:number):PinPoint => [wrapMeasure(gx + u - dy * s), Math.min(H - .01, Math.max(.01, gy + v + dx * s))];
+                const step = 2 / Math.sqrt(l2);
+                hit = { label: ['汇聚边界','离散边界','转换断层'][kind], ends: [sample(-step), sample(step)] };
+            }
+        }
+        return hit;
+    }
+    async function pickSurface(gx: number, gy: number) {
+        const world = appMain.data, topic = appMain.topic(), season = appMain.season;
+        const request = ++pinRequest;
+        gx = wrapMeasure(gx);
+        try {
+            const { data: p } = await call('probe', {gx, gy, season, topic, wantBasin: true, allSeasons: true});
+            if (request !== pinRequest || world !== appMain.data || !surfaceAvailable()) return;
+            if (!p) throw new Error('probe');
+            const rows: Record<string,PinRow[]> = tipRows({...p, gx, gy}, world);
+            const pin: SurfacePin = {
+                world, point: [gx,gy], rows, seasons: p.seasons || [], base: (season+2)%4,
+                position: `${Math.abs(p.lon).toFixed(2)}°${p.lon<0?'W':'E'} · ${Math.abs(p.lat).toFixed(2)}°${p.lat<0?'S':'N'}`
+            };
+            if (p.land && !p.lake) {
+                if (p.basinOutlet && !world.basins[p.basin-1]) rows['basin'].unshift(['流域','其他小流域']);
+                if (Number.isFinite(p.flow)) rows['discharge'] = [['本格年均流量', p.flow>0 && p.flow<1 ? '<1 m³/s' : Math.round(p.flow).toLocaleString()+' m³/s']];
+                if (rows['localRunoff']) rows['runoff'] = rows['localRunoff'].slice(0,1);
+                const country = world.countries[p.country];
+                rows['date'] = [['时点', p.human ? G.HistoryDate.label(p.human.year) + ' · 当前地表' : '当前地表']];
+                rows['country'] = [['国家', country?.name || '未划入国家']];
+                if (!rows['govern']) rows['govern'] = [['实际治理','无国家治理记录']];
+                if (!rows['province']) rows['province'] = [['省份', world.provinces ? '未设省' : '资料未载入']];
+                rows['admin'] = rows['admin']?.slice(0,1) || [['行政制度','无制度记录']];
+                rows['title'] = rows['dejure']?.slice(0,1) || [['法理','未划入法理范围']];
+                if (rows['religion']) rows['faith'] = rows['religion'].slice(0,1);
+                rows['shares'] = [['构成依据', rows['cultureMix'] ? '区域人口占比，语言仅列主导项' : '仅列已知主导项，无区域人口占比']];
+            }
+            const plate = world.plates[p.plate];
+            if (plate && topic === 'plates') rows['plate'].unshift(['所属板块',plate.name]);
+            const cross = topic === 'plates' && plate ? plateSamples(world.plateSegs, gx, gy, world.W, world.H) : null;
+            if (cross) {
+                const pair = await Promise.all(cross.ends.map(([x,y]) => call('probe', {gx:x, gy:y, season})));
+                if (request !== pinRequest || world !== appMain.data || !surfaceAvailable()) return;
+                const [a,b] = pair.map(s => s.data);
+                if (a && b && a.plate !== b.plate) {
+                    pin.section = cross.ends;
+                    const side = (i:number, elev:number) => `${world.plates[i]?.name || '未命名'} · ${elev} m`;
+                    rows['section'] = [['构造边界', cross.label],['A 侧',side(a.plate,a.elev)],['B 侧',side(b.plate,b.elev)]];
+                } else rows['section'] = [['构造边界', cross.label + ' · 两侧样点未能区分板块']];
+            }
+            surfacePin = pin;
+            map.drawDynamic();
+        } catch {
+            if (request === pinRequest) toastMain('这处坐标暂时无法读取，请重新取点。');
+        } finally {
+            if (request === pinRequest) stopPickingSurface();
+        }
+    }
+    mainDollar('legend').addEventListener('click', (event: MouseEvent) => {
+        const action = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-probe]')?.dataset['probe'] : '';
+        if (!action || !surfaceAvailable()) return;
+        if (action === 'clear') {
+            surfacePin = null;
+            stopPickingSurface();
+            map.drawDynamic();
+        } else if (pickingSurface) stopPickingSurface();
+        else {
+            pauseMapInput();
+            pickingSurface = true;
+            mainDollar('map').classList.add('crosshair');
+        }
+        refreshSurfacePin();
+        mainDollar('surfacePin')?.querySelector('[data-probe="pick"]')?.focus({preventScroll:true});
+    });
+    mainDollar('legend').addEventListener('change', (event: Event) => {
+        if (surfacePin && event.target instanceof HTMLSelectElement && event.target.hasAttribute('data-pin-base')) {
+            surfacePin.base = Number(event.target.value);
+            refreshSurfacePin();
+            mainDollar('surfacePin')?.querySelector('select')?.focus({preventScroll:true});
+        }
+    });
+    appMain.topicSource = (topic: string) => {
+        if (!appMain.isBuiltinEarth()) return '';
+        if (topic === 'terrain' || topic === 'plates') return '实测底图';
+        if (topic === 'compo') return '实测底图与推演结果';
+        return '推演结果';
+    };
+    function soilCopyState() {
+        const st = appMain.state;
+        if (!st || st.earthReference || st.creation || st.terrainInput || st.humanEdit) return null;
+        const oldKey = G.Config.encode(st), next = { ...st, sv: G.Config.SOIL_V };
+        const key = G.Config.encode(next);
+        if (!recordOf(oldKey) || key === oldKey) return null;
+        return { exists: !!recordOf(key), seed: Number(st.seed) };
+    }
+    function soilComparison() {
+        const state = soilCopyState();
+        if (!state) return '';
+        if (state.exists) return '<p>此种子的新版土壤副本已在星图保存，不会覆盖。</p>';
+        return '<p>副本沿用种子 ' + state.seed + '、地形和气候规则。农业、人口及历史会重新推演，人物和标注留在原档。</p>' +
+            '<button type="button" class="btn" data-soil-copy>另建新版土壤副本</button>';
+    }
+    mainDollar('legend').addEventListener('click', (event: MouseEvent) => {
+        if (!(event.target instanceof Element) || !event.target.closest('[data-soil-copy]') || !surfaceAvailable()) return;
+        const state = soilCopyState();
+        if (!state || state.exists) return;
+        if (!confirm('保留旧世界，并按新版土壤规则另建副本？沿用原种子和地形规则，农业、人口及历史会重新推演。')) return;
+        const next = structuredClone(appMain.state);
+        next.sv = G.Config.SOIL_V;
+        next.worldName = (appMain.names.world || mainDollar('worldName').textContent) + ' · 新版土壤';
+        void generate(next);
+    });
     function renderLegendMain() {
         if (!appMain.data)
             return;
@@ -325,18 +622,22 @@ declare let auxOpen: any;
           h += '<p>按热量、水分与海拔划分。颜色在相邻群系间渐变，各群系按其占陆地面积排序。</p>';
           h += areaLegend(d.biomeTypes, geo.biomeShare, false);
         }
-        else if (t === 'soil') h += soilLegend(geo, d);
+        else if (t === 'soil') h += '<h5>类别 · 主要土类</h5>' + soilLegend(geo, d);
         else if (t === 'basin') {
           const colors = geo.basinPalette || pal.basin;
           const rows = geo.basins.map((outlet: any, i: any) => `<div class="geo-row"><i style="background:${palColor(colors, i + 1)}"></i><span>${escMain(basinLabel(geo, i + 1))}<small>${outletType[outlet.kind]}</small></span><b>${outlet.areaKm2.toLocaleString()}</b></div>`);
-          h += '<h5>主要流域 · 汇水面积（km²）</h5>' + rows.slice(0, 8).join('');
+          if (rows.length) h += '<h5>汇水面积前 ' + Math.min(8, rows.length) + '（km²）</h5>' + rows.slice(0, 8).join('');
           if (rows.length > 8) h += `<details class="geo-more"><summary>其余 ${rows.length - 8} 个流域</summary>${rows.slice(8).join('')}</details>`;
           h += `<div class="geo-row"><i style="background:${palColor(colors, 0)}"></i><span>其他小流域</span></div><p>同色区域汇向同一终点。指向陆地可查出口与本地产流；河道流量还包含来自上游的水。</p>`;
         }
         else if (t === 'agri' || t === 'habit' || t === 'veg') {
           const cover = t === 'veg', ramp = G.Render.RAMPS[t], unit = cover ? '%' : '分';
-          h += scaleLegend(TOPIC_NAME[t] + '（' + unit + '）', ramp, ramp.stops.map(([v]: any) => [v, Math.round(v * 100)]));
-          h += '<p>' + ({ agri: '作物受积温、水分、灌溉、坡度和土壤影响；点读可比较旱季缺水、湿季积涝和冷热压力。', habit: '综合农业潜力、淡水、海岸可达性及季节水热压力。', veg: '根据热量和水分估算地表植被覆盖比例。' } as any)[t] + '</p>';
+          const metric = cover ? '比例' : t === 'agri' ? '潜力' : '综合分';
+          const meaning = cover ? '根据热量和水分估算植被覆盖比例。' : t === 'agri'
+            ? '表示积温、水分、灌溉、坡度和土壤提供的耕作条件。实际产量还取决于耕地和劳动力。'
+            : '综合农业潜力、淡水、海岸可达性及季节水热压力。';
+          h += scaleLegend(metric + ' · ' + TOPIC_NAME[t] + '（' + unit + '）', ramp, ramp.stops.map(([v]: number[]) => [v, Math.round(v * 100)]));
+          h += '<p>' + meaning + ' 仅评估陆地。</p>';
         }
         else if (t === 'pop') {
             const mean = d.stats.populationDensityMean, stops = [[0, '#f6f1e8'], [1, '#f4dfb4'], [2, '#f2b46a'], [3, '#e07a46'], [4, '#b8403c'], [5, '#6e1d3c']];
@@ -361,7 +662,10 @@ declare let auxOpen: any;
             else if (d.info.geologyStatus === 'hypothetical')
                 h += '<p>假想构造：依照导入地形生成，并非从图片反推出真实板块历史。</p>';
             h += `<h5>构造边界</h5><div class="sym"><span><svg viewBox="0 0 28 14"><path d="M1 7h26" stroke="#2f5b4f" stroke-width="2.4"/><path d="M9 7l3-5 3 5z" fill="#2f5b4f"/></svg>汇聚边界（造山 / 海沟 / 岛弧）</span><span><svg viewBox="0 0 28 14"><path d="M1 7h26" stroke="#d14b42" stroke-width="2"/></svg>离散边界（洋中脊 / 裂谷）</span><span><svg viewBox="0 0 28 14"><path d="M1 7h26" stroke="#e09a37" stroke-width="1.7" stroke-dasharray="5 3"/></svg>转换断层</span></div>`;
-            h += `<h5>板块</h5><div class="sw">${d.plates.map((p: any, i: any) => `<span data-name-id="plate:${i}"><i style="background:${palColor(pal.plate, i)}"></i><em>${escMain(p.name)}</em></span>`).join('')}</div>`;
+            if (d.plates.length) {
+                h += '<p>汇聚表示相向挤压，离散表示相互远离，转换断层表示侧向错动。底色区分板块。地貌和交通标线在这张图中隐藏，便于辨认边界。</p>';
+                h += `<h5>板块</h5><div class="sw">${d.plates.map((p: {name:string}, i: number) => `<span data-name-id="plate:${i}"><i style="background:${palColor(pal.plate, i)}"></i><em>${escMain(p.name)}</em></span>`).join('')}</div>`;
+            }
         }
         else if (t === 'poi' || t === 'heritage') {
             h += G.PoiUI ? G.PoiUI.renderLegendHtml(appMain, d) : '<p>兴趣点地图</p>';
@@ -428,15 +732,19 @@ declare let auxOpen: any;
             h += `<div class="sw" style="margin-top:8px"><span><i style="background:#efe6d2"></i><em>无国家的部落与游牧空间</em></span><span><i style="background:#f3efe6;border:1px solid #ddd"></i><em>无人荒野 / 冰盖</em></span></div>`;
         }
         else {
-            const pk = topicKind(t), list: any = topicItems(d, pk);
-            const items = list.map((x: any, i: any) => [x, i]);
+            const pk = topicKind(t), list = topicItems(d, pk);
+            const items = (list || []).map((x: {name:string}, i: number) => [x, i]);
             if (pk === 'country')
                 items.sort((a: any, b: any) => b[0].pop - a[0].pop);
             if (t === 'language')
-                h += '<p>自动推演的语言分布来自初始人文阶段，手动设定以编辑结果为准。</p>';
+                h += '<p>仅标主要语言的影响范围，未统计使用者占比。推演初值来自初始人文阶段，手动设定以编辑结果为准。</p>';
+            if (t === 'culture' || t === 'religion')
+                h += '<p>底色标出主导' + (t === 'culture' ? '文明' : '宗教') + '的影响范围。定点可查当地记录的区域人口构成，色块边界不代表人口比例。</p>';
             if (t === 'species') h += d.info.hasHistory ? '<p>按当地主要种族着色，区域人口可以混居。</p>' : '<p>按绘制的文明所属种族着色。</p>';
             h += `<h5>${TOPIC_NAME[t]}${t === 'govern' ? ' · 颜色越淡，实际控制越弱' : ''}</h5>`;
-            if (!items.length) h += `<p>暂无${topicKinds[pk]}。</p>`;
+            if (!items.length) h += !list ? `<p>${topicKinds[pk]}资料未载入。</p>`
+                : t === 'province' ? '<p>' + (d.countries.length ? '当前世界尚未设省。国家疆域和治理范围仍可分别查看。' : '当前地表尚无国家，未划分省份。') + '</p>'
+                : `<p>暂无${topicKinds[pk]}。</p>`;
             else h += `<p>点击名称定位，点地图查看当地详情。</p><div class="sw">${items.slice(0, 24).map(([x,i]: any) => topicSwatch(pk, i, x.name, palColor(pal[pk], i))).join('')}</div>`;
             if (items.length > 24)
                 h += `<p>另有 ${items.length - 24} 项，可在搜索框中查找。</p>`;
@@ -448,22 +756,35 @@ declare let auxOpen: any;
                     h += `<h5>附庸国 <small>${vas.length} 国 · 内填国色，边框为宗主色</small></h5><div class="sw">${vas.slice(0, 12).map(([k, i]: any) => { const L = d.countries[k.liege], c = palColor(pal.country, i), lc = palColor(pal.country, k.liege); return `<span class="dj-pick" data-fly="country:${i}" data-name-id="country:${i}" title="${escMain(k.name)} 奉 ${escMain(L.name)} 为宗主"><i style="background:${c};box-shadow:inset 0 0 0 1.5px ${lc}"></i><em>${escMain(k.short || k.name)} → ${escMain(L.short || L.name)}</em></span>`; }).join('')}</div>`;
             }
         }
+        if (appMain.isBuiltinEarth())
+            h = '<h5>地球 · ' + appMain.topicSource(t) + '</h5><p>地形、板块、河流与湖泊采用实测底图。其他专题按当前设定推演，人口和国界不代表现实。</p>' + h;
+        if (['soil','agri','habit'].includes(t) && (d.soilV || 0) < G.Config.SOIL_V)
+            h = '<h5>此档按旧规则估算</h5><p>' + (d.soilV ? '按土类查表计算肥力。' : '按气候带粗估土壤。') +
+                '可对照同种子的地形与气候。新版会按土壤成分重算农业潜力，分值不宜直接比较。</p>' + (surfaceAvailable() ? soilComparison() : '') + h;
+        if (surfacePin?.world !== d) surfacePin = null;
+        if (surfaceAvailable() && (surfacePin || !['poi','heritage','magic','compo'].includes(t)))
+            h = '<section id="surfacePin" aria-label="定点对照">' + surfacePinContent() + '</section>' + h;
         if (topicKinds[topicKind(t)]) h = '<div id="topicSummary"></div>' + h;
         mainDollar('legend').innerHTML = h;
     }
     function seasonSym() {
-      const { wind, pressure, currents, srivers } = appMain.sx;
-      const arrow = (color: any, text: any) => `<span><svg viewBox="0 0 28 14"><path d="M3 7h20M23 7l-5-3M23 7l-5 3" fill="none" stroke="${color}" stroke-width="1.7"/></svg>${text}</span>`;
-      let symbols: any = wind ? arrow('#37465a', '箭头指向风吹去的方向，长度表示风速') : '';
+      const available: {key:string; label:string; on:boolean}[] = appMain.seasonOverlays();
+      const active = new Set(available.filter(o => o.on).map(o => o.key));
+      const currents = active.has('currents');
+      const arrow = (color: string, text: string) => `<span><svg viewBox="0 0 28 14"><path d="M3 7h20M23 7l-5-3M23 7l-5 3" fill="none" stroke="${color}" stroke-width="1.7"/></svg>${text}</span>`;
+      let symbols = active.has('wind') ? arrow('currentColor', '箭头指向风吹去的方向，长度表示风速') : '';
       if (currents) {
         const ink = G.Render.CURRENT_INK;
         const stream = (color: any, name: any) => `<span><svg viewBox="0 0 28 14" aria-hidden="true"><g fill="none" stroke="${color}" stroke-linecap="round"><path d="M1 9C10 10 13 3 20 4" stroke-width="1.8"/><path d="M2 6C10 7 12 1 18 2M4 12C11 12 15 6 19 7" stroke-width=".75"/></g><path d="m26 4-7-3 1 3-1 3z" fill="${color}"/></svg>${name}</span>`;
         symbols += stream(ink.warm, '暖流') + stream(ink.cold, '寒流') + stream(ink.neutral, '近中性洋流');
       }
-      if (pressure) symbols += '<span><b>H / L</b>参考气压的高压 / 低压中心，等压距 4 hPa</span>';
-      if (srivers) symbols += '<span>蓝色虚线 · 当季流量低于该河段年平均的四分之一</span>';
+      if (active.has('pressure')) symbols += '<span><b>H / L</b>参考气压的高压 / 低压中心，等压距 4 hPa</span>';
+      if (active.has('srivers')) symbols += '<span>蓝色虚线 · 当季流量低于该河段年平均的四分之一</span>';
+      const off = available.filter(o => !o.on).map(o => o.label);
       const note = currents ? '<p>箭头指向下游。流经海水的温度偏差超过 +' + G.Render.CURRENT_INK.threshold + ' °C 标为暖流，低于 −' + G.Render.CURRENT_INK.threshold + ' °C 标为寒流。在辅助图层中开启「道路与航线」，可对照观察航线如何顺应洋流与季风展开。</p>' : '';
-      return (symbols ? '<h5>当前叠图</h5><div class="sym">' + symbols + '</div>' + note : '') + '<p>指向地图可查看当地读数。</p>';
+      return '<h5>当前叠图</h5><div class="sym">' + symbols + '</div>' + note +
+          (off.length ? '<p>已关闭 · ' + off.join('、') + '。底色与色标保持不变。</p>' : '') +
+          (appMain.topic() === 'scurrent' ? '' : '<p>四季共用同一色标，可定点比较两季。</p>');
     }
     mainDollar('legend').addEventListener('change', (e: any) => {
         const pfEl = e.target.closest('[data-pf]');
@@ -527,7 +848,12 @@ declare let auxOpen: any;
     });
     appMain.selectDejure = (i: any) => { if (!(i >= 0))
         return; appMain.djSel = i; mainDollar('legend').hidden = false; mainDollar('legendBtn').classList.add('open'); renderLegendMain(); mainDollar('legend').scrollTop = 0; };
-    mainDollar('legendBtn').onclick = () => { mainDollar('legend').hidden = !mainDollar('legend').hidden; mainDollar('legendBtn').classList.toggle('open', !mainDollar('legend').hidden); };
+    mainDollar('legendBtn').onclick = () => {
+        const legend = mainDollar('legend');
+        legend.hidden = !legend.hidden;
+        mainDollar('legendBtn').classList.toggle('open', !legend.hidden);
+        if (legend.hidden) stopPickingSurface();
+    };
     // ---------- 信息 ----------
     function renderInfo() {
         const d = appMain.data;
@@ -536,7 +862,10 @@ declare let auxOpen: any;
         const c = d.cfg, s = d.stats, st = appMain.state;
         const q = (id: any) => { const qq = G.Config.Q.find((x: any) => x.id === id); const o = G.Config.optOf(qq, st.a[id]) || qq.o[0]; return o[1] + (o[2] ? ' · ' + o[2] : ''); };
         const polarName: any = { land: '有大陆', ocean: '以海洋为主', separate: '单独大陆', imported: '按导入图纸' };
-        const kv = (a: any) => `<dl class="kv">${a.map(([k, v]: any) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`;
+        const kv = (rows: (string | number)[][]) => `<dl class="kv">${rows.map(([label, value]) => {
+            const long = typeof value === 'string' && (value.length > 17 || value.includes(' · '));
+            return `<dt${long ? ' class="wide"' : ''}>${label}</dt><dd>${value}</dd>`;
+        }).join('')}</dl>`;
         const pal = d.pal;
         const missing=(d.info.ancientSelection||[]).filter((k: any)=>!d.naturals.some((n: any)=>n.proto==='magic-'+G.DataNaturals.ancientKeys[k]));
         const ranked = d.countries.map((k: any,i: any) => [k,i]).sort((a: any,b: any) => b[0].pop - a[0].pop);
@@ -566,6 +895,21 @@ declare let auxOpen: any;
       <div class="list">${d.mapTables.languages.map((k: any,i: any) => group('language', i, k, d.mapTables.cultures[k.culture]?.name)).join('')}</div>
       <h3>宗教</h3>
       <div class="list">${d.mapTables.religions.map((k: any,i: any) => group('religion', i, k, k.libLabel)).join('')}</div>`;
+        const info = document.getElementById('infoBody');
+        if (info) {
+            const sections = Array.from(info.querySelectorAll(':scope > h3')).slice(1);
+            const jump = document.createElement('select');
+            jump.setAttribute('aria-label', '跳转星球档案分组');
+            jump.add(new Option('跳转分组', ''));
+            sections.forEach((heading, index) => jump.add(new Option(heading.textContent || '', String(index))));
+            jump.onchange = () => {
+                if (jump.value === '') return;
+                sections[Number(jump.value)]?.scrollIntoView({ block: 'start' });
+                jump.value = '';
+            };
+            info.parentElement?.querySelector('header select')?.remove();
+            info.parentElement?.querySelector('header h2')?.after(jump);
+        }
         const select = mainDollar('countryArchive');
         if (select) {
             const update = () => {
@@ -580,10 +924,10 @@ declare let auxOpen: any;
     // ---------- 地图风格预设 ----------
     const STYLE_LIST = [['default', '地形（默认）', '分层设色与晕渲，外海测绘十字', ['#bcd98f', '#e6b878', '#a6d2ea']], ['antique', '古典羊皮纸', '褐色纸本，宋体注记', ['#e2cf9f', '#a87e58', '#bcc8b7']],
         ['modern', '现代简洁', '浅色地形、橙色道路与蓝色水系', ['#f7f8f7', '#f59c32', '#abcaf7']], ['nautical', '航海图', '海洋分深度带，陆地素色', ['#f2e2ae', '#a6cfe2', '#dceaf2']],
-        ['blueprint', '蓝图', '工程蓝底白线', ['#1a4478', '#3a76b4', '#e8f2ff']], ['ink', '水墨', '宣纸水墨，浓淡晕渲', ['#ece7dc', '#8f877b', '#3b3732']], ['night', '夜间', '深色底图，护眼', ['#0f1c2e', '#344030', '#5e7d99']],
+        ['blueprint', '蓝图', '工程蓝底白线', ['#1a4478', '#3a76b4', '#e8f2ff']], ['ink', '水墨', '宣纸水墨，浓淡晕渲', ['#ece7dc', '#8f877b', '#3b3732']], ['night', '夜间', '仅改变地图明暗', ['#0f1c2e', '#344030', '#5e7d99']],
         ['political', '政区图', '粉彩国家色块，细线国界', ['#f7c8d8', '#f8efa2', '#a9d4ee']]];
     function renderStyles() {
-        mainDollar('styleGrid').innerHTML = STYLE_LIST.map(([k, n, d, c]: any) => `<button class="style-card${appMain.aux.style === k ? ' on' : ''}" data-style="${k}"><i style="background:linear-gradient(135deg,${c[0]} 0 40%,${c[1]} 40% 70%,${c[2]} 70%)"></i><b>${n}</b><small>${d}</small></button>`).join('');
+        mainDollar('styleGrid').innerHTML = STYLE_LIST.map(([k, n, d, c]: any) => `<button class="style-card${appMain.aux.style === k ? ' on' : ''}" data-style="${k}" aria-pressed="${appMain.aux.style === k}"><i style="background:linear-gradient(135deg,${c[0]} 0 40%,${c[1]} 40% 70%,${c[2]} 70%)"></i><b>${n}</b><small>${d}</small></button>`).join('');
     }
     mainDollar('styleGrid').addEventListener('click', (e: any) => {
         const b = e.target.closest('[data-style]');
@@ -604,6 +948,7 @@ declare let auxOpen: any;
     // ---------- 搜索 ----------
     let index: any = [];
     function buildIndex() {
+        appMain.placeRevision = (appMain.placeRevision||0)+1;
         const d = appMain.data;
         index = [];
         for (const kind of Object.keys(topicKinds))
@@ -613,7 +958,7 @@ declare let auxOpen: any;
         (d.forts || []).forEach((f: any) => { const info = G.FortLifecycle.search(f, Infinity, d.cities, false); if (info)
             index.push({ fort: f.id, n: appMain.nameOf('fort:' + f.id, f.name), keywords:'边关 关塞 '+info.t, ...info }); });
         const tn: any = { ridge: '山岭', hills: '丘陵', range: '山脉', plateau: '高原', plain: '平原', basin: '盆地', peninsula: '半岛', bay: '海湾', snow: '雪山', peak: '山峰', ocean: '大洋', sea: '海域', continent: '大陆', island: '岛屿', lake: '湖泊' };
-        d.labels.forEach((l: any) => index.push({ n: l.name, t: tn[l.type] || '地貌', x: l.x, y: l.y, z: l.type === 'ocean' || l.type === 'continent' ? 1.6 : l.type === 'peak' || l.type === 'snow' ? 12 : 4, pop: l.h }));
+        d.labels.forEach((l: {name:string;_orig?:string;type:string;x:number;y:number;h:number}) => index.push({ original:l._orig, n: l.name, t: tn[l.type] || '地貌', x: l.x, y: l.y, z: l.type === 'ocean' || l.type === 'continent' ? 1.6 : l.type === 'peak' || l.type === 'snow' ? 12 : 4, pop: l.h }));
         d.plates.forEach((p: any) => index.push({ n: p.name, t: '板块', x: p.x, y: p.y, z: 1.4, plate: true }));
         (d.tribes || []).forEach((t: any) => index.push({ n: t.name, t: '部族', x: t.x, y: t.y, z: 4 }));
         (d.jimis || []).forEach((t: any) => index.push({ n: t.name, t: '羁縻', x: t.x, y: t.y, z: 5 }));
@@ -641,7 +986,58 @@ declare let auxOpen: any;
             }
         });
     }
-    let resSel: any = 0, resList: any = [];
+    type AtlasEntryMain = { original?:string; n:string; t:string; keywords?:string; ci?:number; i?:number; kind?:string; x?:number; y?:number;
+        fort?:string; wonder?:string; work?:string; natural?:string; customLabel?:string; pop?:number; plate?:boolean };
+    type AtlasHitMain = {key:string;name:string;kind:string;group:string;weight?:number;aliases?:string[];visit:()=>void};
+    appMain.findPlaces = (raw:string,group:string,limit:number) => {
+        const query=raw.trim();
+        const data=appMain.data;
+        const rows:AtlasHitMain[]=[];
+        if (!data||!query) return G.PlaceSearch.select(rows,query,group,limit);
+        const history=G.Timeline?.on ? G.Timeline.data : null;
+        const point=G.PlaceSearch.coordinates(query);
+        if (point) {
+            const empty=G.PlaceSearch.select([],query,'',limit);
+            if (typeof point==='string') return {...empty,notice:point};
+            const name=G.CoordReport.formatCoords(point.lat,point.lon,5);
+            const x=(point.lon+180)*data.W/360, y=(90-point.lat)*data.H/180;
+            const visit=()=>{
+                showGlobe(false);
+                map.flyTo(x,y,10);
+                appMain.highlight={x,y,t:performance.now(),n:name};
+            };
+            const key='point:'+point.lat+','+point.lon;
+            return {...empty,total:1,items:[{name,key,group:'坐标',kind:'定位坐标 · 纬度在前'}],actions:new Map([[key,visit]])};
+        }
+        const norm=G.PlaceSearch.clean(query);
+        const places:AtlasEntryMain[]=index;
+        const forts = new Map<string,object>();
+        if (history) for (const fort of history.forts||[]) forts.set(fort.id,fort);
+        for (const [idx,entry] of places.entries()) {
+            let row=entry;
+            if (history && row.fort) {
+                const fort=forts.get(row.fort);
+                const info=fort && G.FortLifecycle.search(fort,G.Timeline.year,history.cities,true);
+                if (!info) continue;
+                row={...row,...info};
+            }
+            const source=row.ci!=null ? data.cities[row.ci] : row.kind && row.i!=null ? topicItems(data,row.kind)[row.i] : null;
+            const aliases = [row.original, source?._orig,source?._s0,source?._n0,source?.bare,source?.short,row.keywords,
+                row.ci!=null && (source.treeCity||source.refuge||source.ancientPort) ? row.t : ''].filter(Boolean);
+            if (!row.n || (!G.PlaceSearch.clean(row.n).includes(norm) && !aliases.some((name:string)=>G.PlaceSearch.clean(name).includes(norm)))) continue;
+            const domain=row.ci!=null?'城市':row.kind?'人文':row.fort||row.wonder||row.work||row.natural?'兴趣点':row.customLabel?'嵌字':'地理';
+            const ref=row.ci??row.i??row.fort??row.wonder??row.work??row.natural??row.customLabel??idx;
+            const key=[domain,row.kind||row.t,ref].join(':');
+            const detail=[history && row.ci!=null?'当代城市':row.t];
+            const country=row.ci!=null ? data.countries?.[source.country] : null;
+            if (country?.name) detail.push(country.name);
+            if (Number.isFinite(row.x)&&Number.isFinite(row.y)) detail.push(G.CoordReport.formatCoords(90-Number(row.y)/data.H*180,Number(row.x)/data.W*360-180,2));
+            rows.push({key,group:domain,name:row.n,kind:detail.join(' · '),aliases,weight:row.pop??0,visit:()=>pick(row)});
+        }
+        if (history) for (const hit of G.Timeline.archiveSearch(query)) rows.push(hit);
+        return G.PlaceSearch.select(rows,query,group,limit);
+    };
+    let resSel = 0, resList: AtlasEntryMain[] = [];
     mainDollar('q').addEventListener('input', () => {
         const v = mainDollar('q').value.trim();
         if (!v || !appMain.data) {
@@ -746,8 +1142,34 @@ declare let auxOpen: any;
         mainDollar('results').hidden = true; if (!e.target.closest('#menu') && !e.target.closest('[data-tool=menu]'))
         mainDollar('menu').hidden = true; });
     // ---------- 工具 ----------
-    const tools: any = { route: [null, null], routeRes: null, pick: -1, measure: [], markers: [] }; // route：起点、途经点…、终点
-    function setTool(t: any, btnKey?: any) {
+    const tools: any = { route: [null, null], routeRes: null, pick: -1, markers: [] }; // route：起点、途经点…、终点
+    type MeasurePoint = [number, number];
+    type MeasureMode = 'arc' | 'line' | 'curve' | 'trace';
+    type RoutePoint = { x: number; y: number; n: string; city?: number; offset?: number };
+    interface MeasureState {
+        points: MeasurePoint[];
+        bends: (MeasurePoint | undefined)[];
+        mode: MeasureMode;
+        selected: number;
+    }
+    const measure: MeasureState = { points: [], bends: [], mode: 'arc', selected: -1 };
+    const measureUndo: MeasureState[] = [];
+    const routeUndo: (RoutePoint | null)[][] = [];
+    const routing = { access: 'mixed', objective: 'time', snapCity: true };
+    let clearedTogether = false;
+    function rememberRoute() {
+        clearedTogether = false;
+        routeUndo.push(tools.route.slice());
+        if (routeUndo.length > 32) routeUndo.shift();
+    }
+    function resetMeasurement() {
+        measure.points = [];
+        measure.bends = [];
+        measure.selected = -1;
+        measureLegs.length = 0;
+    }
+    function setTool(t: string | null, btnKey?: string) {
+        stopPickingSurface();
         if (t && t!=='hover' && t!=='history') G.DeepMap.surface();
         if (btnKey === 'hover') {
             appMain.hover = !appMain.hover;
@@ -759,10 +1181,12 @@ declare let auxOpen: any;
         }
         // 路线沿“现在”的道路网规划：在历史地图里发起导航时先回到现在
         if (t === 'route' && appMain.tool !== 'route' && G.Timeline && G.Timeline.on) {
+            if (!confirm('路线使用当前道路网。要退出历史视角，回到现在规划路线吗？')) return;
             tools.parked = null;
             G.Timeline.close();
             toastMain('路线按现在的道路网规划，已回到现在的地图');
         }
+        cancelMeasureGesture();
         if (t !== null)
             tools.parked = null;
         appMain.tool = appMain.tool === t ? null : t;
@@ -774,7 +1198,22 @@ declare let auxOpen: any;
         updateToolCard();
         map.draw();
     }
-    function clearTools() { tools.route = [null, null]; invalidateRoute(); tools.pick = -1; tools.measure = []; appMain.tool = null; appMain.activeCustomLabelId = null; mainDollar('toolCard').hidden = true; document.querySelectorAll('.rail-btn').forEach((b: any) => { if (b.dataset.tool !== 'hover')
+    // 交出左侧栏时只暂停取点，保留路线、量线和已写入的标注。
+    function pauseMapInput() {
+        stopPickingSurface();
+        if (!appMain.tool) return;
+        tools.pick = -1;
+        setTool(null);
+    }
+    appMain.pauseMapInput = pauseMapInput;
+    function clearTools() {
+        surfacePin = null;
+        stopPickingSurface();
+        cancelMeasureGesture();
+        resetMeasurement();
+        clearedTogether = false;
+        measureUndo.length = routeUndo.length = 0;
+        tools.route = [null, null]; invalidateRoute(); tools.pick = -1; appMain.tool = null; appMain.activeCustomLabelId = null; mainDollar('toolCard').hidden = true; document.querySelectorAll('.rail-btn').forEach((b: any) => { if (b.dataset.tool !== 'hover')
         b.classList.remove('on'); }); }
     mainDollar('rail').addEventListener('click', (e: any) => {
         const b = e.target.closest('.rail-btn');
@@ -807,7 +1246,7 @@ declare let auxOpen: any;
             return;
         }
         if (t === 'history' && appMain.data?.info.hasHistory === false) {
-            toastMain('这个世界按当前编辑生成，尚未推演历史。');
+            void G.Studio.buildHistoryCopy();
             return;
         }
         if (t === 'history') {
@@ -826,6 +1265,7 @@ declare let auxOpen: any;
             return;
         }
         if (t === 'marker' && G.Evidence) {
+            if (G.DeepMap.layer) G.DeepMap.surface();
             if (G.Studio?.isOpen) {
                 toastMain('先退出编辑，再在地图上摆标签');
                 return;
@@ -906,6 +1346,7 @@ declare let auxOpen: any;
     appMain.onHistory = (on: any) => {
         setTimeout(() => appMain.renderTipPanel && appMain.renderTipPanel(), 0); // 悬浮信息面板换成历史 / 现在的那一套
         if (on) {
+            if (appMain.tool !== 'route') pauseMapInput();
             const wasRoute = appMain.tool === 'route';
             if (wasRoute) {
                 tools.pick = -1;
@@ -1111,36 +1552,134 @@ declare let auxOpen: any;
             showGlobe(false);
     });
     const D2R = Math.PI / 180;
-    function gc(a: any, b: any) {
+    function gc(a: MeasurePoint, b: MeasurePoint) {
         const d = appMain.data, la1 = (90 - a[1] / d.H * 180) * D2R, la2 = (90 - b[1] / d.H * 180) * D2R, dl = (b[0] - a[0]) / d.W * 2 * Math.PI;
         const h = Math.sin((la2 - la1) / 2) ** 2 + Math.cos(la1) * Math.cos(la2) * Math.sin(dl / 2) ** 2;
         return 2 * d.cfg.radius * Math.asin(Math.min(1, Math.sqrt(h)));
     }
-    function gcPath(a: any, b: any) {
-        const d = appMain.data, toV = (p: any) => { const la = (90 - p[1] / d.H * 180) * D2R, lo = (p[0] / d.W * 360 - 180) * D2R; return [Math.cos(la) * Math.cos(lo), Math.cos(la) * Math.sin(lo), Math.sin(la)]; };
-        const A = toV(a), B = toV(b), om = Math.acos(Math.max(-1, Math.min(1, A[0] * B[0] + A[1] * B[1] + A[2] * B[2])));
-        const n = Math.max(2, Math.ceil(om / D2R)), out = [];
-        let px: any = a[0];
-        for (let i: any = 0; i <= n; i++) {
-            const t = i / n, s0 = om < 1e-6 ? 1 - t : Math.sin((1 - t) * om) / Math.sin(om), s1 = om < 1e-6 ? t : Math.sin(t * om) / Math.sin(om);
-            const v = [A[0] * s0 + B[0] * s1, A[1] * s0 + B[1] * s1, A[2] * s0 + B[2] * s1];
-            const la = Math.asin(v[2] / Math.hypot(...v)), lo = Math.atan2(v[1], v[0]);
-            let x: any = (lo / D2R + 180) / 360 * d.W;
-            const y = (90 - la / D2R) / 180 * d.H;
-            while (x - px > d.W / 2)
-                x -= d.W;
-            while (px - x > d.W / 2)
-                x += d.W;
-            px = x;
-            out.push([x, y]);
-        }
-        return out;
+    function wrapMeasure(x: number): number {
+        const W = appMain.data.W;
+        return (x % W + W) % W;
     }
-    function nearestCity(sx: any, sy: any, r?: any) {
-        let best: any = null, bd: any = r || 16;
+    function nearMeasure(x: number, ref: number): number {
+        const W = appMain.data.W;
+        const dx = (x - ref) % W;
+        return ref + (Math.abs(dx) > W / 2 ? dx - Math.sign(dx) * W : dx);
+    }
+    function gcPath(a: MeasurePoint, b: MeasurePoint, radians: number): MeasurePoint[] {
+        const { W, H } = appMain.data;
+        const vector = ([x, y]: MeasurePoint) => {
+            const lat = (0.5 - y / H) * Math.PI, lon = (x / W - 0.5) * 2 * Math.PI;
+            return [Math.cos(lat) * Math.cos(lon), Math.cos(lat) * Math.sin(lon), Math.sin(lat)];
+        };
+        const A = vector(a), B = vector(b), n = Math.max(2, Math.ceil(radians / D2R));
+        let tangent = B.map((v, i) => v - A[i] * Math.cos(radians));
+        // 对跖点选一条确定的短弧，反转时仍经过相同的半球。
+        if (Math.hypot(...tangent) < 1e-10) {
+            if (radians < 1e-6) return [a, b];
+            const axis = Math.abs(A[2]) > .95 ? 0 : 2;
+            tangent = A.map((v, i) => Number(i === axis) - v * A[axis]);
+        }
+        const length = Math.hypot(...tangent);
+        const path: MeasurePoint[] = [a];
+        for (let i = 1; i < n; i++) {
+            const t = i / n * radians;
+            const [x, y, z] = A.map((v, j) => v * Math.cos(t) + tangent[j] / length * Math.sin(t));
+            const lon = Math.atan2(y, x), lat = Math.atan2(z, Math.hypot(x, y));
+            path.push([(lon / (2 * Math.PI) + .5) * W, (.5 - lat / Math.PI) * H]);
+        }
+        path.push(b);
+        return path;
+    }
+    function blendPoint(a: MeasurePoint, b: MeasurePoint, t: number): MeasurePoint {
+        return [a[0] * (1 - t) + b[0] * t, a[1] * (1 - t) + b[1] * t];
+    }
+    function measureLeg(a: MeasurePoint, b: MeasurePoint, bend: MeasurePoint | undefined, mode: MeasureMode) {
+        const { W, H, cfg } = appMain.data;
+        const direct = gc(a, b), radians = direct / cfg.radius;
+        const end: MeasurePoint = [nearMeasure(b[0], a[0]), b[1]];
+        const middle = blendPoint(a, end, .5);
+        const control: MeasurePoint = bend ? [nearMeasure(bend[0], middle[0]), bend[1]] : middle;
+        let path: MeasurePoint[], km = direct;
+        if (mode === 'arc') {
+            path = gcPath(a, b, radians);
+        } else {
+            // 图上直线、描线和二次贝塞尔按经纬度加密，在球面累加，与画布比例无关。
+            const span = (p: MeasurePoint, q: MeasurePoint) =>
+                Math.hypot((p[0] - q[0]) * 360 / W, (p[1] - q[1]) * 180 / H);
+            const curve = mode === 'curve';
+            const degrees = curve ? 2 * Math.max(span(a, control), span(control, end)) : span(a, end);
+            const n = Math.max(curve ? 16 : 2, Math.ceil(degrees * 4));
+            path = [a];
+            km = 0;
+            for (let i = 1; i <= n; i++) {
+                const t = i / n;
+                const point = curve ? blendPoint(blendPoint(a, control, t), blendPoint(control, end, t), t) : blendPoint(a, end, t);
+                km += gc(path[i - 1], point);
+                path.push(point);
+            }
+        }
+        const p = path[1], lat = (.5 - a[1] / H) * Math.PI, lat2 = (.5 - p[1] / H) * Math.PI;
+        const dl = (p[0] - a[0]) / W * 2 * Math.PI;
+        const bearing = Math.atan2(Math.sin(dl) * Math.cos(lat2),
+            Math.cos(lat) * Math.sin(lat2) - Math.sin(lat) * Math.cos(lat2) * Math.cos(dl));
+        const antipodal = mode === 'arc' && Math.PI - radians < 1e-5;
+        const direction = km < .0005 || antipodal || Math.abs(Math.cos(lat)) < 1e-10
+            ? '—' : Math.round(bearing / D2R + 360) % 360 + '°';
+        return { a, b, bend, mode, control, end, path, km, direction, antipodal };
+    }
+    const measureLegs: ReturnType<typeof measureLeg>[] = [];
+    function measureTotal() {
+        const { points, bends, mode } = measure;
+        measureLegs.length = Math.max(0, points.length - 1);
+        let sum = 0;
+        for (let i = 0; i < measureLegs.length; i++) {
+            const old = measureLegs[i], a = points[i], b = points[i + 1];
+            if (!old || old.a !== a || old.b !== b || old.bend !== bends[i] || old.mode !== mode)
+                measureLegs[i] = measureLeg(a, b, bends[i], mode);
+            sum += measureLegs[i].km;
+        }
+        return sum;
+    }
+    function formatMeasure(km: number) {
+        if (km < 1) return Math.round(km * 1000).toLocaleString() + ' m';
+        return km.toLocaleString(undefined, { maximumFractionDigits: km < 10 ? 2 : km < 100 ? 1 : 0 }) + ' km';
+    }
+    function measureSnapshot(): MeasureState {
+        return { ...measure, points: measure.points.slice(), bends: measure.bends.slice() };
+    }
+    function rememberMeasure(before = measureSnapshot()) {
+        clearedTogether = false;
+        measureUndo.push(before);
+        if (measureUndo.length > 32) measureUndo.shift();
+    }
+    function insertMeasurement(index: number, point: MeasurePoint, fraction = .5) {
+        const { points, bends } = measure;
+        if (index && index < points.length) {
+            measureTotal();
+            const leg = measureLegs[index - 1];
+            // 用 de Casteljau 分割曲线，插入原曲线上的点不会抹掉两侧弯度。
+            const split = measure.mode === 'curve';
+            bends.splice(index - 1, 1, split ? blendPoint(leg.a, leg.control, fraction) : undefined,
+                split ? blendPoint(leg.control, leg.end, fraction) : undefined);
+        } else if (points.length) bends.push(undefined);
+        points.splice(index, 0, point);
+        measure.selected = index;
+    }
+    function removeMeasurement(index: number) {
+        const { points, bends } = measure;
+        if (index === 0) bends.shift();
+        else if (index === points.length - 1) bends.pop();
+        else bends.splice(index - 1, 2, undefined);
+        points.splice(index, 1);
+        measure.selected = Math.min(index, points.length - 1);
+    }
+    type ToolCity = { name: string; x: number; y: number; tier: string; country: number; prov: number };
+    function nearestCity(sx: number, sy: number, r = 16) {
+        let best: ToolCity | null = null, bd = r;
         for (const c of appMain.data.cities)
             for (const k of map.copies()) {
-                const [x, y]: any = map.toScreen(c.x + k * appMain.data.W, c.y);
+                const [x, y] = map.toScreen(c.x + k * appMain.data.W, c.y);
                 const dd = Math.hypot(x - sx, y - sy);
                 if (dd < bd) {
                     bd = dd;
@@ -1149,17 +1688,30 @@ declare let auxOpen: any;
             }
         return best;
     }
-    appMain.onMapClick = async (gx: any, gy: any, sx: any, sy: any) => {
+    function routePoint([x, y]: MeasurePoint, snap: boolean): RoutePoint {
+        const [sx, sy] = map.toScreen(x, y);
+        const c = snap ? nearestCity(sx, sy) : null;
+        return c ? { x: c.x, y: c.y, n: c.name, city: appMain.data.cities.indexOf(c), offset: gc([x, y], [c.x, c.y]) }
+            : { x, y, n: (x / appMain.data.W * 360 - 180).toFixed(3) + '°, ' + (90 - y / appMain.data.H * 180).toFixed(3) + '°' };
+    }
+    appMain.onMapClick = async (gx: number, gy: number, sx: number, sy: number) => {
         const d = appMain.data;
         if (!d || gy < 0 || gy >= d.H)
             return;
+        if (pickingSurface && !appMain.tool && surfaceAvailable() && !mainDollar('legend').hidden) {
+            await pickSurface(gx,gy);
+            return;
+        }
         if (appMain.tool === 'route') {
-            const c = nearestCity(sx, sy);
-            const p = c ? { x: c.x, y: c.y, n: c.name, city: d.cities.indexOf(c) } : { x: ((gx % d.W) + d.W) % d.W, y: gy, n: '地图选点' };
-            // 正在“选点”的格优先；否则依次填起点、终点；都已填则替换终点
-            let slot: any = tools.pick >= 0 ? tools.pick : tools.route.findIndex((v: any) => !v);
-            if (slot < 0)
-                slot = tools.route.length - 1;
+            const slot = routeSlot();
+            if (slot < 0) {
+                const index = routeSectionAt(gx, gy);
+                if (index >= 0) selectSection(index, true);
+                else toastMain('要改点，请先在路线卡中点对应的“选点”。');
+                return;
+            }
+            const p = routePoint([wrapMeasure(gx), gy], routing.snapCity);
+            rememberRoute();
             tools.route[slot] = p;
             tools.pick = -1;
             invalidateRoute();
@@ -1169,8 +1721,8 @@ declare let auxOpen: any;
                 await runRoute();
         }
         else if (appMain.tool === 'measure') {
-            const x: any = gx >= 0 && gx < d.W ? gx : ((gx % d.W) + d.W) % d.W;
-            tools.measure.push([x, gy]);
+            rememberMeasure();
+            insertMeasurement(measure.points.length, [wrapMeasure(gx), gy]);
             updateToolCard();
             map.draw();
         }
@@ -1224,11 +1776,14 @@ declare let auxOpen: any;
             } // 触屏没有悬停：轻点查看该处信息，再点收起
         }
     };
-    appMain.routeFromCity = (idx: any, slot: any) => {
+    appMain.routeFromCity = (idx: number, slot: number) => {
         const c = appMain.data.cities[idx];
         if (appMain.tool !== 'route') {
-            (document.querySelector('[data-tool=route]') as any).click();
+            document.querySelector<HTMLElement>('[data-tool=route]')?.click();
+            if (appMain.tool !== 'route') return;
         }
+        rememberRoute();
+        tools.pick = -1;
         const p = { x: c.x, y: c.y, n: c.name, city: idx };
         if (slot === 0)
             tools.route[0] = p;
@@ -1240,11 +1795,24 @@ declare let auxOpen: any;
         if (tools.route.every(Boolean))
             runRoute();
     };
-    let routeRevision: any = 0;
+    let routeRevision = 0;
+    let currentRouteRequest: number | undefined;
+    function routeSlot(): number {
+        return tools.pick >= 0 ? tools.pick : tools.route.findIndex((v: RoutePoint | null) => !v);
+    }
+    function cancelRouteRequest(reason = 'AbortError') {
+        if (currentRouteRequest === undefined) return;
+        const request = pending.get(currentRouteRequest);
+        pending.delete(currentRouteRequest);
+        currentRouteRequest = undefined;
+        request?.reject(new DOMException('本次路线请求已结束', reason));
+    }
     function invalidateRoute() {
+        cancelRouteRequest();
         routeRevision++;
         tools.busy = false;
         tools.routeRes = null;
+        tools.segment = -1;
     }
     async function runRoute() {
         if (!tools.route.every(Boolean))
@@ -1253,21 +1821,162 @@ declare let auxOpen: any;
         const revision = routeRevision;
         tools.busy = true;
         updateToolCard();
+        map.draw();
+        let timeout: number | undefined;
         try {
-            const m = await call('route', { points: tools.route.map((p: any) => ({ x: p.x, y: p.y, city: p.city })), mode: tools.mode || 'walk' });
-            if (revision === routeRevision) tools.routeRes = m.data || { fail: true };
-        } catch (error: any) {
-            if (revision === routeRevision && error.name !== 'AbortError') tools.routeRes = { fail: true };
-        } finally {
+            const points = tools.route.map(({ x, y, city }: RoutePoint) => ({ x, y, city }));
+            points[0].policy = { access: routing.access, objective: routing.objective };
+            const request = call('route', { points, mode: tools.mode || 'walk' });
+            currentRouteRequest = request.requestId;
+            timeout = window.setTimeout(() => {
+                if (revision === routeRevision) cancelRouteRequest('TimeoutError');
+            }, 45000);
+            const m = await request;
+            if (revision === routeRevision)
+                tools.routeRes = m.data ? prepareRoute(m.data) : { fail: true, reason: '路网尚未就绪，请等地图加载完成后重试。' };
+        } catch (error: unknown) {
             if (revision === routeRevision) {
+                const name = error instanceof Error ? error.name : '';
+                const reason = name === 'AbortError' ? '本次规划已取消。' : name === 'TimeoutError'
+                    ? '规划超时，请减少途经点后重试。' : '路线计算失败，请重试。';
+                tools.routeRes = { fail: true, reason };
+            }
+        } finally {
+            window.clearTimeout(timeout);
+            if (revision === routeRevision) {
+                currentRouteRequest = undefined;
                 tools.busy = false;
                 updateToolCard();
                 map.draw();
             }
         }
     }
-    const fmtDays = (d: any) => d < 1 ? Math.max(1, Math.round(d * (appMain.data ? appMain.data.cfg.day : 24))) + ' 小时' : d < 10 ? d.toFixed(1) + ' 天' : Math.round(d) + ' 天';
-    function updateToolCard(focusName?: any) {
+    const fmtDays = (d: number) => d === 0 ? '0 小时' : d < 1 ? Math.max(1, Math.round(d * (appMain.data ? appMain.data.cfg.day : 24))) + ' 小时' : d < 10 ? d.toFixed(1) + ' 天' : Math.round(d) + ' 天';
+    function pointText([x, y]: MeasurePoint, digits = 3) {
+        const { W, H } = appMain.data;
+        return (wrapMeasure(x) / W * 360 - 180).toFixed(digits) + '°, ' + (90 - y / H * 180).toFixed(digits) + '°';
+    }
+    function cityCandidate(c: ToolCity, index: number) {
+        const d = appMain.data;
+        const tiers: Record<string, string> = { metropolis: '大都会', city: '城市', town: '城镇', site: '聚落' };
+        const region = [d.countries[c.country]?.name, d.provinces[c.prov]?.name].filter(Boolean).join(' / ') || '未划区';
+        return `${c.name} · ${region} · ${tiers[c.tier] || '聚落'} · ${pointText([c.x, c.y])} · #${index + 1}`;
+    }
+    function toolCities() {
+        return '<datalist id="navCities"></datalist>';
+    }
+    mainDollar('toolCard').addEventListener('focusin', (e: FocusEvent) => {
+        if (!(e.target instanceof HTMLInputElement) || e.target.getAttribute('list') !== 'navCities') return;
+        const options = e.target.list;
+        if (options && !options.children.length)
+            options.innerHTML = appMain.data.cities.map((c: ToolCity, i: number) =>
+                '<option value="' + escMain(cityCandidate(c, i)) + '">').join('');
+    });
+    function resolveToolCity(value: string): number {
+        const cities: ToolCity[] = appMain.data.cities;
+        const suffix = value.match(/ · #(\d+)$/);
+        if (suffix) {
+            const index = Number(suffix[1]) - 1;
+            if (cities[index] && cityCandidate(cities[index], index) === value) return index;
+        }
+        const both = cities.flatMap((city, i) => city.name === value ? [i] : []);
+        if (both.length === 1) return both[0];
+        toastMain(both.length ? '有多个同名地点，请按国省和坐标选择。' : '没有找到这个地点，已保留原点。请从候选中选择。');
+        return -1;
+    }
+    interface ToolSection {
+        cls: string;
+        start: number;
+        end: number;
+        startDay: number;
+        endDay: number;
+        label: string;
+        from: string;
+        to: string;
+        km: number;
+    }
+    interface ToolJourney {
+        pts: Float32Array;
+        shipName: string;
+        segments: ToolSection[];
+    }
+    function prepareRoute(result: ToolJourney | { fail: true }) {
+        if ('fail' in result) return result;
+        const names: Record<string, string> = {
+            trunk: '一级道路', regional: '二级道路', local: '三级道路', sea: result.shipName + '渡运',
+            canal: '运河水运', rail: '铁路', path: '小路', offroad: '越野', river: '河运', imperial: '工程道路'
+        };
+        const d = appMain.data, p = result.pts, lookup = new Map<string, string>();
+        const key = (x: number, y: number) => wrapMeasure(x).toFixed(3) + ',' + y.toFixed(3);
+        for (const c of d.cities) lookup.set(key(c.x, c.y), c.name);
+        const at = (k: number): MeasurePoint => [p[2 * k], p[2 * k + 1]];
+        const where = (k: number) => lookup.get(key(...at(k))) || pointText(at(k), 2);
+        for (const part of result.segments) {
+            part.label = names[part.cls] || part.cls;
+            part.from = where(part.start);
+            part.to = where(part.end);
+            part.km = 0;
+            for (let i = part.start; i < part.end; i++) {
+                const a = at(i), b = at(i + 1);
+                const dx = (nearMeasure(b[0], a[0]) - a[0]) * Math.cos((.5 - (a[1] + b[1]) / 2 / d.H) * Math.PI);
+                part.km += part.cls === 'offroad' ? gc(a, b) : Math.hypot(dx, a[1] - b[1]) * 2 * Math.PI * d.cfg.radius / d.W;
+            }
+        }
+        return result;
+    }
+    function routeSectionAt(x: number, y: number) {
+        const route: ToolJourney | null = tools.routeRes;
+        if (!route?.segments) return -1;
+        const p = route.pts;
+        let best = -1, limit = 8 / map.view.s;
+        route.segments.forEach((part, index) => {
+            for (let k = 2 * part.start; k < 2 * part.end; k += 2) {
+                const dx = p[k + 2] - p[k], dy = p[k + 3] - p[k + 1];
+                const rx = nearMeasure(x, p[k]) - p[k], ry = y - p[k + 1];
+                const t = Math.max(0, Math.min(1, (rx * dx + ry * dy) / (dx * dx + dy * dy || 1)));
+                const distance = Math.hypot(rx - dx * t, ry - dy * t);
+                if (distance < limit) { best = index; limit = distance; }
+            }
+        });
+        return best;
+    }
+    function selectSection(index: number, fromMap = false) {
+        tools.segment = tools.segment === index && !fromMap ? -1 : index;
+        document.querySelectorAll<HTMLElement>('#toolCard [data-route-section]').forEach(button => {
+            const selected = Number(button.dataset['routeSection']) === tools.segment;
+            button.setAttribute('aria-pressed', String(selected));
+            if (selected && fromMap) button.scrollIntoView({ block: 'center' });
+        });
+        map.draw();
+    }
+    async function copyToolReport() {
+        let rows: string[];
+        if (appMain.tool === 'measure') {
+            const km = measureTotal();
+            let sum = 0;
+            rows = [`测距 · ${formatMeasure(km)}${measure.mode === 'arc' ? ' · 大圆短弧' : ' · 估算'}`, '节点\t经纬度\t本段\t累计\t初始方位'];
+            measure.points.forEach((p, i) => {
+                const leg = measureLegs[i - 1];
+                sum += leg?.km || 0;
+                rows.push([i + 1, pointText(p, 5), formatMeasure(leg?.km || 0), formatMeasure(sum), leg?.direction || '—'].join('\t'));
+                if (i && measure.mode === 'curve') rows.push('控制点\t' + pointText(leg.control, 5));
+            });
+        } else {
+            const result = tools.routeRes;
+            rows = tools.route.map((p: RoutePoint, i: number) => [i + 1, p.n, pointText([p.x, p.y], 5)].join('\t'));
+            const stops = result.passed.map((stop: {city: number}) => appMain.data.cities[stop.city]?.name).filter(Boolean);
+            rows.push(`交通 · ${result.km} km · ${fmtDays(result.days)}`, '途经地点\t' + stops.join(' → '), '方式\t起点\t终点\t里程\t耗时');
+            for (const s of result.segments as ToolSection[])
+                rows.push([s.label, s.from, s.to, formatMeasure(s.km), fmtDays(s.endDay - s.startDay)].join('\t'));
+        }
+        const ok = await G.CoordReport.copyText(rows.join('\n'));
+        toastMain(ok ? '已复制坐标和分段表' : '未能复制，请检查剪贴板权限。');
+    }
+    function clearBothButton(): string {
+        if (!measure.points.length || !hasRoute()) return '';
+        return '<div class="tool-actions"><button class="chip" data-tc="clear-both">同时清除测量与路线…</button></div>';
+    }
+    function updateToolCard(focusName?: boolean) {
         const card = mainDollar('toolCard');
         if (!appMain.tool) {
             card.hidden = true;
@@ -1275,51 +1984,113 @@ declare let auxOpen: any;
         }
         card.hidden = false;
         if (appMain.tool === 'route') {
-            const r = tools.route, res = tools.routeRes, tp = appMain.data.travel, last = r.length - 1;
-            const modes = tp.modes.map((m: any) => `<button class="chip${(tools.mode || 'walk') === m.id ? ' on' : ''}" data-mode="${m.id}">${m.label}</button>`).join('');
-            const slot = (p: any, i: any) => {
+            const r = tools.route, res = tools.routeRes, tp = appMain.data.travel || { modes: [], note: '' }, last = r.length - 1;
+            const mode = tools.mode || 'walk';
+            const modes = tp.modes.map((m: { id: string; label: string }) =>
+                `<button class="chip${mode === m.id ? ' on' : ''}" data-mode="${m.id}" aria-pressed="${mode === m.id}">${escMain(m.label)}</button>`).join('');
+            const slot = (p: RoutePoint | null, i: number) => {
                 const tag = i === 0 ? '起' : i === last ? '终' : '经', cls = i === 0 ? 'st' : i === last ? 'en' : 'vi';
-                return `<div class="nav-slot"><i class="nav-dot ${cls}">${tag}</i><input list="navCities" data-slot="${i}" placeholder="${i === 0 ? '起点' : i === last ? '终点' : '途经点'}：输入地名或在地图上点选" value="${p ? escMain(p.n) : ''}">
-          <button class="nav-pick${tools.pick === i ? ' on' : ''}" data-pick="${i}" title="在地图上选点">选点</button>${i > 0 && i < last ? `<button class="nav-x" data-unvia="${i}" title="移除途经点">✕</button>` : ''}</div>`;
+                const name = i === 0 ? '起点' : i === last ? '终点' : '途经点 ' + i;
+                return `<div class="nav-slot"><i class="nav-dot ${cls}">${tag}</i><input list="navCities" data-slot="${i}" aria-label="${name}" placeholder="${name}地名或地图选点" value="${p ? escMain(p.n) : ''}">
+                    <button class="nav-pick${tools.pick === i ? ' on' : ''}" data-pick="${i}" title="在地图上选点">选点</button>${i > 0 && i < last ? `<button class="nav-x" data-unvia="${i}" aria-label="移除${name}">✕</button>` : ''}</div>
+                    ${p?.offset ? `<small>已吸附${p.city === undefined ? '节点' : '城市'}，偏移 ${formatMeasure(p.offset)}</small>` : ''}`;
             };
-            let h: any = `<h4>路线导航 · ${tp.era === 'industrial' ? '工业时代' : '前工业时代'}</h4><div class="nav-slots">${r.map(slot).join('')}</div>
-        <div class="row" style="margin:6px 0 8px;gap:6px"><button class="chip" data-tc="via">＋ 途经点</button><button class="chip" data-tc="swap">⇅ 交换起终点</button><button class="chip" data-tc="clear">清除</button></div>
-        <div class="row" style="flex-wrap:wrap;margin:0 0 8px">${modes}</div>`;
-            h += `<datalist id="navCities">${appMain.data.cities.filter((c: any) => c.tier !== 'site').map((c: any) => `<option value="${escMain(c.name)}">`).join('')}</datalist>`;
-            if (tools.pick >= 0)
-                h += `<p class="nav-hint">在地图上点击一个城市或任意位置，作为${tools.pick === 0 ? '起点' : tools.pick === last ? '终点' : '途经点'}。</p>`;
+            const policy = (key: 'access' | 'objective', options: Record<string, string>) =>
+                Object.entries(options).map(([id, label]) => `<option value="${id}"${routing[key] === id ? ' selected' : ''}>${label}</option>`).join('');
+            const year = appMain.data.info.hasHistory && appMain.data.stats.endYear;
+            const slotIndex = routeSlot();
+            const editing = slotIndex === 0 ? '起点' : slotIndex === last ? '终点' : '途经点 ' + slotIndex;
+            let h = `<h4>${year ? G.Config.ageLabel(year) : '路线导航'} · 当前路网<button class="chip" data-tc="finish">完成</button></h4>
+                ${res && !res.fail ? `<div class="nav-total">交通 ${formatMeasure(res.km)} · ${fmtDays(res.days)}</div>` : ''}
+                ${slotIndex >= 0 ? `<p class="nav-hint">正在选取${editing}，可输入地名或点击地图。</p>` : ''}
+                <div class="nav-slots">${r.map(slot).join('')}</div>
+                <div class="tool-actions"><button class="chip" data-tc="via">＋ 途经点</button><button class="chip" data-tc="ends">交换两端</button>
+                ${last > 1 ? '<button class="chip" data-tc="swap">倒转整程</button>' : ''}
+                <button class="chip" data-tc="undo"${routeUndo.length ? '' : ' disabled'}>${clearedTogether ? '撤销全清' : '撤销'}</button><button class="chip" data-tc="clear">清除路线</button></div>
+                <label class="tool-snap"><input type="checkbox" data-route-snap${routing.snapCity ? ' checked' : ''}>地图取点吸附城市（16 像素内）</label>
+                <div class="tool-actions">${modes}</div>
+                <div class="tool-actions"><select data-policy="access" aria-label="允许的道路">${policy('access', {road:'只走道路', ferry:'可渡运', mixed:'可越野'})}</select>
+                <select data-policy="objective" aria-label="路线偏好">${policy('objective', {distance:'距离最短', time:'时间最少'})}</select>
+                <button class="chip" title="只沿道路检查各段能否连通" data-tc="check"${r.every(Boolean) ? '' : ' disabled'}>检查连通</button></div>
+                <small>${routing.access === 'road' ? '仅沿道路，不含渡运、铁路和越野。' : routing.access === 'ferry' ? '道路与水运，须从路网节点出发。' : '允许道路、水运、所选铁路和越野接驳。'}</small>${toolCities()}`;
+            if (r.every(Boolean)) {
+                let direct = 0;
+                for (let i = 1; i <= last; i++) direct += gc([r[i - 1].x, r[i - 1].y], [r[i].x, r[i].y]);
+                const delta = res && !res.fail ? res.km - direct : null;
+                h += `<p class="nav-hint">大圆 ${formatMeasure(direct)}${delta === null ? '' : ` · 交通 ${formatMeasure(res.km)} · 差值 ${delta < -.5 ? '−' : '+'}${Math.round(Math.abs(delta)).toLocaleString()} km`}</p>`;
+            }
+            if (res?.access) {
+                h += `<details class="nav-stops"${res.fail ? ' open' : ''}><summary>${res.fail ? '接入点检查' : '路网连通 · 查看接入点'}</summary>${res.access.map((a: {node: number; km: number; joined: boolean}, i: number) =>
+                    a.node < 0 ? `<small>第 ${i + 1} 点 · 无接入点</small>` : `<small>第 ${i + 1} 点 · 节点 #${a.node} · 偏移 ${formatMeasure(a.km)}${!a.joined ? ` <button class="chip" data-join="${i}">吸附到节点</button>` : ''}</small>`).join('')}</details>`;
+            }
             if (tools.busy)
-                h += '<p class="nav-hint">正在比较道路与可通行地形…</p>';
+                h += '<p class="nav-hint" role="status">正在按所选条件规划… <button class="chip" data-tc="cancel">取消请求</button></p>';
             else if (res && res.fail)
-                h += `<p class="nav-hint">第 ${(res.leg || 0) + 1} 段没有该交通方式可通行的路线；海湖需要可用渡运或航线。</p>`;
+                h += `<p class="nav-hint" role="status">${Number.isInteger(res.leg) ? '第 ' + (res.leg + 1) + ' 段不可达。' : ''}${escMain(res.reason || '请核对起终点、交通方式和航线。')}</p>
+                    <button class="chip" data-tc="retry">重新规划</button>`;
             else if (res) {
-                const segs = [];
-                let cur: any = null;
-                const CLS: any = { trunk: '一级道路', regional: '二级道路', local: '三级道路', sea: res.shipName + '渡运', rail: '铁路', path: '小路', offroad: '越野' };
-                for (const p of res.passed) {
-                    const nm = appMain.data.cities[p.city].name;
-                    if (!cur || cur.cls !== p.cls) {
-                        cur = { cls: p.cls, towns: [] };
-                        segs.push(cur);
-                    }
-                    if (cur.towns[cur.towns.length - 1] !== nm)
-                        cur.towns.push(nm);
+                const stops: string[] = [];
+                for (const stop of res.passed) {
+                    const name = appMain.data.cities[stop.city]?.name;
+                    if (name && stops.at(-1) !== name) stops.push(name);
                 }
-                h += `<div class="big">${fmtDays(res.days)}</div>${res.mode} · 全程 ${res.km.toLocaleString()} km${res.seaKm > 20 ? ` · 其中${res.shipName} ${res.seaKm.toLocaleString()} km` : ''}${res.canalKm > 10 ? ` · 运河水运 ${res.canalKm.toLocaleString()} km` : ''}${res.railKm > 20 ? ` · 铁路 ${res.railKm.toLocaleString()} km` : ''}${res.worksPassed && res.worksPassed.length ? `<div class="muted" style="margin-top:4px;font-size:12px;color:#7a561e">经由重大工程：${res.worksPassed.map(escMain).join('、')}</div>` : ''}`;
+                if (res.seaKm || res.canalKm || res.railKm) {
+                    const transfers = [[res.shipName, res.seaKm], ['运河水运', res.canalKm], ['铁路', res.railKm]];
+                    h += `<small>${transfers.filter(([, km]) => km).map(([name, km]) =>
+                        escMain(name) + ' ' + formatMeasure(km)).join(' · ')}</small>`;
+                }
+                if (res.worksPassed?.length) h += `<small>经由重大工程 · ${res.worksPassed.map(escMain).join('、')}</small>`;
                 if (res.legs.length > 1)
-                    h += `<div class="nav-legs">${res.legs.map((L: any, k: any) => `<span>第 ${k + 1} 段 ${L.km.toLocaleString()} km · ${fmtDays(L.days)}</span>`).join('')}</div>`;
-                h += `<ol class="nav-steps">${segs.slice(0, 14).map((sg: any) => `<li><b>${CLS[sg.cls] || sg.cls}</b> 经 ${sg.towns.slice(0, 6).map(escMain).join('、')}${sg.towns.length > 6 ? ' 等' : ''}</li>`).join('')}</ol><p class="nav-note">${(res.segments || []).slice(0, 20).map((sg: any) => `${CLS[sg.cls] || sg.cls} ${fmtDays(sg.endDay - sg.startDay)}`).join(' · ')}<br>${tp.note} 越野按实际地形和坡度减速。</p>`;
+                    h += `<div class="nav-legs">${res.legs.map((L: { km: number; days: number }, k: number) => `<span>第 ${k + 1} 段 ${L.km.toLocaleString()} km · ${fmtDays(L.days)}</span>`).join('')}</div>`;
+                if (stops.length) h += `<details class="nav-stops"><summary>途经地点 · ${stops.length}</summary>${stops.map(escMain).join(' → ')}</details>`;
+                h += '<div class="tool-actions"><button class="chip" data-tc="copy">复制行程与坐标</button><button class="chip" data-tc="export">导出路线</button></div>';
+                const segments: ToolSection[] = res.segments || [];
+                if (segments.length) {
+                    h += '<p class="nav-hint">点击分段高亮地图，点击路线查看分段。</p>';
+                    h += `<ol class="nav-steps">${segments.map((part, index) =>
+                        `<li><button data-route-section="${index}" aria-pressed="${tools.segment === index}"><span>${index + 1}</span><b>${escMain(part.label)}</b><span>${formatMeasure(part.km)} · ${fmtDays(part.endDay - part.startDay)}</span><span class="nav-ends">${escMain(part.from)} → ${escMain(part.to)}</span></button></li>`
+                    ).join('')}</ol>`;
+                }
+                const note = routing.access === 'road' ? tp.note.split('。')[0] + '。' : tp.note;
+                h += `<p class="nav-note">交通技术档 · ${tp.era === 'industrial' ? '早期工业' : '前工业'}。${escMain(note)}${routing.access === 'mixed' ? ' 越野按实际地形和坡度减速。' : ''}</p>`;
             }
             else
                 h += '<p class="nav-hint">填好起点和终点后自动规划；可添加多个途经点，按顺序经过。</p>';
-            card.innerHTML = h;
+            card.innerHTML = h + clearBothButton();
         }
         else if (appMain.tool === 'measure') {
-            const m = tools.measure;
-            let km: any = 0;
-            for (let i: any = 1; i < m.length; i++)
-                km += gc(m[i - 1], m[i]);
-            card.innerHTML = `<h4>测距</h4>${m.length < 2 ? '点击地图添加测量点（按大圆航线计算）。' : `<div class="big">${Math.round(km).toLocaleString()} km</div>${m.length} 个点 · 星球周长 ${Math.round(2 * Math.PI * appMain.data.cfg.radius).toLocaleString()} km`}<div class="row"><button class="chip" data-tc="undo">撤销</button><button class="chip" data-tc="clear">清除</button></div>`;
+            const { points, mode, selected } = measure, p = points[selected], count = points.length;
+            const names = { arc: '大圆短弧', line: count > 2 ? '图上折线' : '图上直线', curve: '自由曲线', trace: '手绘描线' };
+            const total = measureTotal(), open = card.querySelector('.measure-edit')?.open;
+            let cumulative = 0;
+            const rows = measureLegs.map((leg, i) => {
+                cumulative += leg.km;
+                return `<tr><th scope="row">${i + 1}→${i + 2}</th><td>${formatMeasure(leg.km)}</td><td>${formatMeasure(cumulative)}</td><td>${leg.direction}</td></tr>`;
+            });
+            card.innerHTML = `<h4>测距<button class="chip" data-tc="finish">完成并保留</button></h4>
+                <div class="tool-actions">${Object.entries({arc:'大圆', line:'直线 / 折线', curve:'曲线', trace:'描线'}).map(([id, label]) =>
+                    `<button class="chip${mode === id ? ' on' : ''}" data-shape="${id}" aria-pressed="${mode === id}">${label}</button>`).join('')}</div>
+                <div class="measure-readout" aria-live="polite"><div class="big">${count > 1 ? formatMeasure(total) : ''}</div>
+                ${names[mode]} · ${count} 个点${mode === 'arc' ? '' : ' · 估算，每步 ≤ 0.25°'}</div>
+                <p class="nav-hint">${mode === 'trace' ? '按住拖动描线，按住 Shift 拖动可平移。' : mode === 'curve' ? '拖动蓝色控制点弯曲线段，点线上的 ＋ 插入节点。' : '点击地图加点，拖动编号改位置，点线上的 ＋ 补点。'}</p>
+                ${measureLegs.some(leg => leg.antipodal) ? '<p class="nav-hint">接近对跖点，路径可能不唯一。请加途经点指定方向。</p>' : ''}
+                <div class="tool-actions"><button class="chip" data-tc="undo"${measureUndo.length ? '' : ' disabled'}>${clearedTogether ? '撤销全清' : '撤销'}</button>
+                    <button class="chip" data-tc="reverse"${count < 2 ? ' disabled' : ''}>反转</button>
+                    <button class="chip" data-tc="clear"${count ? '' : ' disabled'}>清除测量</button></div>
+                ${p ? `<details class="measure-edit"${open ? ' open' : ''}><summary>编辑节点 · ${selected + 1} ${selected === 0 ? '起点' : selected === count - 1 ? '终点' : '途经点'}</summary>
+                    <div class="tool-actions"><select aria-label="选择节点" data-node-select>${points.map((_, i) =>
+                        `<option value="${i}"${selected === i ? ' selected' : ''}>${i + 1} ${i === 0 ? '起点' : i === count - 1 ? '终点' : '途经点'}</option>`).join('')}</select>
+                    <button class="chip" data-tc="insert"${count < 2 ? ' disabled' : ''}>${selected === count - 1 ? '向前' : '向后'}插点</button>
+                    <button class="chip" data-tc="delete">删除</button></div>
+                    <div class="tool-actions"><label>经度<input type="number" min="-180" max="180" step="any" required id="pointLon" value="${(p[0] / appMain.data.W * 360 - 180).toFixed(5)}"></label>
+                    <label>纬度<input type="number" min="-90" max="90" step="any" required id="pointLat" value="${(90 - p[1] / appMain.data.H * 180).toFixed(5)}"></label>
+                    <button class="chip" data-tc="coordinates">应用</button></div>
+                    <div class="tool-actions"><input list="navCities" id="pointCity" aria-label="节点城市" placeholder="输入或选择城市"><button class="chip" data-tc="city">设为节点</button></div>${toolCities()}</details>` : ''}
+                ${count > 1 ? `<div class="measure-table"><table aria-label="测距分段"><thead><tr><th>起止点</th><th>本段</th><th>累计</th><th>初始方位</th></tr></thead><tbody>${rows.join('')}</tbody></table></div>
+                <label class="tool-snap"><input type="checkbox" data-snap>吸附附近城市（16 像素内）</label>
+                <div class="tool-actions"><button class="chip primary" data-tc="plan">按这些点规划路线</button>
+                <button class="chip" data-tc="copy">复制分段</button><button class="chip" data-tc="export">导出测线</button></div>` : ''}
+                <details class="nav-stops"><summary>测距详情</summary><small>星球周长 ${formatMeasure(2 * Math.PI * appMain.data.cfg.radius)}。方位从正北顺时针计算。路线按编号节点规划。</small></details>` + clearBothButton();
         }
         else if (appMain.tool === 'inscribe' && G.Inscribe) {
             G.Inscribe.renderCard(card, focusName);

@@ -2,7 +2,7 @@
   "note": "类型安全棘轮基线：按文件×类别计数，CI 只许 <= 基线。人工下调：改好代码后运行 node scripts/check-type-safety.cjs --write-baseline 并在 PR 说明。上调基线必须在 PR 中给出边界理由。",
   "files": {
     "src/citygen/app.ts": {
-      "colonAny": 38,
+      "colonAny": 35,
       "genericAny": 11,
       "arrayAny": 2
     },
@@ -30,8 +30,8 @@
       "genericAny": 1
     },
     "src/citygen/city-map.ts": {
-      "colonAny": 56,
-      "genericAny": 3,
+      "colonAny": 53,
+      "genericAny": 2,
       "arrayAny": 9
     },
     "src/citygen/city-site.ts": {
@@ -301,7 +301,7 @@
       "colonAny": 25
     },
     "src/sim/parts/worker/04-body.ts": {
-      "colonAny": 38,
+      "colonAny": 34,
       "arrayAny": 2,
       "asAny": 1
     },
@@ -312,7 +312,7 @@
       "arrayAny": 1
     },
     "src/sim/parts/worker/06-body.ts": {
-      "colonAny": 4
+      "colonAny": 3
     },
     "src/sim/road-display.ts": {
       "colonAny": 14,
@@ -423,7 +423,7 @@
       "arrayAny": 4
     },
     "src/society/navigation.ts": {
-      "colonAny": 113
+      "colonAny": 98
     },
     "src/society/parts/polity/01-body.ts": {
       "colonAny": 56
@@ -942,12 +942,11 @@
       "colonAny": 19
     },
     "src/ui/export-studio.ts": {
-      "colonAny": 51,
-      "genericAny": 4,
-      "arrayAny": 1
+      "colonAny": 43,
+      "genericAny": 2
     },
     "src/ui/export-worker.ts": {
-      "colonAny": 33,
+      "colonAny": 32,
       "asAny": 1
     },
     "src/ui/fort-lifecycle.ts": {
@@ -1011,7 +1010,7 @@
       "asAny": 3
     },
     "src/ui/parts/creation-studio/01-body.ts": {
-      "colonAny": 86,
+      "colonAny": 80,
       "asAny": 2
     },
     "src/ui/parts/creation-studio/02-body.ts": {
@@ -1019,34 +1018,34 @@
       "arrayAny": 2
     },
     "src/ui/parts/creation-studio/03-body.ts": {
-      "colonAny": 160
+      "colonAny": 159
     },
     "src/ui/parts/creation-studio/04-body.ts": {
-      "colonAny": 157,
+      "colonAny": 151,
       "asAny": 5
     },
     "src/ui/parts/creation-studio/05-body.ts": {
-      "colonAny": 223,
+      "colonAny": 216,
       "asAny": 2
     },
     "src/ui/parts/creation-studio/06-body.ts": {
-      "colonAny": 129,
+      "colonAny": 124,
       "asAny": 7,
       "genericAny": 2
     },
     "src/ui/parts/main/01-body.ts": {
-      "colonAny": 114,
+      "colonAny": 107,
       "genericAny": 1,
       "asAny": 2
     },
     "src/ui/parts/main/02-body.ts": {
-      "colonAny": 293,
-      "asAny": 3
+      "colonAny": 229,
+      "asAny": 1
     },
     "src/ui/parts/main/03-body.ts": {
-      "colonAny": 186,
+      "colonAny": 158,
       "arrayAny": 1,
-      "asAny": 3
+      "asAny": 1
     },
     "src/ui/parts/map/01-body.ts": {
       "colonAny": 174

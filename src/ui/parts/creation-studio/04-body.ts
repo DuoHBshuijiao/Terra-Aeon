@@ -15,6 +15,8 @@
         }
         if (panning) {
             panning = null;
+            ui.cv.style.cursor = S.space || S.tool === 'pan' ? 'grab' : '';
+            draw(true);
             return;
         }
         if (S.roadGesture && S.roadGesture.pointerId === e.pointerId) {
@@ -88,6 +90,7 @@
             if (st.kind === 'terrain') {
                 const rec = C.endStroke(d, st);
                 if (rec) {
+                    if (!S.palClosed && !S.keepPalette) S.palClosed = true;
                     push(rec);
                     d.terrainRev++;
                     changed('terrain', rec.rect, rec);
@@ -470,6 +473,9 @@
         push({ type: 'roadEdit', layer, before, after: C.snapshotRoadEdit(d, ids, layer) });
         changed('objects');
         renderTools();
+        const connected = Number(!!A) + Number(!!B) + dr.junctions.length;
+        hint((dr.kind === 'land' ? '陆路' : '水路') + '已画好，' + connected + ' 个端点已吸附接通。' +
+            (connected < 2 ? '其余是自由端点，线条交叉不会自动接通。' : '可在线上加节点调弯。'));
         if (S.panelOpen)
             $('stPanel').scrollTop = 0;
     }
@@ -572,7 +578,7 @@
     }
     // ---------- 右侧面板 ----------
     const chip = (m: any) => { const c = CHIP[m] || CHIP['empty']; return `<i class="chip ${c[1]}">${c[0]}</i>`; };
-    const sec = (title: any, body: any, extra?: any) => `<section class="st-sec"><h4>${title}${extra || ''}</h4>${body}</section>`;
+    const sec = (title: string, body: string, extra?: string) => `<section class="st-sec"><h4>${title}${extra || ''}</h4>${body}</section>`;
     const numStudio: any = (key: any, label: any, v: any, min: any, max: any, step: any) => `<label class="st-num"><span>${label}</span><input type="number" data-opt="${key}" value="${v}" min="${min}" max="${max}" step="${step || 1}"></label>`;
     function renderPanel() {
         const d = doc(), P = $('stPanel'), step = S.step;
@@ -585,25 +591,33 @@
             return;
         }
         const geo = GEO_STEPS.includes(step);
+        if (geo && S.nat) {
+            const current = natFresh(d) && S.natConfig === C.natureConfigKey(cfgFor(d));
+            const changed = S.natRev !== d.terrainRev ? `地形第 ${S.natRev} → ${d.terrainRev} 版` :
+                S.natRivers !== riverKey(d) ? '河道已更改' : '世界设置已更改';
+            h += current ? `<p class="st-note">水系与气候已按地形第 ${S.natRev} 版计算</p>`
+                : `<button type="button" class="st-refresh" data-act="nature">预览已过期 · ${changed}，点击重算</button>`;
+        }
         if (S.pending && S.baseT)
             h += `<div class="st-pend"><b>草稿尚未应用</b> · <span data-draft-save>${saveStatus()}</span> <button class="st-link" data-act="discard">放弃改动</button></div>`;
-        h += `<div class="st-phead"><h3>${geo ? '地形' : step === 'people' ? C.LAYER_NAME[S.sub] : head.t}</h3><p>${geo ? '在地形与水系图上改：' + head.d : step === 'people' ? ({ culture: '文明影响范围图：染色、圈地或自动划分', language: '语言影响范围图：染色、圈地或自动划分', religion: '宗教影响范围图：染色、圈地或自动划分' } as any)[S.sub] : head.d}</p></div>`;
+        h += `<div class="st-phead"><h3>${geo ? '地形' : step === 'people' ? C.LAYER_NAME[S.sub] : step === 'province' ? '省份与城市' : head.t}</h3><p>${geo ? '在地形与水系图上改：' + head.d : step === 'people' ? ({ culture: '文明影响范围图：染色、圈地或自动划分', language: '语言影响范围图：染色、圈地或自动划分', religion: '宗教影响范围图：染色、圈地或自动划分' } as any)[S.sub] : head.d}</p></div>`;
         if (['country', 'province', 'people'].includes(step))
             h += `<p class="st-draftstats">草稿：${d.countries.length} 国 · ${d.provinces.length} 省 · ${d.cities.length} 城市</p>`;
         if (geo)
             h += `<div class="st-seg st-tabs st-geo-tabs">${[['outline','海陆轮廓'],['terrain','地势起伏'],['water','湖泊水系']].map(([k,t]: any)=>`<button class="${step===k?'on':''}" data-step="${k}">${t}</button>`).join('')}<button data-act="editMagic" title="设置魔法之风，预览和放置魔法地貌" class="${d.baseState?.magic?.enabled?'configured':''}">魔法地貌</button></div>`;
         if (step === 'outline') {
             const landSpec = G.Config.CUSTOM.land[0];
-            h += genBlock('outline', '海陆', `${(numStudio as any)('land', '陆地占比 %', S.opt.land, landSpec.min, landSpec.max, landSpec.step)}${S.follow ? '<p class="st-note">当前世界种子 ' + d.seed + '</p>' : (numStudio as any)('seed', '随机种子', d.seed, -2147483648, 2147483647)}
-        <div class="st-row"><button class="btn ghost" data-act="tectonic" title="使用世界生成器的板块构造引擎（与“创建世界”相同）">板块推演生成</button><button class="btn ghost" data-act="blank">清空为一片汪洋</button></div>
-        <p class="st-note">每次板块推演都随机换种子。两种操作都会覆盖轮廓与地形，可撤销。</p>`, '', '', d.modes.terrain === 'empty');
+            h += genBlock('outline', '海陆', `${(numStudio as any)('land', '陆地占比 %', S.opt.land, landSpec.min, landSpec.max, landSpec.step)}${S.follow ? '<p class="st-note">本次板块种子 ' + (d._lastPlateSeed ?? d.seed) + '</p>' : (numStudio as any)('seed', '板块种子', d.seed, -2147483648, 2147483647)}
+        <div class="st-row"><button class="btn primary" data-act="tectonicSame">用此种子生成</button><button class="btn ghost" data-act="tectonic">换种子生成</button></div>
+        <p class="st-note">两种生成都会覆盖轮廓、湖岸与高程，水系预览需重算。撤销可回到上一版。</p>
+        <div class="st-row"><button class="st-link" data-act="blank">清空为汪洋</button></div>`, '', '', d.modes.terrain === 'empty');
             h += sec('当前轮廓', `<p class="st-p">陆地约 <b>${(S.A ? S.A.landFrac * 100 : 0).toFixed(1)}%</b> · ${S.A ? S.A.nLand : 0} 块陆地 · ${S.A ? (S.A.lakeN ? '有湖泊' : '无湖泊') : ''}</p>`, chip(d.modes.terrain));
             if (!S.follow)
-                h += sec('世界精度', `<label class="st-num"><span>推演网格</span><select data-opt="res">${G.Config.GRID_WIDTHS.map((w: any) => `<option value="${w}" ${d.W * 2 === w ? 'selected' : ''}>${w} × ${w / 2}</option>`).join('')}</select></label><p class="st-note">改精度会按比例重采样已画的内容（清空撤销记录）。</p>`);
+                h += sec('世界精度', `<label class="st-num"><span>推演网格</span><select data-opt="res">${G.Config.GRID_WIDTHS.map((w: number) => `<option value="${w}" ${d.W * 2 === w ? 'selected' : ''}>${w} × ${w / 2}</option>`).join('')}</select></label><p class="st-note">选择网格可预览变化，确认后才重采样并清空撤销记录。</p>`);
         }
         else if (step === 'terrain') {
             const scope = S.full ? S.opt.reliefScope : 'all';
-            h += sec('按轮廓生成地形', `<p class="st-p">按当前陆地与湖岸，用程序生成世界的板块、造山和侵蚀算法生成地势。</p>
+            h += sec('按轮廓生成地形', `<p class="st-p">保留海岸与湖岸。选定范围内手绘的山峰、谷地和坡度会重算，先看预览再应用。</p>
         ${S.full ? `<div class="st-seg st-scope"><button class="${scope === 'changed' ? 'on' : ''}" data-act="reliefScope" data-v="changed">只改我改过的地方</button><button class="${scope === 'all' ? 'on' : ''}" data-act="reliefScope" data-v="all">整个世界</button></div>` : ''}
         <div class="st-row"><button class="btn primary" data-act="terrainFromOutline">按轮廓生成</button>${S.lastRelief?.rev === d.terrainRev && S.lastRelief.scope === scope && S.lastRelief.seed === d.seed ? `<button class="btn ghost" data-act="reliefAgain" title="同一轮廓、同样的范围，换一种山脉与平原的布局">换一版（第 ${S.lastRelief.k + 2} 版）</button>` : ''}</div><p class="st-note">换一版会用新种子重新安排山脉与平原，也可以撤销。</p>`, chip(d.modes.terrain));
             h += sec('笔刷说明', `<ul class="st-list">${TOOLS.terrain.filter(([k]: any) => BRUSH_HELP[k]).map(([k, name]: any) => `<li><b>${name}</b>${BRUSH_HELP[k]}</li>`).join('')}<li><b>橡皮擦</b>${eraserHelp()}</li></ul><p class="st-note">算法介入越高，山地的峰峦、支脉和纹理越丰富；强度控制高度变化。降低算法介入可更精确地手绘。一笔之内反复涂抹不会无限叠高；松开即为一步，可撤销。</p>`);
@@ -624,6 +638,9 @@
                 h += `<div class="st-seg st-tabs">${[['culture', '文明'], ['language', '语言'], ['religion', '宗教']].map(([k, t]: any) => `<button class="${S.sub === k ? 'on' : ''}" data-sub="${k}">${t} ${chip(d.modes[k])}</button>`).join('')}</div>`;
             if (step === 'province') {
                 const cp = citiesPanel();
+                h += '<div class="st-row"><button class="btn primary" data-tool="placeCity">放置城市</button>' +
+                    (d.countries.length ? '' : '<button class="st-link" data-step="country">去建国家</button>') +
+                    '</div><p class="st-note">点陆地即可放城。若要指定治所，先选国家、划省，再在省内设治所。</p>';
                 h += labelPanel(curLayer()).replace('<!--gen-end-->', cp.gen) + cp.body;
             }
             else
@@ -803,8 +820,19 @@
             scope = `<div class="st-sec st-scope-sec"><label class="st-num"><span>所属国家</span><select data-opt="provCountry"><option value="">选择国家</option>${d.countries.map((k: any) => `<option value="${k.id}" ${k.id === countrySel ? 'selected' : ''}>${esc(k.name)}</option>`).join('')}</select></label></div>`;
         if (scopedLanguage)
             scope = '<div class="st-sec st-scope-sec">' + cultureSelector(d) + '<p class="st-note">' + (culture ? '紫色虚线标出当前文明的边界。' : '选择文明后可查看边界、生成或绘制该文明的语言。') + '</p></div>';
+        if (localProvince && d.countries.length)
+            scope += `<label class="st-num"><span>按国名定位</span><input list="studioCountries" data-country-find placeholder="输入国名"></label>
+                <datalist id="studioCountries">${d.countries.map((c: {name:string}) => '<option value="' + esc(c.name) + '"></option>').join('')}</datalist>`;
         const countInput = (label: string) => `<label class="st-num"><span>${label}</span><input type="number" data-opt="${countKey}" min="1" max="600" value="${S.opt[countKey] || ''}" placeholder="按世界设置"></label>`;
-        const fillAll = '<div class="st-row"><button class="btn ghost" data-act="autoLayer" data-mode="fill">只补全空白</button><button class="btn ghost" data-act="autoLayer" data-mode="all">全部重新生成</button></div>';
+        const fillAll = '<div class="st-row"><button class="btn ghost" data-act="autoLayer" data-mode="fill">只补全空白</button><button class="btn ghost" data-act="autoLayer" data-mode="all">重建自动部分</button></div>';
+        if (layer === 'country') {
+            const auto = d.countries.filter((country: {src?:string}) => country.src === 'auto').length;
+            scope += `<p class="st-note">保留手工及非自动国家 ${d.countries.length-auto} 个。重建仅替换 ${auto} 个自动国家，涉及 ${d.provinces.length} 个省份，完成后请复核省属。</p>`;
+        }
+        if (scopedLanguage && !culture)
+            scope += `<p class="st-note">${d.cultures.length ? '请先选择所属文明。' : '当前世界还没有文明。'}</p><button class="st-link" data-act="languageCulture">先建文明</button>`;
+        if (layer === 'culture' || layer === 'religion')
+            scope += '<p class="st-note">素材库提供模板。新建后只修改当前世界的名称和分布。</p>';
         let world = '', local = '';
         if (layer === 'province') {
             world = d.countries.length
@@ -1006,7 +1034,9 @@
         const genWorld = generation + '<p class="st-note">陆路连接同一陆块上的城市，航线连接可通航水域的港口。生成会更新自动路线，补充会保留可用路线。手绘路线保留。</p>' + (S.roadResult ? `<p class="st-p" role="status">${esc(S.roadResult)}</p>` : '');
         const genLocal = d.cultures.length ? cultureSelector(d) + (C.entity(d, 'culture', S.sel.culture) ? '<div class="st-row"><button class="btn ghost" data-act="autoRoads" data-scope="culture" data-mode="fill" data-kind="land">补充本文明的陆路</button><button class="btn ghost" data-act="autoRoads" data-scope="culture" data-mode="fill" data-kind="water">补充本文明的水路</button></div><p class="st-note">连接本文明已有城址，保留现有路线。</p>' : '<p class="st-note">先选择要编辑的文明。</p>') : '';
         // 1.5.0 统一排版：自动生成在最上面（先全世界、再本文明），再是手动编辑、待处理、统计与修复
-        let h = genBlock('roads', '交通', genWorld, genLocal, '本文明', d.modes.roads === 'empty' && d.modes.waterways === 'empty' || !!S.roadResult, chip(d.modes.roads) + chip(d.modes.waterways));
+        let h = genBlock('roads', '交通', genWorld, genLocal, '本文明', d.modes.roads === 'empty' && d.modes.waterways === 'empty' || !!S.roadResult, '陆路 ' + chip(d.modes.roads) + ' 水路 ' + chip(d.modes.waterways));
+        if (drawing || dr)
+            h = '<p class="st-note">允许自由落点。鼠标距城市 10 像素内会吸附，陆路也可吸附同类道路建立路口。仅交叉的线不自动连通。</p>' + h;
         if (dr) {
             const title = dr.kind === 'land' ? '正在画陆路' : '正在画水路';
             h += sec(title, '<p class="st-p">已定起点。点终点画出直线，再加节点调整路线。</p><div class="st-row"><button class="btn ghost" data-act="cancelRoad">取消绘制</button></div>');
@@ -1025,8 +1055,18 @@
             const guide = drawing ? '点起点，再点终点画出直线。之后在线上加节点，拖动调弯。' : '选中地图上的路线，即可加节点、调弯或修改等级。';
             h += sec('手动编辑', `<p class="st-p">${guide}</p><div class="st-row"><button class="btn ghost" data-tool="select">选取路线</button><button class="btn ghost" data-tool="road">画陆路</button><button class="btn ghost" data-tool="waterway">画水路</button></div>`);
         }
-        if (stale)
-            h += sec('路线待处理', `<p class="st-note warn">${stale} 条路线因城市变动需要处理。补充对应路线，或删除失效路线，然后再应用地图。</p>`);
+        if (stale) {
+            const endpoint = (id: number | null, pts: number[], at: number) => d.cities.find((c: {id:number}) => c.id === id)?.name ||
+                (id == null ? '地图节点' : '原城市已移除') + (pts?.length >= 4 ? ` (${Math.round(pts[at])}, ${Math.round(pts[at+1])})` : '');
+            let broken = '';
+            for (const [i,road] of d.roads.entries()) if (road.needsRebuild) {
+                const automated = road.src === 'auto' || road.src === 'unknown';
+                broken += `<div class="st-road-alert">${road.kind === 'land' ? '陆路' : '水路'} · ${esc(endpoint(road.a, road.pts, 0))} → ${esc(endpoint(road.b, road.pts, road.pts?.length - 2))}
+                    <p class="st-note">城市或岸线发生变化，原路线未通过复核。${automated ? '可重算自动交通。' : '手绘线需重新绘制。'}</p>
+                    <div class="st-row"><button class="st-link" data-road-fix="${i}">定位端点</button><button class="st-link" data-road-fix="${i}" data-redraw>移除后重画</button></div></div>`;
+            }
+            h = sec('待修复路线 · ' + stale, '<button class="btn ghost" data-act="repairTransport">预览自动修复范围</button>' + broken) + h;
+        }
         h += sec('交通统计', `<p class="st-p">${ROADCLS.map(([key, name]: any) => `${name} ${counts[key]} 条`).join(' · ')}<br>水路 ${water} 条</p><label class="st-chk"><input type="checkbox" data-ov="rivers" ${S.ov.rivers ? 'checked' : ''} ${S.nat || d.rivers?.length ? '' : 'disabled'}> 显示河流</label>`);
         h += sec('交通修复', '<p class="st-note">按当前城市、海岸和湖岸重算自动陆路与航线，清理旧地图里的穿水道路和无港口航线。</p><div class="st-row"><button class="btn ghost" data-act="repairTransport">重算自动交通</button></div>');
         if (d.roads.length)
@@ -1041,6 +1081,7 @@
     } return S.checkResult; }
     function checkPanel() {
         const d = doc(), list = checked(), sm = C.summary(d, S.A);
+        const must = list.filter((item:{level:string}) => item.level === 'error');
         renderSteps();
         const rows = [['outline','海陆与地势',d.modes.terrain,`陆地 ${(sm.land * 100).toFixed(0)}%`],
             ['water','水系与气候',stepState('water'),natFresh(d) ? '已预演' : '生成时计算']];
@@ -1064,7 +1105,13 @@
         let h = sec('世界设定一览', `<table class="st-tab">${rows.map(([s,t,m,v]: any)=>`<tr><td>${entry(s,t)}</td><td>${chip(m)}</td><td>${v}</td></tr>`).join('')}</table><p class="st-note">${!S.follow || d.buildMode ? '生成时可选择保留人文空白，或推演并填充细节。' : '编辑后应用到当前地图，或从历史页重新推演。'}</p>`);
         h += sec(`检查结果（${list.length}）`, list.length ? `<ul class="st-issues">${list.map((x: any, k: any) => `<li class="${x.level}"><span>${esc(x.text)}</span>${(x.fix || x.fixLayer) ? `<button class="st-link" data-fix="${k}">${x.fixLabel || '修复'}</button>` : ''}</li>`).join('')}</ul>` : '<p class="st-p">没有发现问题。</p>');
         h += sec('一键补全', `<p class="st-p">保留手绘内容，按地形和人口补全各图层。无人居住的地区可能仍无归属。</p><div class="st-row"><button class="btn ghost" data-act="completeAll">补全所有空白</button></div>`);
-        h += `<div class="st-row st-cta"><button class="btn primary" data-step="history">下一步：生成历史</button></div>`;
+        const blocked = sm.land <= 0 || must.length > 0;
+        const first = sm.land <= 0 ? '<b>需先画陆地 · 1 项</b><div class="st-row"><button class="btn primary" data-step="outline">去画陆地</button></div>'
+            : must.length ? '<b>需先处理 ' + must.length + ' 项</b><p>' + esc(must[0].text) + '</p>' +
+                (must[0].fix || must[0].fixLayer ? '<button class="btn primary" data-fix="' + list.indexOf(must[0]) + '">修复首项</button>' : '')
+            : '没有阻止生成的错误。水系和气候会自动计算，人文空白可在生成时保留。';
+        h = '<div class="st-sec">' + first + '</div>' + h;
+        if (!blocked) h += '<div class="st-row st-cta"><button class="btn primary" data-act="buildHistory">选择生成方式</button></div>';
         return h;
     }
     function historyPanel() {
@@ -1162,7 +1209,7 @@
             return;
         }
         S.undo.push(rec);
-        let total = S.undo.reduce((sum: any, r: any) => sum + recBytes(r), 0);
+        let total = S.undo.reduce((sum: number, r: unknown) => sum + recBytes(r), 0);
         while (S.undo.length > 80 || total > limit)
             total -= recBytes(S.undo.shift());
     }
@@ -1420,7 +1467,7 @@
     }
     function buildCoast(box?: number[] | null) {
         const st = S, d = doc(), rev = d.terrainRev, job = st.coastJob, B = terrainBase().T;
-        const worker = st.coastWorker = new Worker('app/creation-coast-worker.js?build=1711r87');
+        const worker = st.coastWorker = new Worker('app/creation-coast-worker.js?build=1711r91');
         worker.onmessage = (e: MessageEvent) => {
             worker.terminate();
             if (st.coastWorker === worker)

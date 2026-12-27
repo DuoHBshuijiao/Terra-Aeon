@@ -394,7 +394,17 @@
                 edgePen.set(ed, v);
             } return v; } };
     }
-    function roadRoute(net: any, points: any, modeId: any = 'walk', year: any = null, maxDays: number = Infinity, travelSpeed: number = 1, terr: any = null) {
+    interface NavPoint { x: number; y: number; city?: number }
+    interface NavEdge { a: number; b: number; cls: string; km: number; pts: ArrayLike<number> }
+    interface NavPolicy { access: 'road' | 'ferry' | 'mixed'; objective: 'time' | 'distance' }
+    interface NavConnection {
+        pts: ArrayLike<number>;
+        pointDays: ArrayLike<number>;
+        km: number;
+        days: number;
+        cost: number;
+    }
+    function roadRoute(net: any, points: NavPoint[], modeId: string = 'walk', year: any = null, maxDays: number = Infinity, travelSpeed: number = 1, terr: any = null) {
         const { world, historical, nx, ny, adj, cities, segKm } = net;
         if (historical && (!Number.isFinite(year) || year < 0 || year > world.history.E))
             throw Error('导航年份超出已有历史。');
@@ -467,28 +477,49 @@
             const daily = mode.rail ? Math.min(8, prof.dayHours) : mode.daily;
             return travelTime(ed.km, speed, daily, 0, climb, climbRate);
         }
+        // 保留每条边的速度、换乘、爬坡与时间。仅现势手工距离查询替换选路权重。
+        const edgeCost = net.distanceOnly ? (edge: NavEdge, reverse: boolean) => {
+            const c = cost(edge, reverse);
+            if (c && !c.connection && c.hours) c.w = edge.km * c.daily / c.hours;
+            return c;
+        } : cost;
         const offroad = overlandProfile(mode, prof.dayHours);
-        const snap = (p: any, reverse: boolean = false) => { if (historical && p.city != null && !exists(cities[p.city], year))
-            return null; const nearest: any = []; for (let i = 0; i < nx.length; i++) {
+        const snap = (p: NavPoint, reverse: boolean = false) => { if (historical && p.city != null && !exists(cities[p.city], year))
+            return null; const nearest: { node: number; km: number }[] = []; for (let i = 0; i < nx.length; i++) {
             if (active && !active[i])
                 continue;
             nearest.push({ node: i, km: segKm(nx[i], ny[i], p.x, p.y) });
-        } nearest.sort((a: any, b: any) => a.km - b.km); for (const hit of nearest.slice(0, 5)) {
+        } nearest.sort((a, b) => a.km - b.km); for (const hit of nearest.slice(0, 5)) {
             const q = { x: nx[hit.node], y: ny[hit.node] }, from = reverse ? q : p, to = reverse ? p : q;
             const connection = hit.km < 1e-8 ? { pts: Float32Array.from([from.x, from.y, to.x, to.y]), pointDays: Float64Array.from([0, 0]), km: 0, days: 0 } : net.overland.route({ from, to, ...offroad, maxDays, cellPen: terr ? terr.cellPen : null });
             if (connection)
                 return { ...hit, ...connection, cost: connection.cost ?? connection.days };
         } return null; };
-        const allPts: any = [], pointDays: any = [], segments: any = [], legs: any = [], passed: any = [], roadIds: any = new Set(), worksPassed: any = new Set();
+        const allPts: number[] = [], pointDays: number[] = [];
+        const segments: { start: number; end: number; startDay: number; endDay: number; cls: string; roadId: number | null }[] = [];
+        const legs: { km: number; days: number }[] = [], passed: { city: number; cls: string; leg: number }[] = [];
+        const roadIds = new Set<number>(), worksPassed = new Set<string>();
         let km = 0, seaKm = 0, railKm = 0, canalKm = 0, days = 0, totalCost = 0;
         const push = (x: number, y: number, d: number) => { allPts.push(x, y); pointDays.push(d); };
-        const appendConnection = (connection: any) => { const start = allPts.length / 2, startDay = days; for (let i = 0; i < connection.pts.length; i += 2)
+        const appendConnection = (connection: NavConnection) => { const start = allPts.length / 2, startDay = days; for (let i = 0; i < connection.pts.length; i += 2)
             push(connection.pts[i], connection.pts[i + 1], days + connection.pointDays[i / 2]); days += connection.days; if (connection.days > 0)
             segments.push({ start, end: allPts.length / 2 - 1, startDay, endDay: days, cls: 'offroad', roadId: null }); };
+        const appendOverlandLeg = (link: NavConnection) => {
+            appendConnection(link);
+            totalCost += link.cost;
+            km += link.km;
+            legs.push({ km: Math.round(link.km), days: link.days });
+        };
         for (let L = 0; L < points.length - 1; L++) {
+            // 手工查询途经点时各段可独立选择越野或路网。沿用同一套点序与时钟，合计后才将总里程取整。
+            const direct: NavConnection | null = net.compareLegs
+                ? net.overland.route({ from: points[L], to: points[L + 1], ...offroad }) : null;
             const A = snap(points[L]), B = snap(points[L + 1], true);
-            if (!A || !B)
-                return { fail: true, leg: L };
+            if (!A || !B) {
+                if (!direct) return { fail: true, leg: L };
+                appendOverlandLeg(direct);
+                continue;
+            }
             const dist = new Float64Array(nx.length).fill(Infinity), prev = new Array(nx.length), hp = new G.Hydro.Heap(1024);
             dist[A.node] = 0;
             hp.push(A.node, 0);
@@ -499,7 +530,7 @@
                 for (const ed of adj[u]) {
                     if (!usable(ed))
                         continue;
-                    const v = ed.a === u ? ed.b : ed.a, c = cost(ed, ed.b === u);
+                    const v = ed.a === u ? ed.b : ed.a, c = edgeCost(ed, ed.b === u);
                     if (!c)
                         continue;
                     const nd = dist[u] + c.hours / c.daily * (c.w ?? (terr && ed.cls !== 'sea' ? terr.edge(ed) : 1));
@@ -509,6 +540,10 @@
                         hp.push(v, nd);
                     }
                 }
+            }
+            if (direct && direct.cost < A.cost + dist[B.node] + B.cost) {
+                appendOverlandLeg(direct);
+                continue;
             }
             if (!Number.isFinite(dist[B.node]))
                 return { fail: true, leg: L };
@@ -558,7 +593,9 @@
             km += legKm;
             legs.push({ km: Math.round(legKm), days: days - startDays });
         }
-        return { pts: continuous(allPts, net.W), pointDays: Float64Array.from(pointDays), segments, km: Math.round(km), seaKm: Math.round(seaKm), canalKm: Math.round(canalKm), railKm: Math.round(railKm), worksPassed: [...worksPassed], days, mode: mode.label, modeId: mode.id, travelSpeed, routeKind: segments.some((s: any) => s.cls === 'offroad') ? 'mixed' : 'road', shipName: mode.shipName, legs, passed, year: historical ? year : null, roadIds: [...roadIds], cost: totalCost };
+        const routeKind = net.compareLegs && segments.every(s => s.cls === 'offroad') ? 'offroad'
+            : segments.some(s => s.cls === 'offroad') ? 'mixed' : 'road';
+        return { pts: continuous(allPts, net.W), pointDays: Float64Array.from(pointDays), segments, km: Math.round(km), seaKm: Math.round(seaKm), canalKm: Math.round(canalKm), railKm: Math.round(railKm), worksPassed: [...worksPassed], days, mode: mode.label, modeId: mode.id, travelSpeed, routeKind, shipName: mode.shipName, legs, passed, year: historical ? year : null, roadIds: [...roadIds], cost: totalCost };
     }
     function route(net: any, points: any, modeId: any = 'walk', year: any = null, maxDays: number = Infinity, travelSpeed: number = 1, realm: number = -1) {
         if (net.historical && points.some((p: any) => p.city != null && !exists(net.cities[p.city], year)))
@@ -591,6 +628,114 @@
             return road;
         return { pts: continuous(pts, net.W), pointDays: Float64Array.from(pointDays), segments, km: Math.round(km), seaKm: 0, railKm: 0, days, mode: mode.label, modeId: mode.id, travelSpeed, routeKind: 'offroad', shipName: mode.shipName, legs, passed: [], year: net.historical ? year : null, roadIds: [], cost };
     }
+    // 断网诊断只扫描两端所属的分量。把较小分量的线段放入经纬网格，不枚举全图道路对。
+    function unjoinedCrossing(adj: NavEdge[][], left: Set<number>, right: Set<number>, W: number) {
+        type Segment = { x: number; y: number; dx: number; dy: number };
+        const grid = new Map<number, Segment[]>(), cell = W / 128;
+        const scan = (nodes: Set<number>, insert: boolean) => {
+            for (const u of nodes) for (const edge of adj[u]) {
+                if (u !== edge.a || ['river', 'canal', 'sea'].includes(edge.cls)) continue;
+                const pts = edge.pts;
+                for (let i = 2; i < pts.length; i += 2) {
+                    const x = pts[i - 2], y = pts[i - 1], delta = pts[i] - x;
+                    const dx = delta - W * Math.round(delta / W), dy = pts[i + 1] - y;
+                    const x0 = Math.floor(Math.min(x, x + dx) / cell), x1 = Math.floor(Math.max(x, x + dx) / cell);
+                    const y0 = Math.floor(Math.min(y, y + dy) / cell), y1 = Math.floor(Math.max(y, y + dy) / cell);
+                    for (let j = x0; j <= x1; j++) for (let k = y0; k <= y1; k++) {
+                        const key = k * 128 + (j % 128 + 128) % 128;
+                        if (insert) {
+                            if (!grid.has(key)) grid.set(key, []);
+                            grid.get(key)!.push({ x, y, dx, dy });
+                            continue;
+                        }
+                        for (const line of grid.get(key) || []) {
+                            const den = dx * line.dy - dy * line.dx;
+                            if (Math.abs(den) < 1e-12) continue;
+                            const rx = line.x - x - W * Math.round((line.x - x) / W), ry = line.y - y;
+                            const t = (rx * line.dy - ry * line.dx) / den, s = (rx * dy - ry * dx) / den;
+                            if (t >= 0 && t <= 1 && s >= 0 && s <= 1) return true;
+                        }
+                    }
+                }
+            }
+            return false;
+        };
+        scan(left.size < right.size ? left : right, true);
+        return scan(left.size < right.size ? right : left, false);
+    }
+    // 独立于历史人物的手工查询。只读共享图，筛选后的邻接表和目标函数只随本次查询存活。
+    function queryRoute(net: ReturnType<typeof buildNetwork>, points: NavPoint[], modeId: string, policy: NavPolicy) {
+        if (net.historical || points.length < 2 || !['road', 'ferry', 'mixed'].includes(policy.access) ||
+            !['time', 'distance'].includes(policy.objective)) throw Error('无效的现势路线查询。');
+        const distanceOnly = policy.objective === 'distance';
+        if (policy.access === 'mixed') {
+            const hand = distanceOnly ? { ...net, distanceOnly,
+                overland: { route: (opts: OverlandRouteOptions) => net.overland.route({ ...opts, distanceOnly }) }
+            } : net;
+            return points.length > 2 ? roadRoute({ ...hand, compareLegs: true }, points, modeId) : route(hand, points, modeId);
+        }
+        const allowed = new Set(['trunk', 'regional', 'local', 'path', 'imperial']);
+        if (policy.access === 'ferry') for (const cls of ['sea', 'river', 'canal']) allowed.add(cls);
+        const adj: NavEdge[][] = net.adj.map((rows: NavEdge[]) => rows.filter(ed => allowed.has(ed.cls)));
+        const { nx, ny, segKm, W } = net;
+        const access = points.map(p => {
+            let node = -1, km = Infinity;
+            for (let i = 0; i < adj.length; i++) {
+                if (!adj[i].length) continue;
+                const distance = segKm(nx[i], ny[i], p.x, p.y);
+                if (distance < km) { node = i; km = distance; }
+            }
+            const x = nx[node], y = ny[node];
+            const key = (v: number) => Math.round(Math.fround(v) * 1000);
+            const joined = node >= 0 && (key(x) - key(p.x)) % (W * 1000) === 0 && key(y) === key(p.y);
+            return { node, km, x, y, joined };
+        });
+        const missing = access.findIndex(a => !a.joined);
+        if (missing >= 0) return {
+            fail: true, access, leg: Math.max(0, missing - 1),
+            reason: access[missing].node < 0 ? '当前没有可用路网。' :
+                '第 ' + (missing + 1) + ' 点未接入路网。可先吸附到接入点，或选择可越野。'
+        };
+        const direct = access.map(({ x, y }) => ({ x, y }));
+        const result = roadRoute({ ...net, adj, distanceOnly, overland: { route: () => null } }, direct, modeId);
+        if (!result.fail) return { ...result, access };
+        const a = access[result.leg].node, b = access[result.leg + 1].node;
+        const component = (start: number) => {
+            const seen = new Set([start]);
+            for (const u of seen) for (const edge of adj[u]) seen.add(edge.a === u ? edge.b : edge.a);
+            return seen;
+        };
+        const left = component(a);
+        if (left.has(b)) return { ...result, access, reason: '道路相连，但该交通方式受坡度等条件限制。请换一种方式。' };
+        const right = component(b);
+        // 只在断网时检查已有跨水连接及未接合的道路端点。不能因直线穿水就断定缺桥。
+        const other = (ed: NavEdge, u: number) => ed.a === u ? ed.b : ed.a;
+        let gap = false, water = '';
+        for (const u of left) for (const ed of net.adj[u] as NavEdge[]) {
+            if (!right.has(other(ed, u))) continue;
+            if (ed.cls === 'offroad') gap = true;
+            if (ed.cls === 'sea') water = '两端隔海，有渡运连接。请选择可渡运。';
+            else if (!water && (ed.cls === 'river' || ed.cls === 'canal')) water = '仅有水运连接。请选择可渡运。';
+        }
+        for (const work of net.world.Cv.works || []) {
+            if (work.proto !== 'work-bridge') continue;
+            for (const seg of work.segs || []) {
+                const p = seg.travelPts;
+                if (!p || p.length < 4 || G.DataWorks.strength(seg.now)) continue;
+                const end = p.length - 2;
+                const matches = (nodes: Set<number>, i: number) => {
+                    for (const u of nodes) if (segKm(nx[u], ny[u], p[i], p[i + 1]) <= net.kmPer * .001) return true;
+                    return false;
+                };
+                if ((matches(left, 0) && matches(right, end)) || (matches(right, 0) && matches(left, end)))
+                    return { ...result, access, reason: '两段道路间的桥梁当前不可用，请核对桥梁状态。' };
+            }
+        }
+        const reason = water || (gap ? '道路端点相近但存在断边，需补接道路或选择可越野。' :
+            unjoinedCrossing(adj, left, right, W) ? '两段道路在地图上相交，但没有共享节点。请在路口接通两段道路。' :
+            '两端属于不同路网，请核对断边、桥梁和渡运。');
+        return { ...result, access, reason };
+    }
     const historyNetworks = new WeakMap();
     function historyRouter(world: any) { const key = world?.history || world; let net = key ? historyNetworks.get(key) : null; if (!net) {
         net = buildNetwork(world, true);
@@ -610,5 +755,5 @@
         else
             hi = m - 1;
     } const next = Math.min(lo + 1, times.length - 1), f = times[next] > times[lo] ? (elapsed - times[lo]) / (times[next] - times[lo]) : 0, x = j.pts[lo * 2] + (j.pts[next * 2] - j.pts[lo * 2]) * f, y = j.pts[lo * 2 + 1] + (j.pts[next * 2 + 1] - j.pts[lo * 2 + 1]) * f; return { x, y, progress: j.days ? elapsed / j.days : 1, elapsedDays: elapsed, remainingDays: j.days - elapsed, date: dateAfter(j.departure, elapsed, j.calendar) }; }
-    G.Navigation = { maritimeEra, territory, travelProfile, buildNetwork, route, historyRouter, dateAfter, journey, journeyAt };
+    G.Navigation = { maritimeEra, territory, travelProfile, buildNetwork, route, queryRoute, historyRouter, dateAfter, journey, journeyAt };
 })(typeof self !== 'undefined' ? self : globalThis);

@@ -7,9 +7,204 @@ interface Window {
     }>;
     showOpenFilePicker?: (options?: Record<string, unknown>) => Promise<Array<{ name: string; getFile(): Promise<File> }>>;
 }
+    type MeasureHit = { kind: 'point' | 'control' | 'insert' | 'trace'; index: number; point: MeasurePoint; fraction?: number };
+    type MeasureDrag = { hit: MeasureHit; before: MeasureState; changed: boolean; sx: number; sy: number };
+    let measureDrag: MeasureDrag | null = null;
+    let measureHover: MeasureHit | null = null;
+    function cancelMeasureGesture() {
+        if (measureDrag) Object.assign(measure, measureDrag.before);
+        measureDrag = measureHover = null;
+    }
+    function measureHit(e: PointerEvent): MeasureHit | null {
+        const [x, y]: MeasurePoint = map.toGrid(e.offsetX, e.offsetY), scale = map.view.s;
+        const distance = (p: MeasurePoint) => Math.hypot(nearMeasure(p[0], x) - x, p[1] - y) * scale;
+        const { points, mode } = measure;
+        const i = points.findIndex(p => distance(p) <= 10);
+        if (i >= 0) return { kind: 'point', index: i, point: points[i] };
+        measureTotal();
+        if (mode === 'curve') {
+            const k = measureLegs.findIndex(leg => distance(leg.control) <= 9);
+            if (k >= 0) return { kind: 'control', index: k, point: measureLegs[k].control };
+        }
+        if (mode === 'trace') return null;
+        let nearest: MeasureHit | null = null, limit = 7;
+        for (const [k, leg] of measureLegs.entries()) {
+            const path = leg.path;
+            for (let j = 1; j < path.length; j++) {
+                const a = path[j - 1], b = path[j], dx = nearMeasure(b[0], a[0]) - a[0], dy = b[1] - a[1];
+                const t = Math.max(0, Math.min(1, ((nearMeasure(x, a[0]) - a[0]) * dx + (y - a[1]) * dy) / (dx * dx + dy * dy || 1)));
+                const p: MeasurePoint = [wrapMeasure(a[0] + dx * t), a[1] + dy * t];
+                const d = distance(p);
+                if (d < limit) {
+                    limit = d;
+                    nearest = { kind: 'insert', index: k + 1, point: p, fraction: (j - 1 + t) / (path.length - 1) };
+                }
+            }
+        }
+        return nearest;
+    }
+    function gesturePoint(e: PointerEvent): MeasurePoint {
+        const [x, y] = map.toGrid(e.offsetX, e.offsetY);
+        return [wrapMeasure(x), Math.max(0, Math.min(y, appMain.data.H))];
+    }
+    // 复用地图的指针捕获。只有节点、曲线控制点、插入点或显式描线模式拦截拖动。
+    const previousDown = appMain.onCanvasPointerDown, previousMove = appMain.onCanvasPointerMove;
+    const previousUp = appMain.onCanvasPointerUp, previousCursor = appMain.getCanvasCursor;
+    appMain.getCanvasCursor = (e: PointerEvent, mv: unknown) => {
+        if (appMain.tool !== 'measure' || !appMain.data) return previousCursor?.(e, mv);
+        const hit = measureHit(e);
+        if (hit?.kind === 'insert' || hit?.kind !== measureHover?.kind || hit?.index !== measureHover?.index)
+            map.draw();
+        measureHover = hit;
+        return hit?.kind === 'insert' ? 'copy' : hit ? 'grab' : 'crosshair';
+    };
+    appMain.onCanvasPointerDown = (e: PointerEvent, mv: unknown) => {
+        if (appMain.tool !== 'measure' || !appMain.data) return previousDown?.(e, mv);
+        let hit = measureHit(e);
+        if (!hit && measure.mode === 'trace' && !e.shiftKey)
+            hit = { kind: 'trace', index: measure.points.length, point: gesturePoint(e) };
+        if (!hit) return false;
+        const added = hit.kind === 'insert' || hit.kind === 'trace';
+        measureDrag = { hit, before: measureSnapshot(), changed: added, sx: e.offsetX, sy: e.offsetY };
+        measureHover = null;
+        if (added) insertMeasurement(hit.index, hit.point, hit.fraction);
+        else measure.selected = hit.index;
+        updateToolCard();
+        map.draw();
+        return true;
+    };
+    appMain.onCanvasPointerMove = (e: PointerEvent, mv: unknown) => {
+        if (!measureDrag) return previousMove?.(e, mv);
+        const drag = measureDrag, { hit } = drag;
+        const moved = Math.hypot(e.offsetX - drag.sx, e.offsetY - drag.sy);
+        if (hit.kind === 'trace' ? moved < 8 : !drag.changed && moved < 2) return;
+        const p = gesturePoint(e);
+        if (hit.kind === 'trace') {
+            insertMeasurement(measure.points.length, p);
+            drag.sx = e.offsetX;
+            drag.sy = e.offsetY;
+        } else if (hit.kind === 'control') measure.bends[hit.index] = p;
+        else measure.points[hit.index] = p;
+        drag.changed = true;
+        const total = document.querySelector('#toolCard .measure-readout .big');
+        if (total) total.textContent = formatMeasure(measureTotal());
+        map.draw();
+    };
+    appMain.onCanvasPointerUp = (e: PointerEvent, mv: unknown) => {
+        if (!measureDrag) return previousUp?.(e, mv);
+        if (e.type === 'pointercancel') cancelMeasureGesture();
+        else {
+            if (measureDrag.hit.kind === 'trace' && Math.hypot(e.offsetX - measureDrag.sx, e.offsetY - measureDrag.sy) >= 2)
+                insertMeasurement(measure.points.length, gesturePoint(e));
+            if (measureDrag.changed) rememberMeasure(measureDrag.before);
+            measureDrag = null;
+        }
+        updateToolCard();
+        map.draw();
+    };
+    mainDollar('map').addEventListener('pointerleave', () => {
+        if (measureHover) { measureHover = null; map.draw(); }
+    });
+    function confirmClearBothMain(): void {
+        const world = appMain.data;
+        const dialog = reviewDialog('同时清除测量与路线？', [
+            `将移除 ${measure.points.length} 个测量点和 ${tools.route.filter(Boolean).length} 个路线点，不影响图钉和嵌字。`,
+            '可从任一工具撤销本次全清。'
+        ]);
+        const buttons = document.createElement('div');
+        const keep = reviewButton('取消'), clear = reviewButton('全部清除', true);
+        keep.onclick = () => dialog.close();
+        clear.onclick = () => {
+            dialog.close();
+            if (world !== appMain.data || !measure.points.length || !hasRoute()) return;
+            rememberMeasure();
+            rememberRoute();
+            clearedTogether = true;
+            resetMeasurement();
+            tools.route = [null, null];
+            tools.pick = -1;
+            invalidateRoute();
+            updateToolCard();
+            map.draw();
+        };
+        buttons.append(keep, clear);
+        dialog.append(buttons);
+        dialog.showModal();
+    }
+    function measureAction(action: string) {
+        const { points, selected } = measure;
+        if (action === 'undo') {
+            const previous = measureUndo.pop();
+            if (previous) Object.assign(measure, previous);
+        } else if (action === 'plan') {
+            const snap = document.querySelector<HTMLInputElement>('#toolCard [data-snap]')?.checked || false;
+            setTool('route');
+            if (appMain.tool !== 'route') return;
+            rememberRoute();
+            tools.route = points.map(p => routePoint(p, snap));
+            tools.pick = -1;
+            invalidateRoute();
+            runRoute();
+            return;
+        } else if (action === 'clear') {
+            rememberMeasure();
+            resetMeasurement();
+        } else if (action === 'reverse') {
+            rememberMeasure();
+            points.reverse();
+            measure.bends.reverse();
+            measure.selected = points.length - 1 - selected;
+        } else if (action === 'delete') {
+            rememberMeasure();
+            removeMeasurement(selected);
+        } else if (action === 'insert') {
+            rememberMeasure();
+            const k = Math.min(selected, points.length - 2);
+            const { path } = measureLegs[k], mid = (path.length - 1) / 2;
+            const p = path[Math.floor(mid)], q = path[Math.ceil(mid)];
+            insertMeasurement(k + 1, [wrapMeasure((p[0] + nearMeasure(q[0], p[0])) / 2), (p[1] + q[1]) / 2]);
+        } else if (action === 'coordinates') {
+            const lon: HTMLInputElement = mainDollar('pointLon'), lat: HTMLInputElement = mainDollar('pointLat');
+            if (!lon.reportValidity() || !lat.reportValidity()) return;
+            rememberMeasure();
+            points[selected] = [wrapMeasure((lon.valueAsNumber + 180) / 360 * appMain.data.W), (90 - lat.valueAsNumber) / 180 * appMain.data.H];
+        } else if (action === 'city') {
+            const name = mainDollar('pointCity').value.trim();
+            const city = appMain.data.cities[resolveToolCity(name)];
+            if (!city) return;
+            rememberMeasure();
+            points[selected] = [city.x, city.y];
+        }
+        measureHover = null;
+        updateToolCard();
+        map.draw();
+    }
     mainDollar('toolCard').addEventListener('click', (e: any) => {
         if (G.Inscribe && G.Inscribe.handleCardClick(e))
             return;
+        const shape = e.target.closest('[data-shape]')?.dataset.shape;
+        if (shape && shape !== measure.mode) {
+            if (measure.points.length) rememberMeasure();
+            measure.mode = shape;
+            measureHover = null;
+            updateToolCard();
+            map.draw();
+            return;
+        }
+        const join = e.target.closest('[data-join]')?.dataset.join;
+        if (join !== undefined) {
+            const node = tools.routeRes.access[+join];
+            rememberRoute();
+            tools.route[+join] = { x: node.x, y: node.y, n: '节点 #' + node.node, offset: node.km };
+            tools.pick = -1;
+            runRoute();
+            return;
+        }
+        const section = e.target.closest('[data-route-section]');
+        if (section) {
+            selectSection(Number(section.dataset.routeSection));
+            return;
+        }
         const md = e.target.closest('[data-mode]');
         if (md) {
             tools.mode = md.dataset.mode;
@@ -27,6 +222,7 @@ interface Window {
         }
         const uv = e.target.closest('[data-unvia]');
         if (uv) {
+            rememberRoute();
             const slot = +uv.dataset.unvia;
             tools.route.splice(slot, 1);
             if (tools.pick === slot) tools.pick = -1;
@@ -40,28 +236,63 @@ interface Window {
         }
         const t = e.target.closest('[data-tc]');
         if (t) {
-            if (t.dataset.tc === 'clear') {
+            if (t.dataset.tc === 'finish') {
+                pauseMapInput();
+                return;
+            }
+            if (t.dataset.tc === 'clear-both') return confirmClearBothMain();
+            if (t.dataset.tc === 'undo' && clearedTogether) {
+                clearedTogether = false;
+                Object.assign(measure, measureUndo.pop());
+                tools.route = routeUndo.pop() || [null, null];
+                tools.pick = -1;
+                invalidateRoute();
+                if (tools.route.every(Boolean)) void runRoute();
+                else { updateToolCard(); map.draw(); }
+                return;
+            }
+            if (t.dataset.tc === 'copy') return copyToolReport();
+            if (t.dataset.tc === 'export') return G.ExportStudio.open('viewport', appMain.tool);
+            if (t.dataset.tc === 'retry') return runRoute();
+            if (t.dataset.tc === 'cancel') return cancelRouteRequest();
+            if (appMain.tool === 'measure') return measureAction(t.dataset.tc);
+            if (t.dataset.tc === 'check') {
+                routing.access = 'road';
+                runRoute();
+                return;
+            }
+            if (t.dataset.tc === 'undo') {
+                const previous = routeUndo.pop();
+                if (previous) tools.route = previous;
+                tools.pick = -1;
+                invalidateRoute();
+                if (tools.route.every(Boolean)) runRoute();
+            }
+            if (t.dataset.tc === 'clear' && appMain.tool === 'route') {
+                rememberRoute();
                 tools.route = [null, null];
                 invalidateRoute();
                 tools.pick = -1;
-                tools.measure = [];
             }
             if (t.dataset.tc === 'via') {
+                rememberRoute();
                 tools.route.splice(tools.route.length - 1, 0, null);
                 tools.pick = tools.route.length - 2;
                 invalidateRoute();
             }
-            if (t.dataset.tc === 'swap') {
-                tools.route.reverse();
-                if (tools.pick >= 0) tools.pick = tools.route.length - 1 - tools.pick;
+            if (t.dataset.tc === 'swap' || t.dataset.tc === 'ends') {
+                rememberRoute();
+                const last = tools.route.length - 1;
+                if (t.dataset.tc === 'swap') tools.route.reverse();
+                else [tools.route[0], tools.route[last]] = [tools.route[last], tools.route[0]];
+                if (tools.pick >= 0 && (t.dataset.tc === 'swap' || tools.pick === 0 || tools.pick === last))
+                    tools.pick = last - tools.pick;
                 invalidateRoute();
                 if (tools.route.every(Boolean)) {
                     runRoute();
                     return;
                 }
             }
-            if (t.dataset.tc === 'undo')
-                tools.measure.pop();
             updateToolCard();
             map.draw();
         }
@@ -79,20 +310,34 @@ interface Window {
         }
     });
     mainDollar('toolCard').addEventListener('change', (e: any) => {
+        if (e.target.matches('[data-node-select]')) {
+            measure.selected = Number(e.target.value);
+            updateToolCard();
+            map.draw();
+            return;
+        }
+        if (e.target.matches('[data-route-snap]')) {
+            routing.snapCity = e.target.checked;
+            return;
+        }
+        const policy: string | undefined = e.target.dataset.policy;
+        if (policy === 'access' || policy === 'objective') {
+            routing[policy] = e.target.value;
+            if (tools.route.every(Boolean)) runRoute();
+            else updateToolCard();
+            return;
+        }
         const i = e.target.dataset.slot;
         if (i === undefined)
             return;
         const v = e.target.value.trim(), d = appMain.data;
-        const ci = d.cities.findIndex((c: any) => c.name === v);
+        const ci = resolveToolCity(v);
         if (ci < 0) {
-            tools.route[+i] = null;
-            invalidateRoute();
-            updateToolCard();
-            map.draw();
-            if (v)
-                toastMain('没有找到「' + v + '」，请从下拉中选择或在地图上点选');
+            e.target.value = tools.route[+i]?.n || '';
             return;
         }
+        rememberRoute();
+        tools.pick = -1;
         const c = d.cities[ci];
         tools.route[+i] = { x: c.x, y: c.y, n: c.name, city: ci };
         invalidateRoute();
@@ -115,9 +360,41 @@ interface Window {
     });
     function saveMarkers() { saveWorld(); }
     function loadMarkers() { tools.markers = recordOf(G.Config.encode(appMain.state))?.markers || []; }
-    appMain.drawTools = (c: any, mv: any, ks: any) => {
+    let hideCapturedPaths = false;
+    appMain.toolPaths = () => {
+        const route: Float32Array | null = !G.Timeline?.on && tools.routeRes?.pts || null;
+        const showMeasure = appMain.tool === 'measure' || (!appMain.tool && !G.Timeline?.on && !hasRoute());
+        measureTotal();
+        return {
+            measure: measureLegs.length ? measureLegs.flatMap(leg => leg.path.flat()) : null,
+            route,
+            showMeasure,
+            showRoute: !G.Timeline?.on && appMain.tool !== 'measure',
+            visible: showMeasure && measure.points.length > 0 || !G.Timeline?.on && appMain.tool !== 'measure' && hasRoute()
+        };
+    };
+    // 截屏前单独绘制不带节点和编辑手柄的底图，随后按本次导出选项合成路径。
+    appMain.captureBaseMap = () => {
+        hideCapturedPaths = true;
+        try {
+            map.draw();
+            map.render();
+            const frame = document.createElement('canvas');
+            frame.width = map.cv.width;
+            frame.height = map.cv.height;
+            const ctx = frame.getContext('2d');
+            if (!ctx) throw Error('无法创建截屏画布');
+            ctx.drawImage(map.cv, 0, 0);
+            return frame;
+        } finally {
+            hideCapturedPaths = false;
+            map.draw();
+        }
+    };
+    appMain.drawTools = (c: any, mv: any, ks: number[]) => {
+        if (appMain.hideMapNotes) return;
         const d = appMain.data, W = d.W;
-        const line = (pts: any, color: any, width: any, dash?: any) => {
+        const line = (pts: number[][], color: string, width: number, dash?: number[]) => {
             if (pts.length < 2)
                 return;
             const path = new Path2D() as Path2D & { west: number; east: number };
@@ -136,48 +413,90 @@ interface Window {
             }
             c.restore();
         };
-        const dot = (x: any, y: any, color: any, label: any) => {
+        const badges: MeasurePoint[] = [];
+        const dot = (x: number, y: number, color: string, label: string, selected = false, road = false) => {
             for (const k of ks) {
-                const [sx, sy] = mv.toScreen(x + k * W, y);
+                const [sx, sy] = mv.toScreen(wrapMeasure(x) + k * W, y);
+                if (sx < 0 || sy < 0 || sx > mv.vw || sy > mv.vh) continue;
+                // 名字交给底图。徽标始终完整显示，挤在一起的点折叠成一个。
+                const r = label ? Math.max(selected ? 12 : 10, 3 + label.length * 3.6) : 5;
+                if (badges.some(([x0, y0]) => Math.hypot(sx - x0, sy - y0) < r + 8)) continue;
+                const free = (cx: number, cy: number) => cx >= r + 2 && cy >= r + 2 && cx <= mv.vw - r - 2 && cy <= mv.vh - r - 2 &&
+                    !(road && mv.hits?.some(({ box }: { box: number[] }) =>
+                        cx + r > box[0] && cx - r < box[2] && cy + r > box[1] && cy - r < box[3]));
+                let bx = sx, by = sy;
+                if (road && !free(sx, sy)) {
+                    search: for (const radius of [22, 34, 48]) for (let i = 0; i < 8; i++) {
+                        const dx = Math.round(Math.sin(i * Math.PI / 4) * radius);
+                        const dy = -Math.round(Math.cos(i * Math.PI / 4) * radius);
+                        if (!free(sx + dx, sy + dy) || badges.some(([x0, y0]) => Math.hypot(sx + dx - x0, sy + dy - y0) < 22))
+                            continue;
+                        bx += dx; by += dy;
+                        c.beginPath();
+                        c.moveTo(sx, sy);
+                        c.lineTo(bx, by);
+                        c.strokeStyle = color;
+                        c.lineWidth = 2;
+                        c.stroke();
+                        break search;
+                    }
+                }
+                const fits = free(bx, by);
+                badges.push([bx, by]);
                 c.beginPath();
-                c.arc(sx, sy, 6, 0, 7);
+                c.arc(bx, by, fits ? r : 4, 0, Math.PI * 2);
                 c.fillStyle = color;
                 c.fill();
-                c.lineWidth = 2;
+                c.lineWidth = selected ? 3 : 2;
                 c.strokeStyle = '#fff';
                 c.stroke();
-                if (label) {
+                if (label && fits) {
                     c.font = '600 12px sans-serif';
-                    c.textAlign = 'left';
+                    c.textAlign = 'center';
                     c.textBaseline = 'middle';
-                    c.lineWidth = 3;
-                    c.strokeStyle = '#fff';
-                    c.strokeText(label, sx + 10, sy);
-                    c.fillStyle = '#1f2933';
-                    c.fillText(label, sx + 10, sy);
+                    c.fillStyle = '#fff';
+                    c.fillText(label, bx, by + .5);
                 }
             }
         };
-        const routeOn = !(G.Timeline && G.Timeline.on); // 历史地图期间不画路线
+        if (surfacePin && surfacePin.world === d && mv === map && surfaceAvailable()) {
+            const {point, section} = surfacePin;
+            if (section && ['terrain', 'plates'].includes(appMain.topic())) {
+                line(section, '#15599e', 2);
+                dot(...section[0], '#15599e', 'A');
+                dot(...section[1], '#15599e', 'B');
+            } else dot(...point, '#15599e', '＋');
+        }
+        const routeOn = !hideCapturedPaths && !G.Timeline?.on && appMain.tool !== 'measure';
         if (routeOn && tools.routeRes && tools.routeRes.pts) {
             const a = tools.routeRes.pts, pts = [];
             for (let i = 0; i < a.length; i += 2)
                 pts.push([a[i], a[i + 1]]);
             line(pts, '#1a73e8', 3.5);
+            const part = appMain.tool === 'route' && tools.routeRes.segments?.[tools.segment];
+            if (part) line(pts.slice(part.start, part.end + 1), '#a62962', 6);
         }
         if (routeOn)
-            tools.route.forEach((p: any, i: any) => { if (!p)
-                return; const lastI = tools.route.length - 1; dot(p.x, p.y, i === 0 ? '#188038' : i === lastI ? '#d93025' : '#f29900', i === 0 ? '起点 ' + p.n : i === lastI ? '终点 ' + p.n : '途经 ' + p.n); });
-        if (tools.measure.length) {
-            const m = tools.measure;
-            let all: number[][] = [];
-            for (let i = 1; i < m.length; i++)
-                all = all.concat(gcPath(m[i - 1], m[i]));
-            if (all.length)
-                line(all, '#e8710a', 2.2, [7, 5]);
-            let acc = 0;
-            m.forEach((p: any, i: any) => { if (i)
-                acc += gc(m[i - 1], p); dot(p[0], p[1], '#e8710a', i ? Math.round(acc).toLocaleString() + ' km' : ''); });
+            tools.route.forEach((p: RoutePoint | null, i: number) => {
+                if (!p) return;
+                const last = i === tools.route.length - 1;
+                dot(p.x, p.y, i === 0 ? '#18643c' : last ? '#9b3743' : '#795621', i === 0 ? '起' : last ? '终' : String(i), false, true);
+            });
+        if (!hideCapturedPaths && measure.points.length && (appMain.tool === 'measure' || (!appMain.tool && !G.Timeline?.on && !hasRoute()))) {
+            measureTotal();
+            line(measureLegs.flatMap(leg => leg.path), '#c35208', 2.2, [7, 5]);
+            const editing = appMain.tool === 'measure' && !mv.exportFitScale;
+            if (editing && measure.mode === 'curve') {
+                for (const leg of measureLegs) line([leg.a, leg.control, leg.b], '#256484', 1.25, [3, 3]);
+                for (const leg of measureLegs) dot(...leg.control, '#256484', '◆');
+            }
+            if (editing && measureHover?.kind === 'insert') dot(...measureHover.point, '#18643c', '+');
+            const selected = editing ? (measureHover?.kind === 'point' ? measureHover.index : measure.selected) : -1;
+            if (selected >= 0 && measure.points[selected])
+                dot(...measure.points[selected], '#8b3613', String(selected + 1), true);
+            measure.points.forEach(([x, y], i) => {
+                if (i !== selected) dot(x, y, '#a6440b', editing ? String(i + 1) : '');
+            });
         }
         if (G.Inscribe)
             G.Inscribe.drawOverlay(c, mv, ks);
@@ -217,10 +536,22 @@ interface Window {
                 }
         }
     };
-    document.addEventListener('keydown', (e: any) => { if (e.key === 'Escape') {
-        if (appMain.tool)
-            setTool(appMain.tool);
-    } });
+    document.addEventListener('keydown', (e: KeyboardEvent) => {
+        if (e.isComposing || e.defaultPrevented) return;
+        if (e.key === 'Escape' && measureDrag) {
+            e.preventDefault();
+            cancelMeasureGesture();
+            updateToolCard();
+            map.draw();
+            return;
+        }
+        if (e.key === 'Escape') pauseMapInput();
+        if (appMain.tool === 'measure' && !measureDrag && e.ctrlKey && e.key.toLowerCase() === 'z' &&
+            !(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)) {
+            e.preventDefault();
+            measureAction('undo');
+        }
+    });
     // ---------- 悬浮信息 ----------
     // 悬浮信息显示哪些内容：默认跟随当前专题图，只显示该专题相关的几项；可在「悬浮信息」面板里按专题自定义（本机记住）
     const TIP_FIELDS = [
@@ -270,7 +601,7 @@ interface Window {
     catch (er: any) { /* */ } }
     // 每一项只在该处有意义时给出行；没有的就不显示
     function tipRows(p: any, d: any) {
-        const number=(n: any)=>Math.round(n).toLocaleString('zh-CN');
+        const number=(n: number)=>Math.round(n).toLocaleString('zh-CN');
         const F: any = {}, put = (k: any, ...r: any[]) => { if (r.length)
             (F[k] || (F[k] = [])).push(...r); };
         const nm = (kind: any, i: any, o: any) => appMain.nameOf ? appMain.nameOf(kind + ':' + i, o.name) : o.name;
@@ -298,7 +629,7 @@ interface Window {
             put('plate', ['构造来源', '依据导入地形生成的假想板块']);
         put('season', ['季节', SEASONS[appMain.season]], [p.land || p.lake ? '气温' : '海表气温', p.ts.toFixed(1) + ' °C'], ['降水', Math.round(p.ps) + ' mm/季']);
         put('wind', ['当地气压（估算）', p.pres.toFixed(0) + ' hPa'], ['环流参考气压', p.referencePressure.toFixed(0) + ' hPa'], ['风', windStr(p.wind)]);
-        const signed = (n: any) => (Math.abs(n) < 0.05 ? '0.0' : (n > 0 ? '+' : '−') + Math.abs(n).toFixed(1));
+        const signed = (n: number) => (Math.abs(n) < 0.05 ? '0.0' : (n > 0 ? '+' : '−') + Math.abs(n).toFixed(1));
         put('monsoon', ['季风分量（相对年均风）', signed(p.monsoon) + ' m/s' + (Math.abs(p.monsoon) < 0.05 ? '' : p.monsoon > 0 ? ' · 偏向陆地' : ' · 偏向海洋')]);
         if (!p.lake) {
           put('current', [p.land ? '洋流对陆地气温贡献' : '洋流海温异常', signed(p.currentHeat) + ' °C']);
@@ -307,6 +638,11 @@ interface Window {
             const direction = ['北', '东北', '东', '东南', '南', '西南', '西', '西北'][Math.round((towards + 360) / 45) % 8];
             put('current', ['表层洋流', '向' + direction + ' · ' + Math.hypot(...p.current).toFixed(2) + ' m/s']);
           }
+        }
+        if (!p.land || p.lake) {
+            const metrics: Record<string, [string,string]> = {soil:['soil','土类'], veg:['veg','植被覆盖'], agri:['agri','农业潜力'], habit:['hab','宜居度']};
+            const metric = metrics[appMain.topic()];
+            if (metric) put(metric[0], [metric[1], '水域不参与陆地评估']);
         }
         if (p.lake)
             return F;
@@ -329,8 +665,8 @@ interface Window {
                 ['本地产流（' + SEASONS[appMain.season] + '）', Math.round(c.seasonRunoff) + ' mm']);
         }
         put('biome', ['群系', p.biome < 255 ? d.biomeTypes[p.biome][0] : '—']);
-        if (p.veg >= 0)
-            put('veg', ['植被覆盖', Math.round(p.veg * 100) + '%']);
+        put('veg', ['植被覆盖', p.veg != null && p.veg >= 0 ? Math.round(p.veg * 100) + '%' : '无覆盖率记录']);
+        if (!p.soil || !G.Soil) put('soil', ['土壤', '无土类记录']);
         if (p.soil && G.Soil) {
             const t = G.Soil.TYPES[p.soil.type];
             put('soil', ['土壤', t[1]]);
@@ -355,8 +691,8 @@ interface Window {
         if (sprecip && cell) put('pann', ['本图四季合计', Math.round(total(cell.rain)) + ' mm']);
         put('tann', [stemp ? '原世界年均气温' : '年均气温', p.tann.toFixed(1) + ' °C']);
         put('pann', [sprecip ? '原世界年降水' : '年降水', Math.round(p.pann) + ' mm']);
-        put('agri', ['农业潜力', Math.round(p.agri * 100) + ' 分']);
-        put('hab', ['宜居度', Math.round(p.hab * 100) + ' 分']);
+        put('agri', ['农业潜力', Number.isFinite(p.agri) && p.agri >= 0 ? Math.round(p.agri * 100) + ' 分' : '无潜力评估']);
+        put('hab', ['宜居度', Number.isFinite(p.hab) && p.hab >= 0 ? Math.round(p.hab * 100) + ' 分' : '无宜居评估']);
         if (p.irrigation != null) put('flow', ['生长季缺水时河水可用度', Math.round(100 * p.irrigation) + '%']);
         if (p.flow > (G.Studio?.terrainPreview?.qth ?? d.qth) * 0.5)
             put('flow', ['全年估计流量', Math.round(p.flow).toLocaleString() + ' m³/s']);
@@ -424,8 +760,10 @@ interface Window {
                 for (const g of p.human.groups)
                     counts.set(g[field], (counts.get(g[field]) || 0) + g.population);
                 const nameOf = (id: any) => (field === 'culture' ? p.human.groups.find((g: any) => g.culture === id)?.cultureName : field === 'religion' ? p.human.groups.find((g: any) => g.religion === id)?.religionName : null) || defs[id]?.name || defs[id]?.label || (field === 'religion' ? '未归属宗教' : '早期文化');
-                if (total > 0)
-                    put(key, [label, [...counts].sort((a: any, b: any) => b[1] - a[1]).map(([id, n]: any) => `${nameOf(id)} ${(100 * n / total).toFixed(1)}%`).join('、')]);
+                if (total > 0) {
+                    const share = (n: number) => n < total * .0005 ? '<0.1%' : n < total && n >= total * .9995 ? '>99.9%' : (100 * n / total).toFixed(1) + '%';
+                    put(key, [label, [...counts].filter(([,n]) => n > 0).sort((a,b) => b[1] - a[1]).map(([id,n]) => `${nameOf(id)} ${share(n)}`).join('、')]);
+                }
             }
             const food = p.human.economy;
             if (food) {
@@ -472,19 +810,28 @@ interface Window {
         if (!box || box.hidden)
             return;
         const t = tipTopic(), on = tipFields(), custom = Array.isArray(tipCustom[t]);
-        const groups = [];
+        const groups: [string, [string, string][]][] = [];
+        const defaults = new Set<string>(tipDefaults(t));
+        const focused = document.activeElement;
+        const activeField = focused instanceof HTMLElement && box.contains(focused) ? focused.dataset['tf'] : undefined;
+        const activeToggle = focused instanceof HTMLElement && box.contains(focused) && focused.dataset['tp'];
         for (const [k, n, g] of tipList()) {
-            let gr: any = groups.find((x: any) => x[0] === g);
+            let gr = groups.find(x => x[0] === g);
             if (!gr)
                 groups.push(gr = [g, []]);
             gr[1].push([k, n]);
         }
-        box.innerHTML = `<div class="tp-head"><h4>悬浮信息</h4>${toggleMain('on', appMain.hover ? '开' : '关', appMain.hover, 'tp')}</div>
+        box.innerHTML = `<div class="tp-head"><h4 aria-live="polite">悬浮信息 · 已选 ${on.size} 项</h4>${toggleMain('on', appMain.hover ? '开' : '关', appMain.hover, 'tp')}<button class="x" data-tp="close" aria-label="关闭悬浮信息"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
       <div class="tp-topic"><span>当前${histTip() ? '图层' : '专题'} <b>${escMain(tipTopicName(t))}</b> · ${custom ? '已自定义' : histTip() ? '跟随图层默认' : '跟随专题默认'}</span>${custom ? '<button class="tp-reset" data-tp="reset">恢复默认</button>' : ''}</div>
-      <div class="tp-groups${appMain.hover ? '' : ' off'}">${groups.map(([g, list]: any) => `<div class="tp-group"><span class="tp-cap">${g}</span><div class="tp-chips">${list.map(([k, n]: any) => `<button class="tp-chip${on.has(k) ? ' on' : ''}${tipDefaults(t).includes(k) ? ' def' : ''}" data-tf="${k}">${n}</button>`).join('')}</div></div>`).join('')}</div>
-      <p class="note">${histTip() ? '历史地图的每个图层分别记住自己的选择；带圆点的是该图层默认显示的项目。想看人口、词条、粮食等细节，在这里点开对应的项目。' : '每张专题图分别记住自己的选择；带圆点的是该专题默认显示的项目。'}城市、要塞与遗迹仍显示各自的详情。</p>`;
+      <p class="tp-key">${appMain.hover ? '✓ 已选　● 默认推荐' : '已暂停显示，点选字段会重新开启'}</p>
+      <div class="tp-groups${appMain.hover ? '' : ' off'}">${groups.map(([g, list]) => `<div class="tp-group"><span class="tp-cap">${g}</span><div class="tp-chips">${list.map(([k, n]) => `<button class="tp-chip${on.has(k) ? ' on' : ''}${defaults.has(k) ? ' def' : ''}" data-tf="${k}" aria-pressed="${on.has(k)}"${defaults.has(k) ? ' aria-description="默认推荐"' : ''}>${n}</button>`).join('')}</div></div>`).join('')}</div>
+      <p class="note">${histTip() ? '每个历史图层' : '每张专题图'}分别记住选择。城市、要塞和遗迹单独显示详情。</p>`;
+        const toggle = box.querySelector('[data-tp=on]');
+        toggle?.setAttribute('aria-label', '显示悬浮信息');
+        if (activeField) box.querySelector('[data-tf="' + CSS.escape(activeField) + '"]')?.focus({ preventScroll: true });
+        else if (activeToggle) toggle?.focus({ preventScroll: true });
     }
-    function openTipPanel(show: any) {
+    function openTipPanel(show: boolean) {
         const box = mainDollar('tipPanel');
         box.hidden = !show;
         document.querySelector('[data-tool=hover]')!.classList.toggle('open', show);
@@ -493,6 +840,7 @@ interface Window {
     }
     mainDollar('tipPanel').addEventListener('click', (e: any) => {
         const t = tipTopic();
+        if (e.target.closest('[data-tp=close]')) return openTipPanel(false);
         if (e.target.closest('[data-tp=on]')) {
             appMain.hover = !appMain.hover;
             document.querySelector('[data-tool=hover]')!.classList.toggle('on', appMain.hover);
@@ -773,7 +1121,33 @@ interface Window {
         const from = (Math.atan2(-u, -v) / D2R + 360) % 360;
         return ['北', '东北', '东', '东南', '南', '西南', '西', '西北'][Math.round(from / 45) % 8] + '风 ' + sp.toFixed(1) + ' m/s';
     }
-    // ---------- 地图右键菜单：复制坐标全部信息 ----------
+    // ---------- 地图右键菜单：复制此地点报告 ----------
+    async function copyLocationMain(text: string, success: string): Promise<void> {
+        if (await G.CoordReport.copyText(text)) {
+            toastMain(success);
+            return;
+        }
+        const dialog = document.createElement('dialog');
+        dialog.className = 'place-copy';
+        dialog.setAttribute('aria-label', '手动复制地点资料');
+        const label = document.createElement('p');
+        label.textContent = '剪贴板不可用。已选中全文，按 Ctrl+C 复制。';
+        const area = document.createElement('textarea');
+        area.readOnly = true;
+        area.setAttribute('aria-label', '地点资料全文');
+        area.value = text;
+        const close = document.createElement('button');
+        close.className = 'btn ghost';
+        close.textContent = '关闭';
+        close.onclick = () => dialog.close();
+        dialog.append(label, area, close);
+        dialog.addEventListener('close', () => dialog.remove(), { once: true });
+        document.body.append(dialog);
+        dialog.showModal();
+        area.focus();
+        area.select();
+        area.scrollTop = 0;
+    }
     function probeLandmarkAt(sx: number, sy: number) {
         const d = appMain.data;
         if (!d) return null;
@@ -882,8 +1256,8 @@ interface Window {
             actions: [
                 {
                     id: 'copy-all',
-                    label: '复制该坐标全部信息',
-                    hint: '基本地理 · 季风洋流 · 降水与全年气温 · 生态 · 人文',
+                    label: '复制此地点报告',
+                    hint: '地理、气候、生态与人文。单国全史请到历史中的国家详情复制。',
                     onSelect: async () => {
                         try {
                             const m = await call('probe', {
@@ -950,8 +1324,10 @@ interface Window {
                                 history,
                                 magic
                             });
-                            const ok = await G.CoordReport.copyText(report);
-                            toastMain(ok ? `已复制坐标全部信息（${coordText}）` : '复制失败，请检查剪贴板权限');
+                            const source = appMain.isBuiltinEarth() ? '地球资料来源 · 实测底图含地形、板块、河流与湖泊，其他资料为推演结果。\n' : '';
+                            const date = d.stats?.endYear ? G.HistoryDate.label(d.stats.endYear) : '尚未推演历史';
+                            const when = '地表时点 · ' + date + (history ? ' · 历史对照 ' + history.yearLabel : '');
+                            await copyLocationMain(source + when + '\n' + report, `已复制地点报告（${coordText}）`);
                         } catch {
                             toastMain('读取该坐标信息失败');
                         }
@@ -962,8 +1338,7 @@ interface Window {
                     label: '仅复制经纬度坐标',
                     hint: coordText,
                     onSelect: async () => {
-                        const ok = await G.CoordReport.copyText(coordText);
-                        toastMain(ok ? `已复制坐标：${coordText}` : '复制失败，请检查剪贴板权限');
+                        await copyLocationMain(coordText, `已复制坐标：${coordText}`);
                     }
                 }
             ]
@@ -1014,29 +1389,47 @@ interface Window {
     async function saveWorld(silent = true, replacesKey?: string, earthArchive?: Blob, importedRecord?: Record<string, unknown>) {
         if (!appMain.data || !appMain.state)
             return;
+        const pack = importedRecord && packReceipts.get(importedRecord);
+        if (pack) {
+            // The worker sends ready before its commit response. Never persist an uncommitted import.
+            await pack.committed;
+            if (G.Config.encode(appMain.state) !== importedRecord?.['key']) throw new Error('导入目标已改变，未写入城图。');
+        }
         const key = G.Config.encode(appMain.state), list = loadSaved(), s = appMain.data.stats;
         const existing = importedRecord || recordOf(replacesKey || key, list);
         const rec: Record<string, unknown> = { key, engineVersion: VER, rulesVersion: G.HumanRules.VERSION, state: appMain.state, names: appMain.names, markers: G.Evidence ? G.Evidence.markers() : tools.markers, customLabels: appMain.customLabels || [], evidence: G.Evidence ? G.Evidence.snapshot() : existing?.evidence, people: appMain.people, name: appMain.names.world || existing?.name || s.worldName + '星', created: existing?.created || Date.now(), updated: Date.now(), ...(() => { const thumb = worldThumb(); return thumb ? { thumb, thumbV: PLANET_THUMB_V } : { thumb: existing?.thumb || '', thumbV: existing?.thumbV }; })(),
             summary: `${s.countries} 国 · ${s.provinces} 省 · ${s.settlements} 聚落 · ${fmtPopMain(s.population)}人 · ${appMain.data.W}×${appMain.data.H}`, ms: appMain.data.info.ms, ver: VER };
         if (appMain.isBuiltinEarth()) rec['builtin'] = true;
         const next = [rec, ...list.filter((w: { key?: string; engineVersion?: string; rulesVersion?: string | number }) => (w.key !== key && w.key !== replacesKey) || !currentRecord(w))];
-        appMain._lastSaveSucceeded = rec['builtin'] ? await G.WorldStore.saveEarth(rec, earthArchive).catch((error: Error) => { toastMain('地球存档保存失败：' + error.message, 9000); return false; }) : await storeSaved(next);
-        if (appMain._lastSaveSucceeded && worker) {
+        let stored: boolean = rec['builtin'] ? await G.WorldStore.saveEarth(rec, earthArchive).catch((error: Error) => { toastMain('地球存档保存失败：' + error.message, 9000); return false; }) : await storeSaved(next);
+        if (stored && worker) {
             try { await call('flushMeso', {}); }
             catch (error) {
-                appMain._lastSaveSucceeded = false;
+                stored = false;
                 toastMain('局部河床保存失败：' + String(error), 9000);
             }
         }
-        if (appMain._lastSaveSucceeded && G.WorldRepository) {
+        if (stored && G.WorldRepository) {
             try {
                 await G.WorldRepository.mirrorRecords(loadSaved(), 'save');
             } catch (e) { console.warn('世界保存镜像到统一仓库失败：', e); }
         }
-        if (appMain._lastSaveSucceeded && !silent)
+        if (stored && pack?.layouts.length) {
+            try {
+                const count = await G.WorldRepository.putCityLayouts(pack.layouts);
+                if (count !== pack.layouts.length) throw new Error('城图数量不完整。');
+            } catch (error: unknown) {
+                stored = false;
+                toastMain('世界已保存，城图导入未完成。请保留原数据包并重试保存。' + (error instanceof Error ? error.message : String(error)), 9000);
+            }
+        }
+        appMain._lastSaveSucceeded = stored;
+        if (stored && !silent)
             toastMain('已保存到“我的世界”');
         if (!mainDollar('savedPanel').hidden)
             renderSaved();
+        if (stored && importedRecord && pack)
+            void verifyImportedPack(importedRecord, stored);
         return rec;
     }
     // 关联的世界文件句柄（File System Access）：优先按记录版本键存在 IndexedDB，向后兼容旧 key，刷新页面后仍记得保存位置
@@ -1145,18 +1538,28 @@ interface Window {
                 toastMain(`已保存到你选的位置「${h.name}」（${APP_VER}）：${tail}之后“保存到世界文件”会直接更新这个文件。`, 7000);
                 return true;
             }
-            catch (e: any) {
-                if (e.name === 'AbortError')
-                    return false; // 用户取消
-                download(blob, safeName);
-                if (!(window as any).AndroidDownload)
-                    toastMain(`当前环境不允许选择保存位置（例如页面嵌在其他页面中），已下载到浏览器默认的下载文件夹；在新标签页打开本页即可自选位置。${tail}`, 8000);
-                return true;
+            catch (e: unknown) {
+                if (e instanceof Error && e.name === 'AbortError') {
+                    toastMain('已取消保存。');
+                    return false;
+                }
+                if (e instanceof Error && e.name === 'QuotaExceededError') {
+                    toastMain('保存失败。空间不足，请更换位置或释放空间。', 8000);
+                    return false;
+                }
+                if (e instanceof Error && (e.name === 'SecurityError' || e.name === 'NotSupportedError')) {
+                    download(blob, safeName);
+                    toastMain(`无法选择位置，已请求下载世界配方。${tail}`, 8000);
+                    return true;
+                }
+                toastMain('保存失败。' + (e instanceof Error && e.name === 'NotAllowedError'
+                    ? '未获准写入，请另选位置。' : e instanceof Error ? e.message : String(e)), 8000);
+                return false;
             }
         }
         download(blob, safeName);
-        if (!(window as any).AndroidDownload)
-            toastMain(`这个浏览器不支持自选保存位置，已下载到默认的下载文件夹（${APP_VER}）：${tail}`, 7000);
+        if (!G.AndroidDownload)
+            toastMain(`已请求下载世界配方（${APP_VER}）。${tail}`, 7000);
         return true;
     }
     function download(blob: Blob, name: string): void { const a = document.createElement('a'); const url = URL.createObjectURL(blob); a.href = url; a.download = `${safeWorldFileName(name)}.planet.zip`; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 120000); }
@@ -1194,6 +1597,7 @@ interface Window {
         cityLayoutCount: number;
         cityLayoutBytes: number;
         assetCount: number;
+        missingAssetCount: number;
         assetBytes: number;
         estimatedSnapshotBytes: number;
         estimatedTotalBytes: number;
@@ -1343,14 +1747,15 @@ interface Window {
         for (const c of cityLayouts) {
             try { cityLayoutBytes += JSON.stringify(c.record).length; } catch { /* 忽略估算误差 */ }
         }
-        let assetCount = 0;
+        let assetCount = 0, missingAssetCount = 0;
         let assetBytes = 0;
         for (const ref of collectStateAssetRefs(st)) {
             assetCount++;
             try {
                 const blob = await G.WorldAssets.get(ref.hash);
                 if (blob instanceof Blob) assetBytes += blob.size;
-            } catch { /* 实际打包时再强校验 */ }
+                else missingAssetCount++;
+            } catch { missingAssetCount++; }
         }
         const estimatedTotalBytes = workerEst.estimatedSnapshotBytes + photoBytes + assetBytes + Math.round(cityLayoutBytes * 0.35);
         return {
@@ -1370,6 +1775,7 @@ interface Window {
             cityLayoutCount: cityLayouts.length,
             cityLayoutBytes,
             assetCount,
+            missingAssetCount,
             assetBytes,
             estimatedSnapshotBytes: workerEst.estimatedSnapshotBytes,
             estimatedTotalBytes,
@@ -1433,29 +1839,44 @@ interface Window {
             campaignCount: 0, peopleCount: people.length, markerCount: overlays.markers.length, nameCount: Object.keys(names).length,
             customLabelCount: customLabels.length, evidenceItemCount: countEvidenceItems(evidence), photoCount: photos.length,
             photoBytes: photos.reduce((s, p) => s + p.blob.size, 0), missingPhotoError: null,
-            cityLayoutCount: cityLayouts.length, cityLayoutBytes: 0, assetCount: assets.length,
+            cityLayoutCount: cityLayouts.length, cityLayoutBytes: 0, assetCount: assets.length, missingAssetCount: 0,
             assetBytes: assets.reduce((s, a) => s + a.blob.size, 0), estimatedSnapshotBytes: 0, estimatedTotalBytes: res.blob!.size,
         }));
         return { blob: res.blob, suggestedName: `${safeWorldFileName(worldName)}.planet-pack.zip`, stats };
     };
-    appMain.saveWorldPackFile = async (blob: Blob, suggestedName: string): Promise<{ saved: boolean; cancelled?: boolean; fileName: string; picked: boolean }> => {
-        const fileName = suggestedName.endsWith('.zip') ? suggestedName : `${safeWorldFileName(suggestedName)}.planet-pack.zip`;
+    appMain.saveWorldPackFile = async (source: Blob | (() => Promise<Blob>), suggestedName: string): Promise<{ saved: boolean; cancelled?: boolean; fileName: string; picked: boolean }> => {
+        const fileName = typeof source !== 'function' && suggestedName.endsWith('.zip') ? suggestedName : `${safeWorldFileName(suggestedName)}.planet-pack.zip`;
+        const build = () => typeof source === 'function' ? source() : source;
         if (canPick() && typeof window.showSaveFilePicker === 'function') {
+            // 文件选择依赖当前点击的临时授权，必须早于耗时的快照生成。
+            let handle: Awaited<ReturnType<typeof window.showSaveFilePicker>>;
             try {
-                const h = await window.showSaveFilePicker({
+                handle = await window.showSaveFilePicker({
                     suggestedName: fileName,
                     types: [{ description: '星球推演完整世界数据包', accept: { 'application/zip': ['.zip'] } }],
                     id: 'planet-world-pack',
                 });
-                await writeHandle(h, blob);
-                return { saved: true, fileName: h.name || fileName, picked: true };
             } catch (e: unknown) {
                 if (e instanceof Error && e.name === 'AbortError') {
                     return { saved: false, cancelled: true, fileName, picked: false };
                 }
+                if (e instanceof Error && (e.name === 'NotAllowedError' || e.name === 'SecurityError'))
+                    throw new Error('未获准写入，请选择可写位置后重试。');
+                throw e;
+            }
+            const blob = await build();
+            try {
+                await writeHandle(handle, blob);
+                return { saved: true, fileName: handle.name || fileName, picked: true };
+            } catch (e: unknown) {
+                if (e instanceof Error && (e.name === 'NotAllowedError' || e.name === 'SecurityError'))
+                    throw new Error('未获准写入，请选择可写位置后重试。');
+                if (e instanceof Error && e.name === 'QuotaExceededError')
+                    throw new Error('保存空间不足，请释放空间或更换位置。');
+                throw e;
             }
         }
-        downloadFile(blob, fileName);
+        downloadFile(await build(), fileName);
         return { saved: true, fileName, picked: false };
     };
     // 各处显示“已关联的世界文件”
@@ -1491,6 +1912,181 @@ interface Window {
     function bindPersonToWorld(person: any, key: any) {
         return G.Life.validateRecord({ ...person, worldKey: key, request: person.request ? { ...person.request, worldKey: key } : person.request }, key);
     }
+    function recordSummaryMain(rec: RepoRecord): string {
+        const st = rec.state as { seed?: number } | undefined;
+        const when = Number(rec['updated'] || rec.created);
+        const date = when ? new Date(when).toLocaleString('zh-CN', { hour12: false }) : '时间未知';
+        return `「${String(rec['name'] || '世界')}」 · 种子 ${st?.seed ?? '未知'} · ${date} · 记录 ${formatOrphanBytesMain(new Blob([JSON.stringify(rec)]).size)}`;
+    }
+    function confirmWorldDeletion(list: RepoRecord[], target: RepoRecord): boolean {
+        const plan: RepoDeletionPlan | undefined = G.WorldRepository?.planDeletion(list, target, readDraftLinksMain());
+        const active = appMain.state && G.Config.encode(appMain.state) === target.key;
+        const assets = plan ? `将清理专属原图 ${plan.assetHashes.length} 项、照片 ${plan.photoIds.length} 项、草稿 ${plan.draftIds.length} 项，以及该世界的快照与城市布局。共享原图 ${plan.sharedAssetHashes.length} 项、共享照片 ${plan.sharedPhotoIds.length} 项会保留。`
+            : '删除世界记录，保留已导出的文件。';
+        return confirm(`删除${active ? '当前世界' : '本机世界'} ${recordSummaryMain(target)}？\n\n${assets}\n\n本机删除不可撤销。已导出的文件不会被删除，可重新导入。无引用数据需另行检查。`);
+    }
+    function reviewDialog(title: string, lines: string[]): HTMLDialogElement {
+        const dlg = document.createElement('dialog');
+        dlg.className = 'daylight-import save-review';
+        dlg.setAttribute('aria-label', title);
+        const heading = document.createElement('h2');
+        heading.textContent = title;
+        dlg.append(heading);
+        for (const line of lines) {
+            const paragraph = document.createElement('p');
+            paragraph.textContent = line;
+            dlg.append(paragraph);
+        }
+        dlg.addEventListener('close', () => dlg.remove(), { once: true });
+        document.body.append(dlg);
+        return dlg;
+    }
+    function reviewButton(label: string, primary = false): HTMLButtonElement {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = primary ? 'btn primary' : 'btn ghost';
+        button.textContent = label;
+        return button;
+    }
+    async function resolveWorldImport(file: File, key: string, name: string, seed: unknown, created: unknown): Promise<string | null> {
+        const records: RepoRecord[] = loadSaved();
+        const existing: RepoRecord | undefined = recordOf(key, records);
+        const matching = existing || records.find(r => r['name'] === name);
+        if (!matching || (matching.builtin && !matching['updated'])) return name;
+        const used = new Set(records.map(r => r['name']));
+        let copyName = name + '（副本）';
+        for (let i = 2; used.has(copyName); i++) copyName = name + '（副本 ' + i + '）';
+        const same = Boolean(existing);
+        const time = Number(created) || file.lastModified;
+        const dialog = reviewDialog(same ? '同一世界已存在' : '发现同名世界', [
+            '本机 · ' + recordSummaryMain(matching),
+            `导入 · 「${name}」 · 种子 ${seed} · ${new Date(time).toLocaleString('zh-CN', { hour12: false })} · 文件 ${formatOrphanBytesMain(file.size)}`,
+            same ? '相同设定与版本共用本机存档。可先下载原档配方副本，包含设定与标记。城图和快照请先从原世界导出完整包。替换本机记录后无法撤销。'
+                : `设定不同，将另存为「${copyName}」，保留原档。`
+        ]);
+        const actions = document.createElement('div');
+        const cancel = reviewButton('取消导入'), proceed = reviewButton(same ? '替换本机记录' : '另存副本', !same);
+        cancel.onclick = () => dialog.close();
+        actions.append(cancel);
+        if (same) {
+            const backup = reviewButton('下载原档配方副本', true);
+            backup.autofocus = true;
+            const result = document.createElement('p');
+            result.setAttribute('role', 'status');
+            dialog.append(result);
+            backup.onclick = async () => {
+                backup.disabled = proceed.disabled = true;
+                try {
+                    const data = await worldFile(matching, {});
+                    if (dialog.open) {
+                        download(data.blob, String(matching['name']) + '（副本）');
+                        result.textContent = '已请求下载。请核对副本后再决定是否替换。';
+                    }
+                } catch (err: unknown) {
+                    result.textContent = '备份失败。' + (err instanceof Error ? err.message : String(err));
+                } finally { backup.disabled = proceed.disabled = false; }
+            };
+            actions.append(backup);
+        } else proceed.autofocus = true;
+        proceed.onclick = () => {
+            if (!same || confirm(`确认用导入文件替换「${String(matching['name'])}」？原记录上的个人修改将被覆盖。`))
+                dialog.close('continue');
+        };
+        actions.append(proceed);
+        dialog.append(actions);
+        const revision: number | null = G.WorldStore.cleanupRevision();
+        dialog.showModal();
+        return new Promise(resolve => dialog.addEventListener('close', () => {
+            if (dialog.returnValue !== 'continue') return resolve(null);
+            if (revision === null || revision !== G.WorldStore.cleanupRevision()) {
+                toastMain('存档已变化，已取消导入。请重新选择文件。', 6000);
+                return resolve(null);
+            }
+            resolve(same ? name : copyName);
+        }, { once: true }));
+    }
+    function offerRetryMain(title: string, lines: string[], primary: string, cancel: string, replace?: (file: File) => void): Promise<boolean> {
+        return new Promise(resolve => {
+            const dlg = reviewDialog(title, lines);
+            const actions = document.createElement('div');
+            const exit = reviewButton(cancel), retry = reviewButton(primary, true);
+            exit.onclick = () => dlg.close();
+            retry.onclick = () => dlg.close('retry');
+            actions.append(exit);
+            if (replace) {
+                const other = reviewButton('换一个文件');
+                const file = document.createElement('input');
+                file.type = 'file';
+                file.accept = '.zip,application/zip';
+                file.hidden = true;
+                other.onclick = () => file.click();
+                file.onchange = () => {
+                    const next = file.files?.[0];
+                    if (!next) return;
+                    dlg.close('replace');
+                    replace(next);
+                };
+                actions.append(other, file);
+            }
+            actions.append(retry);
+            dlg.append(actions);
+            dlg.addEventListener('close', () => {
+                if (replace && !dlg.returnValue) cancelImportMain();
+                resolve(dlg.returnValue === 'retry');
+            }, { once: true });
+            dlg.showModal();
+        });
+    }
+    function reportImportFailureMain(file: File, error: unknown, handle?: unknown): void {
+        const message = error instanceof Error ? error.message : String(error);
+        void offerRetryMain('导入失败 · ' + file.name, [message,
+            '已保留本次选择和原存档。临时读取失败可直接重试，文件损坏请换用完整备份。'],
+            '重试此文件', '取消导入', next => void importWorld(next)).then(retry => {
+                if (retry) void importWorld(file, handle);
+            });
+    }
+    function cancelImportMain(): void { window.dispatchEvent(new Event('planet-import-cancel')); }
+    const receiptItems = [
+        ['peopleCount', '人物'], ['markerCount', '标记'], ['nameCount', '改名'], ['customLabelCount', '嵌字'],
+        ['evidenceItemCount', '标签'], ['photoCount', '照片'], ['cityLayoutCount', '城图'], ['assetCount', '原图与底稿']
+    ] as const;
+    type PackReceipt = Pick<PackEstimateInfo, (typeof receiptItems)[number][0]> & {
+        layouts: PackCityLayoutEntry[];
+        committed: Promise<unknown>;
+    };
+    const packReceipts = new WeakMap<Record<string, unknown>, PackReceipt>();
+    async function verifyImportedPack(imported: Record<string, unknown>, stored: boolean): Promise<void> {
+        const expected = packReceipts.get(imported);
+        if (!expected) return;
+        packReceipts.delete(imported);
+        const data = appMain.data, errors: string[] = [];
+        const lines = [`「${String(imported['name'])}」 · 快照 ${data.W} × ${data.H} · 免推演装载`];
+        if (!stored) errors.push('本机保存失败，请另存完整数据包。');
+        const rec = recordOf(imported['key']);
+        const versions = `引擎 ${imported['engineVersion']} · 规则 ${imported['rulesVersion']}`;
+        if (rec?.engineVersion === imported['engineVersion'] && rec?.rulesVersion === imported['rulesVersion'])
+            lines.push(versions + ' · 版本一致');
+        else errors.push(versions + ' · 未能确认本机存档版本。');
+        try {
+            const actual: PackEstimateInfo = await appMain.estimateWorldPack();
+            if (actual.missingAssetCount) errors.push(`${actual.missingAssetCount} 项原图或底稿无法读取。`);
+            if (actual.missingPhotoError) errors.push('照片无法读取。' + actual.missingPhotoError);
+            const counts = receiptItems.map(([key, label]) => {
+                const count = key === 'assetCount' ? actual.assetCount - actual.missingAssetCount : actual[key];
+                if (count !== expected[key]) errors.push(`${label}数量不一致。`);
+                return `${label} ${count}/${expected[key]}`;
+            });
+            lines.push('本机读取数 / 包内数', counts.slice(0, 4).join(' · '), counts.slice(4).join(' · '));
+        } catch (err: unknown) {
+            errors.push('无法完成逐项核对。' + (err instanceof Error ? err.message : String(err)));
+        }
+        if (appMain.data !== data) return;
+        const dialog = reviewDialog(errors.length ? '数据包有待核对的项目' : '数据包已载入并核对', [...lines, ...errors]);
+        const close = reviewButton('返回地图', true);
+        close.onclick = () => dialog.close();
+        dialog.append(close);
+        dialog.showModal();
+    }
     async function importWorldPack(fileObj: File): Promise<void> {
         if (pendingGeneration) {
             toastMain('当前世界仍在推演，请等待完成');
@@ -1509,6 +2105,7 @@ interface Window {
             G.Home.hide();
             mainDollar('libPage').hidden = true;
             pendingGeneration = importJob;
+            showTaskMain(fileObj.name || '世界数据包', null, '导入完整包');
             progMax = 0;
             funKey = 'restore';
             const actions = mainDollar('generationErrorActions');
@@ -1575,7 +2172,23 @@ interface Window {
                 rawPeople[i] = validated;
             }
 
-            onProgress({ stage: '数据包 · 写入原图、照片与城图布局', f: 0.8 });
+            const incoming = String(overlays?.names?.['world'] || decoded.record?.name || '导入的世界');
+            Object.assign(mainDollar('progress').dataset, { name: incoming, seed: String(st['seed'] ?? '') });
+            const worldName = await resolveWorldImport(fileObj, key, incoming, st['seed'], decoded.record?.created);
+            if (worldName === null) throw new DOMException('已取消导入', 'AbortError');
+            const layouts: PackCityLayoutEntry[] = [];
+            if (decoded.cityLayouts?.length) {
+                if (!G.WorldRepository?.putCityLayouts) throw new Error('无法访问城市布局库，未导入数据包。');
+                const worldId = G.WorldRepository.cityWorldIdForKey(key);
+                const ids = new Set<string>();
+                for (const { cityId, record } of decoded.cityLayouts) {
+                    if (!cityId || ids.has(cityId) || !record || typeof record !== 'object' || Array.isArray(record))
+                        throw new Error('数据包中存在无效或重复的城图布局。');
+                    ids.add(cityId);
+                    layouts.push({ worldId, cityId, record });
+                }
+            }
+            onProgress({ stage: '数据包 · 写入原图与照片，暂存城图布局', f: 0.8 });
             for (const asset of decoded.assets || []) {
                 if (asset && asset.blob instanceof Blob && typeof asset.hash === 'string') {
                     await G.WorldAssets.put(asset.blob, asset.hash);
@@ -1593,22 +2206,12 @@ interface Window {
                     await G.Evidence.importPhotos(photoMap, evidenceDoc);
                 }
             }
-            if (decoded.cityLayouts?.length && G.WorldRepository?.putCityLayouts) {
-                const cityWorldId = G.WorldRepository.cityWorldIdForKey(key);
-                const normalizedLayouts = decoded.cityLayouts.map(item => ({
-                    worldId: cityWorldId,
-                    cityId: item.cityId,
-                    record: item.record,
-                }));
-                await G.WorldRepository.putCityLayouts(normalizedLayouts);
-            }
-
             const earthReference = st['earthReference'] ? await G.BuiltinEarth.load() : undefined;
             const cfg = G.Config.toCfg(st) as Record<string, unknown>;
             const namesObj = overlays?.names && typeof overlays.names === 'object' && !Array.isArray(overlays.names)
                 ? overlays.names
                 : {};
-            const worldName = String(namesObj['world'] || decoded.record?.name || '导入的世界');
+            if (worldName !== incoming) namesObj['world'] = worldName;
             const importedRecord = {
                 key,
                 engineVersion: decoded.manifest.engineVersion,
@@ -1627,6 +2230,13 @@ interface Window {
                 ms: decoded.record?.ms ?? null,
                 ver: decoded.manifest.engineVersion,
             };
+            const counts = {
+                peopleCount: rawPeople.length, markerCount: overlays?.markers?.length || 0,
+                nameCount: Object.keys(namesObj).length, customLabelCount: overlays?.customLabels?.length || 0,
+                evidenceItemCount: countEvidenceItems(overlays?.evidence), photoCount: overlays?.photos?.length || 0,
+                cityLayoutCount: layouts.length, assetCount: decoded.assets?.length || 0
+            };
+            mainDollar('progress').dataset.name = worldName;
             importJob.state = st;
             importJob.cfg = cfg;
             importJob.earthGeography = earthReference;
@@ -1641,13 +2251,15 @@ interface Window {
             onProgress({ stage: '数据包 · 免推演装载世界', f: 0.9 });
             const tokenToCommit = stagedToken;
             stagedToken = 0;
-            await call('commitWorldPack', {
+            const committed: Promise<unknown> = call('commitWorldPack', {
                 token: tokenToCommit,
                 cfg,
                 earthReference,
                 earthCacheKey,
                 snapshotSignature,
             });
+            packReceipts.set(importedRecord, { ...counts, layouts, committed });
+            await committed;
         } catch (err: unknown) {
             if (stagedToken) {
                 call('discardWorldPack', { token: stagedToken }).catch(() => {});
@@ -1657,7 +2269,8 @@ interface Window {
             G.Home.setJob(null);
             mainDollar('progress').hidden = true;
             if (!appMain.data) G.Home.show();
-            toastMain('导入失败：' + (err instanceof Error ? err.message : String(err)), 9000);
+            if (err instanceof DOMException && err.name === 'AbortError') return cancelImportMain();
+            reportImportFailureMain(fileObj, err);
         }
     }
     async function importWorld(fileObj: any, handle?: any) {
@@ -1693,7 +2306,10 @@ interface Window {
                 await generate(stateOf(earth), { name: earth.name }, undefined, { earthReference: f.earthReference, earthArchive: fileObj });
                 return;
             }
-            const st = f.state, key = G.Config.encode(st), name = f.name || '导入的世界';
+            const st = f.state, key = G.Config.encode(st), incoming = f.names?.world || f.name || '导入的世界';
+            const name = await resolveWorldImport(fileObj, key, incoming, st.seed, f.created);
+            if (name === null) return cancelImportMain();
+            if (name !== incoming) f.names = { ...f.names, world: name };
             const terrainRaster = st.terrainInput && !st.creation ? await G.MapImport.prepare(st.terrainInput) : undefined;
             if (G.Evidence && f.evidencePhotos && typeof f.evidencePhotos === 'object' && !Array.isArray(f.evidencePhotos)) {
                 await G.Evidence.importPhotos(f.evidencePhotos, f.evidence);
@@ -1706,8 +2322,8 @@ interface Window {
             G.Wizard.close();
             await generate(st, { name, ms: f.ms, upgradedFrom: f.upgradedFrom }, terrainRaster, options);
         }
-        catch (e: any) {
-            toastMain('导入失败：' + e.message, 8000);
+        catch (e: unknown) {
+            reportImportFailureMain(fileObj, e, handle);
         }
     }
     function readDraftLinksMain(): Record<string, string> {
@@ -1740,7 +2356,7 @@ interface Window {
     async function scanOrphansQuietly(): Promise<OrphanSummaryMain | null> {
         if (!G.WorldRepository?.scanOrphans) return null;
         try {
-            const report: OrphanSummaryMain = await G.WorldRepository.scanOrphans(loadSaved(), readDraftLinksMain());
+            const report: OrphanSummaryMain = await G.WorldRepository.scanOrphans(cleanupRecords(), readDraftLinksMain(), { protectDrafts: true });
             lastOrphanReportMain = report;
             if (report.totalCount > 0) {
                 console.info(`[WorldRepository] 启动静默扫描：发现 ${report.totalCount} 项无引用数据（原图 ${report.contents.length}、照片 ${report.photos.length}、草稿 ${report.drafts.length}，预计可回收 ${formatOrphanBytesMain(report.totalBytes)}），未自动删除。`);
@@ -1755,40 +2371,60 @@ interface Window {
             return null;
         }
     }
-    async function cleanupOrphansMain(): Promise<void> {
-        if (!G.WorldRepository?.scanOrphans || !G.WorldRepository?.purgeOrphans) {
-            toastMain('当前环境未启用统一世界仓库清理功能');
-            return;
-        }
-        try {
-            const preview: OrphanSummaryMain = await G.WorldRepository.scanOrphans(loadSaved(), readDraftLinksMain());
-            lastOrphanReportMain = preview;
-            G.Home?.setOrphanSummary?.(preview);
-            if (!preview.totalCount) {
-                toastMain('当前没有可清理的无引用数据（所有原图、照片与草稿均被现存世界引用）', 4500);
-                if (!mainDollar('savedPanel').hidden) renderSaved();
-                return;
-            }
-            const detail = [
-                preview.contents.length ? `无引用原图 ${preview.contents.length} 项` : '',
-                preview.photos.length ? `无引用照片 ${preview.photos.length} 项` : '',
-                preview.drafts.length ? `无引用草稿 ${preview.drafts.length} 项` : ''
-            ].filter(Boolean).join('、');
-            const ok = confirm(`检测到 ${preview.totalCount} 项无引用数据（${detail}），预计可释放约 ${formatOrphanBytesMain(preview.totalBytes)}。\n\n确认立即清理吗？清理前会按当前全部现存世界再次复核引用，共享资源不会被删除。`);
-            if (!ok) return;
-            // 删除前按当前全部现存世界重新读取并交由 purgeOrphans 再次复核引用。
-            const purged = await G.WorldRepository.purgeOrphans(loadSaved(), readDraftLinksMain());
-            const after: OrphanSummaryMain = await G.WorldRepository.scanOrphans(loadSaved(), readDraftLinksMain());
-            lastOrphanReportMain = after;
-            G.Home?.setOrphanSummary?.(after);
+    type CleanupInfoMain = { message: string; count: number };
+    function cleanupRecords(): RepoRecord[] {
+        const records: RepoRecord[] = [...loadSaved()];
+        if (appMain.data && appMain.state) records.push({ state: appMain.state, evidence: G.Evidence?.snapshot?.() });
+        return records;
+    }
+    let cleanupPreview: { revision: number; report: OrphanSummaryMain } | null = null;
+    async function reviewOrphansMain(apply: boolean): Promise<CleanupInfoMain> {
+        if (!G.WorldRepository?.scanOrphans || !G.WorldRepository?.purgeOrphans)
+            throw new Error('当前环境无法检查无引用数据。');
+        const revision: number | null = G.WorldStore.cleanupRevision();
+        const check = () => {
+            if (pendingGeneration || revision === null || revision !== G.WorldStore.cleanupRevision())
+                throw new Error('世界正在保存或存档已变化，清理暂停。请稍后重新检查。');
+        };
+        const scan = (): Promise<OrphanSummaryMain> => G.WorldRepository.scanOrphans(cleanupRecords(), readDraftLinksMain(), { protectDrafts: true });
+        const update = (report: OrphanSummaryMain) => {
+            lastOrphanReportMain = report;
+            G.Home?.setOrphanSummary?.(report);
             if (!mainDollar('savedPanel').hidden) renderSaved();
-            if (purged.totalCount > 0) {
-                toastMain(`已清理 ${purged.totalCount} 项无引用数据，释放约 ${formatOrphanBytesMain(purged.freedBytes)}`, 5000);
-            } else {
-                toastMain('复核后已无需要清理的数据（均被现存世界引用）', 4500);
-            }
+        };
+        check();
+        if (!apply) {
+            cleanupPreview = null;
+            const report = await scan();
+            check();
+            update(report);
+            if (report.totalCount && revision !== null) cleanupPreview = { revision, report };
+            const summary = report.totalCount
+                ? `未引用原图 ${report.contents.length} 项、照片 ${report.photos.length} 项，预计释放 ${formatOrphanBytesMain(report.totalBytes)}。确认后将重新核对引用，删除后不可撤销。`
+                : '没有可清理的无引用原图或照片。';
+            return { count: report.totalCount, message: summary + ' 已排除当前地图、所有已存世界引用的资源和创作草稿。' };
+        }
+        const preview = cleanupPreview;
+        cleanupPreview = null;
+        if (!preview || preview.revision !== revision) throw new Error('存档有变化，请重新检查后再清理。');
+        return G.WorldStore.withCleanupLock(async (): Promise<CleanupInfoMain> => {
+            check();
+            await G.WorldRepository.purgeOrphans(cleanupRecords(), readDraftLinksMain(), { protectDrafts: true, preview: preview.report, check });
+            check();
+            const after = await scan();
+            update(after);
+            if (after.totalCount) return { count: 0, message: `复核时仍有 ${after.totalCount} 项无引用数据，请重新检查。` };
+            return { count: 0, message: `已清理 ${preview.report.totalCount} 项，预计释放 ${formatOrphanBytesMain(preview.report.totalBytes)}。已复核，无剩余项目。` };
+        });
+    }
+    appMain.reviewOrphans = reviewOrphansMain;
+    async function cleanupOrphansMain(): Promise<void> {
+        try {
+            const preview = await reviewOrphansMain(false);
+            if (!preview.count) return toastMain(preview.message, 5000);
+            if (confirm(preview.message + '\n\n确认清理？')) toastMain((await reviewOrphansMain(true)).message, 6000);
         } catch (err: unknown) {
-            toastMain('清理无引用数据失败：' + (err instanceof Error ? err.message : String(err)), 7000);
+            toastMain('清理暂停。' + (err instanceof Error ? err.message : String(err)), 7000);
         }
     }
     function renderSaved() {
@@ -1856,7 +2492,7 @@ interface Window {
             exportWorld(w);
         if (b.dataset['saveas'] !== undefined)
             exportWorld(w, 'saveAs');
-        if (!w.builtin && b.dataset['delete'] !== undefined && confirm(`删除「${w.name}」？该世界关联的原图、草稿、照片和城市布局也会一并清理，共享资源会保留。`)) {
+        if (!w.builtin && b.dataset['delete'] !== undefined && confirmWorldDeletion(list, w)) {
             const nextList = list.filter((_: any, k: any) => k !== i);
             const ok = await storeSaved(nextList);
             if (ok) {
@@ -2109,9 +2745,10 @@ interface Window {
                 return false; generate(stateOf(w), { name: w.name, ms: w.ms }); return true; },
             recreate: (w: any) => { if (!checkWorld(w))
                 return false; const st = freshRules(stateOf(w)); st.seed = (Math.random() * 1e9) | 0; delete st.rolls; delete st.soloRolls; generate(st); return true; },
-            deleteWorld: async (w: any) => {
+            deleteWorld: async (w: RepoRecord) => {
                 if (w.builtin) return false;
                 const all = loadSaved();
+                if (!confirmWorldDeletion(all, w)) return false;
                 const nextList = all.filter((x: any) => !(x.key === w.key && x.engineVersion === w.engineVersion && (w.rulesVersion === undefined || x.rulesVersion === w.rulesVersion)));
                 const ok = await storeSaved(nextList);
                 if (!ok) return false;

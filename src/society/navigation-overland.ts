@@ -58,6 +58,7 @@ interface OverlandRouteOptions {
     maxKmPerDay: number;
     maxDays?: number;
     cellPen?: OverlandCellPenalty | null;
+    distanceOnly?: boolean;
 }
 
 (function (root: unknown) {
@@ -406,7 +407,7 @@ interface OverlandRouteOptions {
             const rise = elev[b] - elev[a], grade = km > 0 ? Math.abs(rise) / (km * 1000) : 0;
             return { km, climb: Math.max(0, rise), descent: Math.max(0, -rise), grade, terrainFactor: (ground(a) + ground(b)) * .5 * (1 + Math.min(6, 12 * grade)) };
         }
-        function route({ from, to, segmentCost, maxKmPerDay, maxDays = Infinity, cellPen = null }: OverlandRouteOptions) {
+        function route({ from, to, segmentCost, maxKmPerDay, maxDays = Infinity, cellPen = null, distanceOnly = false }: OverlandRouteOptions) {
             // cellPen(i)≥1：领土偏好（他国领土加倍计价，只影响选路，不改实际天数）
             const pen = cellPen || (() => 1), penMax = cellPen ? (cellPen.max || 40) : 1, bound = maxDays * penMax;
             const a = point(from), b = point(to);
@@ -429,19 +430,23 @@ interface OverlandRouteOptions {
                     return null;
                 if (!km)
                     return { pts: Float32Array.from([from.x, from.y]), pointDays: Float64Array.of(0), km: 0, days: 0, cost: 0 };
-                return { pts: Float32Array.from([from.x, from.y, from.x + delta(b.x - a.x), to.y]), pointDays: Float64Array.of(0, days), km, days, cost: days * pen(b.i) };
+                return { pts: Float32Array.from([from.x, from.y, from.x + delta(b.x - a.x), to.y]), pointDays: Float64Array.of(0, days), km, days, cost: distanceOnly ? km : days * pen(b.i) };
             }
             if (!dryLine(a, cA) || !dryLine(cB, b))
                 return null;
             const startKm = distance(a, cA), endKm = distance(cB, b), startDays = stepTime(a.i, a.i, startKm), endDays = stepTime(b.i, b.i, endKm);
             if (!Number.isFinite(startDays + endDays))
                 return null;
-            const heuristic = (i: number) => distance(center(i), cB) / maxKmPerDay + endDays;
+            // 仅地图手工查询用里程作权重，仍由原速度模型排除陡坡并回填实际用时。
+            const stepCost = distanceOnly ? (i: number, j: number, km: number) =>
+                Number.isFinite(stepTime(i, j, km)) ? km : Infinity : stepTime;
+            const heuristic = distanceOnly ? (i: number) => distance(center(i), cB) + endKm
+                : (i: number) => distance(center(i), cB) / maxKmPerDay + endDays;
             if (startDays + heuristic(a.i) > bound)
                 return null;
             workspace();
             const heap = new G.Hydro.Heap(1024);
-            dist![a.i] = startDays;
+            dist![a.i] = distanceOnly ? startKm : startDays;
             pred![a.i] = -1;
             seen![a.i] = epoch;
             heap.push(a.i, startDays + heuristic(a.i));
@@ -468,7 +473,7 @@ interface OverlandRouteOptions {
                     if (!clearEdge(i, k, j))
                         continue;
                     const km = DY[k] ? (DX[k] ? diagonal![Math.min(y, yy)] : northSouth) : east![y];
-                    const days = stepTime(i, j, km), next = dist![i] + days * pen(j);
+                    const days = stepCost(i, j, km), next = dist![i] + days * pen(j);
                     if (!Number.isFinite(next) || (seen![j] === epoch && next >= dist![j]))
                         continue;
                     const estimate = next + heuristic(j);
@@ -507,7 +512,7 @@ interface OverlandRouteOptions {
             append(b, b.i, b.i);
             if (days > maxDays)
                 return null;
-            return { pts: Float32Array.from(pts), pointDays: Float64Array.from(pointDays), km, days, cost };
+            return { pts: Float32Array.from(pts), pointDays: Float64Array.from(pointDays), km, days, cost: distanceOnly ? km : cost };
         }
         return { route, dryLine, dryLineBoth, clearStep };
     }

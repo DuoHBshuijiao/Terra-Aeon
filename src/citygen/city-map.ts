@@ -17,6 +17,9 @@ interface CityMapCreateOptions {
     loadCity: (place: any, options: unknown) => Promise<any>;
     names?: { applyLabels: (container: Element) => void };
 }
+interface CityMapReview {
+    (previous: { cityId: string; seed: number } | null): Promise<boolean>;
+}
 (() => {
     'use strict';
     const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -74,7 +77,7 @@ interface CityMapCreateOptions {
         if (!workerFailed && typeof Worker === 'function') {
             try {
                 if (!worker) {
-                    worker = new Worker(new URL('assets/city-worker.js?build=1711r87', document.baseURI));
+                    worker = new Worker(new URL('assets/city-worker.js?build=1711r91', document.baseURI));
                     worker.onmessage = event => {
                         if (!event.data || typeof event.data !== 'object') return;
                         workerCrashCount = 0;
@@ -431,7 +434,7 @@ interface CityMapCreateOptions {
             definitions.append(woodMask);
             const woods = svg('g', { class: 'city-local-woodland', mask: 'url(#city-woodland-clearance)' });
             woods.append(svg('path', { d: (site.woodland || []).map((points: CityMapPt[]) => localPath(points) + 'Z').join(' '), fill: palette.woodland, opacity: .72 }));
-            const crowns = cityPlan.trees.map((tree: any, index: number) => {
+            const crowns = cityPlan.trees.map((tree: { radiusMetres: number; point: CityMapPt }, index: number) => {
                 const rx = tree.radiusMetres / 1000 / metric.column, ry = tree.radiusMetres / 1000 / metric.row, p = tree.point;
                 return Array.from({ length: 12 }, (_, i) => {
                     const angle = i * Math.PI / 6, radius = .83 + .15 * Math.sin(i * 2.7 + index * 1.9);
@@ -1056,7 +1059,9 @@ interface CityMapCreateOptions {
             if (recipe)
                 updateCamera();
         }
-        async function open(place: any, { regenerate = false, keepSeed = false, resetCamera = false, forceReload = false }: { regenerate?: boolean; keepSeed?: boolean; resetCamera?: boolean; forceReload?: boolean } = {}) {
+        async function open(place: any, { regenerate = false, keepSeed = false, resetCamera = false, forceReload = false, review }: {
+            regenerate?: boolean; keepSeed?: boolean; resetCamera?: boolean; forceReload?: boolean; review?: CityMapReview;
+        } = {}) {
             if (!place || place.kind !== 'city') {
                 clear();
                 return null;
@@ -1098,8 +1103,13 @@ interface CityMapCreateOptions {
                     if (current !== request)
                         return null;
                     generatedCount++;
-                    layout = await layouts.write({ schema: WorldAtlasCityLayouts.schema, worldId, gridDigest, cityId: place.sourceId,
-                        generatorId: WorldAtlasCitySite.generatorId, revision: 1, layoutRevision: crypto.randomUUID(), seed: nextSeed, grid: payload.grid, recipe: generated, cityPlan }, { expectedRevision: layout?.revision ?? null, signal, isCurrent: () => current === request });
+                    const draft = { schema: WorldAtlasCityLayouts.schema, worldId, gridDigest, cityId: place.sourceId,
+                        generatorId: WorldAtlasCitySite.generatorId, revision: 1, layoutRevision: crypto.randomUUID(), seed: nextSeed, grid: payload.grid, recipe: generated, cityPlan };
+                    if (review) {
+                        drawLayout(draft, reuseCamera);
+                        if (!await review(layout) || current !== request) return null;
+                    }
+                    layout = await layouts.write(draft, { expectedRevision: layout?.revision ?? null, signal, isCurrent: () => current === request });
                     if (current !== request)
                         return null;
                 }
@@ -1151,7 +1161,8 @@ interface CityMapCreateOptions {
                 return null;
             }
         }
-        async function importSnapshot(snapshot: any, place: any = selected, { replace = false }: { replace?: boolean } = {}): Promise<any> {
+        async function importSnapshot(snapshot: object, place: any = selected,
+            { replace = false, review }: { replace?: boolean; review?: CityMapReview } = {}) {
             request++;
             controller?.abort();
             controller = new AbortController();
@@ -1159,28 +1170,32 @@ interface CityMapCreateOptions {
             loading = true;
             refreshUpdateButton();
             try {
-                const value = structuredClone(snapshot);
-                layouts.validate(value);
+                const value = layouts.validate(structuredClone(snapshot));
                 place ||= { id: 'city:' + value.cityId, sourceId: value.cityId, kind: 'city', name: value.recipe.name };
                 if (place.kind !== 'city' || place.sourceId !== value.cityId)
                     throw new Error('导入布局与所选城市不一致');
                 const previous = await layouts.read(value.cityId);
                 if (current !== request)
                     return null;
-                if (previous && !replace)
+                if (previous && !replace && !review)
                     throw new Error('该城市已有保存布局，请明确选择替换后再导入');
+                if (review) {
+                    selected = place;
+                    drawLayout(value);
+                    if (!await review(previous) || current !== request) return null;
+                }
                 const stored = await layouts.write(value, { expectedRevision: previous?.revision ?? null, signal, isCurrent: () => current === request });
                 if (current !== request)
                     return null;
                 selected = place;
                 return drawLayout(stored);
             }
-            catch (error: any) {
+            catch (error) {
                 if (signal.aborted || current !== request)
                     return null;
                 loading = false;
                 refreshUpdateButton();
-                notify('城市布局导入失败：' + error.message);
+                notify('城市布局导入失败：' + (error instanceof Error ? error.message : String(error)));
                 throw error;
             }
         }

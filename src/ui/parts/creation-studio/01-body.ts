@@ -57,7 +57,7 @@
         return bytes; const s = new Blob([bytes]).stream().pipeThrough(new CompressionStream('gzip')); return new Uint8Array(await new Response(s).arrayBuffer()); }
     function gzipDraft(doc: { [key: string]: unknown }): Promise<{ bytes: Uint8Array<ArrayBuffer>; land: number }> {
         return new Promise((resolve, reject) => {
-            const worker = new Worker('app/creation-save-worker.js?build=1711r87');
+            const worker = new Worker('app/creation-save-worker.js?build=1711r91');
             const done = <T>(fn: (v: T) => void, value: T) => { worker.terminate(); fn(value); };
             worker.onmessage = e => e.data?.error ? done(reject, new Error(e.data.error)) : done(resolve, { bytes: new Uint8Array(e.data.bytes), land: e.data.land });
             worker.onerror = e => done(reject, new Error(e.message || '草稿压缩失败'));
@@ -419,7 +419,7 @@
         const shoreAt = G.Noise.drawnShoreSampler(W, H, signedBed,
             (x: number, y: number) => cellDepth(y * W + x, raw(x, y)) >= 0);
         let lastX = -1, lastY = -1, possible = false, marine = false;
-        const sample: any = (x: any, y: any, tx: any, ty: any) => {
+        const sample: any = (x: number, y: number, tx: number, ty: number) => {
             sample.shore = 1;
             sample.level = 0;
             if (x !== lastX || y !== lastY) {
@@ -655,11 +655,18 @@
         ui = {};
         ui.cv = mk('canvas', 'edOverlay', 'ed-overlay');
         stage.appendChild(ui.cv);
+        window.addEventListener('blur', () => {
+            if (!on || !panning) return;
+            panning = null;
+            ptrs.clear();
+            ui.cv.style.cursor = S.tool === 'pan' ? 'grab' : '';
+            draw(true);
+        });
         ui.toggle = mk('button', 'edToggle', 'card ed-toggle', `<svg viewBox="0 0 24 24"><path d="M4 20l4-1 11-11-3-3L5 16z"/><path d="M14 6l3 3"/></svg><span>编辑世界</span>`);
         ui.toggle.title = '用画笔直接在地图上改地形、国家、文化、城市与道路';
         ui.strip = mk('nav', 'edStrip', 'card ed-strip');
-        ui.panel = mk('section', 'edPanel', 'card ed-panel', `<header class="ed-phead"><input class="st-name" id="stName" maxlength="40" aria-label="世界名称"><button class="st-icon" data-act="togglePanel" title="收起详情">›</button></header><div class="st-save" id="stSave"></div><div class="ed-pbody" id="stPanel"></div>`);
-        ui.tab = mk('button', 'edTab', 'card ed-tab', '详情');
+        ui.panel = mk('section', 'edPanel', 'card ed-panel', `<header class="ed-phead"><input class="st-name" id="stName" maxlength="40" aria-label="世界名称"><button class="st-icon" data-act="togglePanel" aria-controls="edPanel" title="收起详情">收起</button></header><div class="st-save" id="stSave" role="status"></div><div class="ed-pbody" id="stPanel"></div>`);
+        ui.tab = mk('button', 'edTab', 'card ed-tab', '展开详情');
         ui.tab.dataset.act = 'togglePanel';
         ui.bar = mk('div', 'edBar', 'card ed-bar');
         ui.hint = mk('div', 'stHint', 'st-hint ed-hint');
@@ -775,11 +782,17 @@
             app.map.draw();
         }
         resize();
-        if (!S.follow)
-            fitView();
         if (S.doc.terrain.some((z: number) => z > 0) && (!S.follow || S.pending))
             scheduleLakePreview(S);
         renderAll();
+        if (!S.follow) {
+            fitView();
+            // 外层切换至编辑工作区后，面板和笔盒才取得最终尺寸。
+            const session = S, initial = S.view;
+            requestAnimationFrame(() => requestAnimationFrame(() => {
+                if (on && S === session && S.view === initial && !ptrs.size && !S.undo.length) fitView();
+            }));
+        }
         saveBadge();
     }
     function close() {
@@ -906,6 +919,7 @@
     }
     function setStep(id: any, fromMap?: any, labelTool = 'pick') {
         if (S.follow && app.isBuiltinEarth() && GEO_STEPS.includes(id)) { toast('地球的实测地形和河湖已固定'); return; }
+        if (id !== 'people' || S.sub !== 'culture') S.returnToLanguage = false;
         if (!GEO_STEPS.includes(id)) {
             ensureAnalysis();
             updateHumanLand();
@@ -974,6 +988,8 @@
         app.map.setSurfaceMaskEnabled(!!follow() && !S.ro && C.LABELS.includes(curLayer())); renderSteps(); renderTools(); renderPanel(); renderLegend(); ui.panel.hidden = !S.panelOpen; ui.tab.hidden = S.panelOpen; S.labelDirty = true; draw(); }
     // ---------- 底部画笔栏 ----------
     function renderTools() {
+        delete ui.hint.dataset.sample;
+        ui.cv.style.cursor = S.space || S.tool === 'pan' ? 'grab' : '';
         const tl = toolsOf(S.step).filter((t: any) => t[0] !== 'pan' || matchMedia('(pointer: coarse)').matches), b = brush(), isBrush = BRUSH_TOOLS.includes(S.tool), terrainish = ['outline', 'terrain', 'water'].includes(S.step);
         if (S.ro) {
             ui.bar.innerHTML = `<div class="ed-left"><div class="ed-note">「${esc(S.ro)}」是推演结果，不能直接画。切到可以改的图：</div><div class="ed-tools">${STRIP.filter((it: any) => !it.sep && !['check', 'history'].includes(it.id) && !(S.follow && app.isBuiltinEarth() && it.id === 'terrain')).map((it: any) => `<button class="st-tool" data-strip="${it.id}" title="${it.d}"><svg viewBox="0 0 24 24"><path d="${it.icon}"/></svg><span>${it.t}</span></button>`).join('')}</div></div><div class="ed-acts">${actButtons()}</div>`;
@@ -981,7 +997,7 @@
             return;
         }
         const selected = ['country', 'province', 'people'].includes(S.step) ? C.entity(doc(), curLayer(), S.sel[curLayer()]) : null;
-        const toolName = (k: any, t: any) => k === 'paint' ? '涂抹' : k === 'lasso' ? '圈地' : k === 'erase' ? '擦除所选' : t;
+        const toolName = (k: string, t: string) => k === 'paint' ? '涂抹' : k === 'lasso' ? '圈地' : k === 'erase' ? '擦除所选' : t;
         const tools = tl.length ? `<div class="ed-tools">${tl.map(([k, t, d]: any) => `<button class="st-tool${S.tool === k ? ' on' : ''}" data-tool="${k}" ${needsSelection(k) && !selected ? 'disabled' : ''} title="${needsSelection(k) && !selected ? '请先选择或新建对象' : toolName(k, t)}"><svg viewBox="0 0 24 24"><path d="${d}"/></svg><span>${toolName(k, t)}</span></button>`).join('')}</div>${selected && S.tool !== 'pick' ? `<span class="ed-target">${S.tool === 'erase' ? '只擦除' : '目标'}：${esc(selected.name)}</span>` : ''}`
             : `<div class="ed-note">${S.step === 'check' ? '在右侧查看检查结果，一键补全空白' : '在右侧生成历史，或打开以前的版本'}</div>`;
         // 地理三步的笔刷可以细到 0.25：海陆笔小于 1 时直接画在地图原分辨率上（细笔），地势笔最细约一格
@@ -1004,6 +1020,32 @@
         const palHead = `<button class="ed-pal-head" data-pal="1" aria-expanded="${!S.palClosed}" title="${S.palClosed ? '展开画笔窗' : '收起画笔窗'}"><span class="ed-pal-no">${stepNo}</span>${curTool ? `<svg viewBox="0 0 24 24"><path d="${curTool[2]}"/></svg>` : ''}<b>${curTool ? esc(toolName(curTool[0], curTool[1])) : esc(stepInfo ? stepInfo.t : '')}</b>${isBrush ? `<em>${fineLine ? '细笔 ' : ''}${b.size}</em>` : ''}<i aria-hidden="true"></i></button>`;
         ui.bar.innerHTML = `<div class="ed-left ed-palette${S.palClosed ? ' closed' : ''}">${palHead}<div class="ed-pal-body"><header class="ed-pal-cap"><span>${esc(stepInfo ? stepInfo.t : '')}</span><small>${tl.length ? tl.length + ' 支笔' : '拖动平移'}</small></header>${roadActions}${S.step === 'water' ? riverActionsHtml() : ''}${tools}${fillMode}${coastLock}${sliders}${newRoadGrade}</div></div><div class="ed-acts"><button class="st-icon" data-act="undo" title="撤销（Ctrl+Z）">↶</button><button class="st-icon" data-act="redo" title="重做（Ctrl+Y）">↷</button>${prev}
       ${actButtons()}</div>`;
+        const examples: Record<string, string> = {
+            sea: '海岸细笔 · 直径小于 2 格可刻海峡，算法介入控制岸线起伏。',
+            eraseT: '硬边退海 · 擦除陆地，笔缘水深渐变，忽略锁岸。'
+        };
+        for (const [key, text] of Object.entries(examples)) {
+            const button = ui.bar.querySelector('[data-tool="' + key + '"]');
+            if (!button) continue;
+            button.title = text + ' 两者都可能改变湖岸。一次拖动可撤销，历史须另行推演。';
+            button.setAttribute('aria-label', button.textContent + '，' + button.title);
+            let previous = '';
+            const open = () => {
+                if (!ui.hint.dataset.sample) previous = ui.hint.textContent;
+                hint(text + ' 两者都可能改湖岸。一次拖动可撤销，历史须另行推演。');
+                ui.hint.dataset.sample = key;
+            };
+            const close = () => {
+                if (ui.hint.dataset.sample !== key) return;
+                delete ui.hint.dataset.sample;
+                ui.hint.textContent = previous;
+                ui.hint.hidden = !previous;
+            };
+            button.addEventListener('pointerenter', open);
+            button.addEventListener('focus', open);
+            button.addEventListener('pointerleave', close);
+            button.addEventListener('blur', close);
+        }
         if (S.step === 'roads') {
             syncRoadActions();
             return;
@@ -1062,7 +1104,8 @@
         const terrainChanged = S.baseT && terrainDiffers(doc(), S.baseT, S.baseDoc);
         const applyLabel = !S.follow ? '生成世界' : magicChanged() ? '重新推演' : terrainChanged ? '应用地形修改' : '应用人文修改';
         const applyTitle = !S.follow ? '根据草稿生成世界与历史' : magicChanged() ? '按魔法设置重新推演地形、水系、文明和历史' : terrainChanged ? '更新当前地形、气候与水系，保留既有历史' : '将人文修改应用到当前地图，保留地形与历史';
-        return `<button class="btn ghost ed-save" data-act="save" title="立即保存到本机草稿">${saveButtonText()}</button>
+        return `${S.follow ? '' : '<button class="btn ghost" data-act="fitDraft" title="在可绘制区域显示完整草稿">全图</button>'}
+      <button class="btn ghost ed-save" data-act="save" title="立即保存到本机草稿">${saveButtonText()}</button>
       <button class="btn primary ed-go${pend ? ' pend' : ''}" data-act="apply" ${S.applying ? 'disabled' : ''} title="${applyTitle}">${pend ? '<i class="ed-pdot"></i>' : ''}${S.applying ? '应用中…' : applyLabel}</button>
       <button class="btn ghost ed-done" data-act="exit" title="离开编辑；改动保留在草稿里">退出</button>`;
     }
@@ -1081,10 +1124,29 @@
     function resize() { const r = $('stage').getBoundingClientRect(); dpr = G.AtlasViewport.pixelRatio(); const w = Math.max(10, Math.round(r.width * dpr)), h = Math.max(10, Math.round(r.height * dpr)); if (ui.cv.width !== w)
         ui.cv.width = w; if (ui.cv.height !== h)
         ui.cv.height = h; S && (S.vw = r.width, S.vh = r.height); draw(); }
-    function fitView() { const d = doc(), w = S.vw || 800, h = S.vh || 600, s = Math.min(w / d.W, h / d.H) * 0.96; S.view = { scale: s, ox: -(w / s - d.W) / 2, oy: -(h / s - d.H) / 2 }; }
-    const minScale = () => Math.min((S.vw || 800) / doc().W, (S.vh || 600) / doc().H) * 0.6;
+    function fitView() {
+        const d = doc(), w = S.vw || 800, h = S.vh || 600;
+        const origin = ui.cv.getBoundingClientRect();
+        const box = (el?: HTMLElement) => el?.getBoundingClientRect();
+        const panel = box(ui.panel), strip = box(ui.strip), bar = box(ui.bar), pal = box(ui.bar.querySelector('.ed-pal-body'));
+        const hint = box(ui.hint), top = Math.max(74, hint?.height ? hint.bottom - origin.top + 8 : 0);
+        const right = Math.min(w - 12, ...[panel,strip].map(r => r?.width ? r.left - origin.left - 12 : w));
+        const bottom = Math.min(h - 54, bar?.height ? bar.top - origin.top - 10 : h);
+        const choices = [{ left: 12, bottom }];
+        if (pal?.width && !S.palClosed) {
+            choices[0].bottom = Math.min(bottom, pal.top - origin.top - 10);
+            choices.push({left: pal.right - origin.left + 10, bottom});
+        }
+        const size = (r: {left:number; bottom:number}) => Math.min((right-r.left)/d.W, (r.bottom-top)/d.H);
+        const best = choices.sort((a,b) => size(b) - size(a))[0];
+        const scale = Math.max(size(best), Math.min(w/d.W,h/d.H)*.15);
+        S.view = { scale, ox: d.W/2 - (best.left+right)/(2*scale), oy: d.H/2 - (top+best.bottom)/(2*scale) };
+        S.fitted = scale;
+        draw();
+    }
+    const minScale = () => Math.min((S.vw || 800) / doc().W, (S.vh || 600) / doc().H, S.fitted || Infinity) * 0.6;
     function clampView() { const v = S.view, d = doc(), vh = (S.vh || 600) / v.scale; if (vh >= d.H)
-        v.oy = -(vh - d.H) / 2;
+        v.oy = clampStudio(v.oy, d.H - vh, 0);
     else
         v.oy = clampStudio(v.oy, -vh * 0.3, d.H - vh * 0.7); if (v.ox > d.W * 2)
         v.ox -= d.W; if (v.ox < -d.W * 2)
@@ -1352,7 +1414,7 @@
         ctx.setTransform(1, 0, 0, 1, 0, 0);
         ctx.clearRect(0, 0, cv.width, cv.height);
         if (!fol) {
-            ctx.fillStyle = '#17181b';
+            ctx.fillStyle = document.documentElement.dataset['theme'] === 'light' ? '#e7ebef' : '#191e26';
             ctx.fillRect(0, 0, cv.width, cv.height);
         }
         if ((S.compare || S.ro) && fol) {

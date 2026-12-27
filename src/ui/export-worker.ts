@@ -121,7 +121,7 @@ function simplify(p: any, tol: any) {
     return out;
 }
 
-const num = (v: any) => { const r = Math.round(v * 10) / 10; return Number.isInteger(r) ? String(r) : r.toFixed(1); };
+const num = (v: number) => { const r = Math.round(v * 10) / 10; return Number.isInteger(r) ? String(r) : r.toFixed(1); };
 
 // 环 → 路径：平滑时走二次贝塞尔（中点为端点、原顶点为控制点），否则折线
 function ringPath(p: any, smooth: any, w?: any, h?: any) {
@@ -279,7 +279,13 @@ function build(m: any) {
         out.push(lakeLayer);
     if (coast && opts.coast)
         out.push(`<g id="coastline" inkscape:groupmode="layer" inkscape:label="海岸线" clip-path="url(#mapClip)"><path d="${coast}" fill="none" stroke="#3d5a73" stroke-width="${opts.lineW * 2.2}" stroke-linejoin="round"/></g>\n`);
-    if (Number.isFinite(opts.graticule) && opts.graticule > 0) {
+    if (opts.graticuleStyle === 'layout' && [4, 6, 8, 12, 16].includes(opts.graticuleCells)) {
+        const cols = opts.graticuleCells, rows = cols === 4 ? 4 : cols / 2;
+        let path = '';
+        for (let i = 1; i < cols; i++) path += `M${w * i / cols} 0V${h}`;
+        for (let j = 1; j < rows; j++) path += `M0 ${h * j / rows}H${w}`;
+        out.push(`<g id="layout-grid" inkscape:groupmode="layer" inkscape:label="版面等分"><path d="${path}" fill="none" stroke="#ffffff" stroke-opacity=".85" stroke-width="${opts.lineW * 1.6}"/></g>\n`);
+    } else if (Number.isFinite(opts.graticule) && opts.graticule > 0) {
         const gratStyle = opts.graticuleStyle === 'ruler' ? 'ruler' : 'grid';
         const step = Number(opts.graticule);
         const normLonSvg = (lon: number): number => {

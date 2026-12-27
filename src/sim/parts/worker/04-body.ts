@@ -435,18 +435,26 @@
     }
     // ---------- 地图与人物共用的道路、渡运及越野导航 ----------
     let roadNet: any = null;
-    function roadRoute(points: any, mode: any, year: any) {
+    interface WorkerRoutePoint {
+        x: number;
+        y: number;
+        city?: number;
+        policy?: { access: 'road' | 'ferry' | 'mixed'; objective: 'time' | 'distance' };
+    }
+    function roadRoute(points: WorkerRoutePoint[], mode: string, year?: number | null) {
         if (year != null) {
             if (!world.history)
                 throw Error('请先载入该世界已有历史。');
             const navigate = GWor.Navigation.historyRouter(world.historySource || world);
             if (points.length !== 2)
                 throw Error('历史旅程需要起点与终点。');
-            const place = (p: any) => ({ kind: p.city == null ? 'rural' : 'city', id: p.city, x: p.x, y: p.y });
+            const place = (p: WorkerRoutePoint) => ({ kind: p.city == null ? 'rural' : 'city', id: p.city, x: p.x, y: p.y });
             return navigate(place(points[0]), place(points[1]), year, mode);
         }
         if (!roadNet)
             roadNet = GWor.Navigation.buildNetwork(atlas);
+        if (points[0]?.policy)
+            return GWor.Navigation.queryRoute(roadNet, points, mode, points[0].policy);
         return GWor.Navigation.route(roadNet, points, mode);
     }
     // ---------- 城市生成器：只读世界输入（town-input-v1），由城市 Worker 生成街区 ----------

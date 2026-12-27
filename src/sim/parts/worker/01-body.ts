@@ -1,5 +1,5 @@
     const inWorker = typeof document === 'undefined' && typeof importScripts === 'function';
-    const RESOURCE_BUILD = '1711r87';
+    const RESOURCE_BUILD = '1711r91';
     const mesoHelperWor = inWorker && new URL(self.location.href).searchParams.has('mesoHelper');
     const coastHelperWor = mesoHelperWor && new URL(self.location.href).searchParams.get('mesoHelper') === 'coast';
     if (coastHelperWor)

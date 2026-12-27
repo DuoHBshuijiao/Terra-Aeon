@@ -26,10 +26,11 @@
                 const run = async () => {
                     if (myEpoch !== genEpoch)
                         return;
-                    post({ type: 'progress', stage: '地球 · 读取本机存档', f: 0 });
+                    post({ type: 'progress', stage: '地球 · 检查本机存档', f: 0 });
                     const base = await GWor.EarthCache.read(key).catch(() => null);
                     if (myEpoch !== genEpoch)
                         return;
+                    post({ type: 'progress', stage: base ? '地球 · 本机存档命中' : '地球 · 本机存档未命中，开始推演', f: 0 });
                     await generateWor(m.cfg, post, m.terrainRaster, m.creation, m.current, m.creationFull, m.earthReference, { key, base, epoch: myEpoch });
                 };
                 const task = GWor.navigator?.locks ? GWor.navigator.locks.request('planet-earth-generation', run) : run();
@@ -50,10 +51,11 @@
                     const run = async () => {
                         if (myEpoch !== genEpoch)
                             return;
-                        post({ type: 'progress', stage: '世界 · 读取本机快照', f: 0 });
+                        post({ type: 'progress', stage: '世界 · 检查本机快照', f: 0 });
                         const base = await GWor.WorldSnapshot.readGenerated(m.snapshotSignature, m.cfg.W, m.cfg.H, m.cfg.soloRolls).catch(() => null);
                         if (myEpoch !== genEpoch)
                             return;
+                        post({ type: 'progress', stage: base ? '世界 · 本机快照命中' : '世界 · 本机快照未命中，开始推演', f: 0 });
                         await generateWor(m.cfg, post, m.terrainRaster, m.creation, m.current, m.creationFull, m.earthReference, { key: m.snapshotSignature, base, epoch: myEpoch, snapshot: true });
                     };
                     run().catch((error: unknown) => {
@@ -269,7 +271,7 @@
                     if (!historyIds.has(world.history)) historyIds.set(world.history, m.id);
                     historyJobs.set(m.id, { military, fields: ['campaigns', 'armies'], field: 0, offset: 0 });
                     const historyWorld = world.historySource || world, lanes = world.history.lanes;
-                    const views = riverLaneViews(historyWorld.Hy, lanes.filter((l: { kind: string }) => l.kind === 'river').flatMap((l: any) => l.lines));
+                    const views = riverLaneViews(historyWorld.Hy, lanes.filter((l: { kind: string }) => l.kind === 'river').flatMap((l: { lines: unknown[] }) => l.lines));
                     const visibleLanes = views.size ? lanes.map((l: any) => l.kind === 'river' ? { ...l, lines: l.lines.map((line: any) => views.get(line) || line) } : l) : lanes;
                     post({ type: 'historyStart', id: m.id, data: { ...world.history, lanes: visibleLanes, military: { ...military, historyId: historyIds.get(world.history), campaigns: [], effects: undefined, armies: [] } } });
                 }
