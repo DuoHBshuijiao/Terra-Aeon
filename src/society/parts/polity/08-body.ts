@@ -64,7 +64,7 @@
                 snapshotBytes += s.localFood.demand.byteLength + s.localFood.available.byteLength;
         };
         // 宗教：来自宗教库（类型、传播方式、派别与异端）；推演中可能发生教派分裂，新教派追加在列表末尾
-        const RELS = (opt.religions || []).map((r: any, f: number) => Object.assign({}, r, { founded: D.relFounded[f], origin: D.relOrigin[f], parent: -1, depth: 0, kind: 'root', root: f }));
+        const RELS = (opt.religions || []).map((r: object, f: number) => Object.assign({}, r, { founded: D.relFounded[f], origin: D.relOrigin[f], parent: -1, depth: 0, kind: 'root', root: f }));
         const rndRel = mulberry32Pol((h.seed | 0) + 60617); // 独立随机流：只在写有教义的宗教上取用
         const HERESY_W = { head: 3, structure: 2, theocracy: 2, tenure: 2, appointment: 2, pluralism: 2, celibacy: 1.5, marriage: 1, function: 1 };
         const pickW = <T>(items: readonly T[], w: (x: T) => number): T => { let t = 0; for (const x of items)
@@ -75,7 +75,7 @@
         } return items[items.length - 1]; };
         let nRel = RELS.length;
         const RCAP = nRel + 40, relOn = new Uint8Array(RCAP), relCnt = new Float64Array(RCAP), holyOf = new Int32Array(nR + 1).fill(-1);
-        RELS.forEach((o: any, f: number) => { if (o.origin)
+        RELS.forEach((o: { origin?: number; cult: number; usedBr: Set<string>; lastSchism: number }, f: number) => { if (o.origin)
             holyOf[o.origin] = f; o.cult = o.origin ? RPol.civ[o.origin] : -1; o.usedBr = new Set(); o.lastSchism = -1e9; });
         interface Pol08GroupKey {
             species: number;
@@ -199,14 +199,33 @@
         const relTypeOf = (f: number): string | null => f >= 0 && RELS[f] ? RELS[f].type : null;
         const relSpreadOf = (f: number): string | null => f >= 0 && RELS[f] ? RELS[f].spread : null;
         const ethnicMul = (f: number, r: number): number => relSpreadOf(f) === 'ethnic' && RELS[f].cult >= 0 && cult[r] !== RELS[f].cult ? 0.25 : 1; // 民族宗教：难以传给外族
-        // 复用的单轮临时缓冲：仅在单次 stepCR / stepHuman 内部读写，绝不对外返回引用。
+        // 邻区影响只在单轮 stepCR 内复用。
         const influencePol: (Pol08RegionEffects | null)[] = new Array(nR + 1);
         const influenceAtPol = (r: number): Pol08RegionEffects => influencePol[r] || (influencePol[r] = regionEffects(r));
-        const contactSlotsPol = nCultSlotsPol * RCAP;
-        const contactStampPol = contactSlotsPol > 0 && contactSlotsPol <= 65536 ? new Int32Array(contactSlotsPol) : null;
-        const contactValPol = contactStampPol ? new Float64Array(contactSlotsPol) : null;
-        let contactEpochPol = 0;
-        const fallbackContactsPol = new Map<number, Map<number, number>>();
+        // Each directed adjacency has a fixed source, destination and terrain.
+        // Local trait absorption replaces the culture object. New faiths and holy
+        // sites change the other keys. Population and species weights remain live.
+        interface Pol08Contact {
+            culture: unknown;
+            faith: unknown;
+            pilgrimage: boolean;
+            value: number;
+        }
+        const contactsPol: (Pol08Contact[] | undefined)[] = new Array(RPol.nbr.length);
+        function contactAtPol(k: number, from: number, to: number, c: number, g: number, pilgrimage: boolean): number {
+            const culture = effectiveCulture(from, c), faith = g >= 0 ? RELS[g] : null;
+            const entries = contactsPol[k] || (contactsPol[k] = []);
+            for (let i = 0; i < entries.length; i++) {
+                const e = entries[i];
+                if (e.culture === culture && e.faith === faith && e.pilgrimage === pilgrimage)
+                    return e.value;
+            }
+            const value: number = G.HumanAnchors.contact(RPol, from, to, RPol.edges[RPol.eid[k]], culture, faith, pilgrimage);
+            // Bound memory even when many successive cultures occupy the same edge.
+            if (entries.length === 6) entries.shift();
+            entries.push({ culture, faith, pilgrimage, value });
+            return value;
+        }
         function stepCR(y: number, gf: number) {
             const started = Date.now();
             influencePol.fill(null);
@@ -306,52 +325,12 @@
                     nb++;
                     if (!total)
                         continue;
-                    // 同一源区、方向、宗教及有效文化的接触值不依赖种族；仅此边缓存，保留全部群体。
-                    const edge = RPol.edges[RPol.eid[k]];
-                    const multi = human.groupCount(b) > 1;
-                    if (multi) {
-                        if (contactStampPol) {
-                            if (++contactEpochPol === 0x7fffffff) {
-                                contactStampPol.fill(0);
-                                contactEpochPol = 1;
-                            }
-                        }
-                        if (fallbackContactsPol.size)
-                            fallbackContactsPol.clear();
-                    }
                     for (const group of human.view(b)) {
                         const g = group.religion;
                         if (g < 0)
                             continue;
-                        let contact: number | undefined;
-                        if (!multi) {
-                            const pilgrimage = holyOf[b] === g || holyOf[r] === g;
-                            contact = G.HumanAnchors.contact(RPol, b, r, edge, effectiveCulture(b, group.culture), RELS[g], pilgrimage);
-                        } else {
-                            const ci = group.culture + cultOffsetPol;
-                            if (contactStampPol && contactValPol && ci >= 0 && ci < nCultSlotsPol && g < RCAP) {
-                                const slot = ci * RCAP + g;
-                                if (contactStampPol[slot] === contactEpochPol) {
-                                    contact = contactValPol[slot];
-                                } else {
-                                    const pilgrimage = holyOf[b] === g || holyOf[r] === g;
-                                    contact = G.HumanAnchors.contact(RPol, b, r, edge, effectiveCulture(b, group.culture), RELS[g], pilgrimage);
-                                    contactStampPol[slot] = contactEpochPol;
-                                    contactValPol[slot] = contact!;
-                                }
-                            } else {
-                                let byFaith = fallbackContactsPol.get(group.culture);
-                                if (!byFaith)
-                                    fallbackContactsPol.set(group.culture, byFaith = new Map());
-                                contact = byFaith.get(g);
-                                if (contact === undefined) {
-                                    const pilgrimage = holyOf[b] === g || holyOf[r] === g;
-                                    contact = G.HumanAnchors.contact(RPol, b, r, edge, effectiveCulture(b, group.culture), RELS[g], pilgrimage);
-                                    byFaith.set(g, contact!);
-                                }
-                            }
-                        }
-                        relCnt[g] += group.population / total * contact! * G.HumanRules.multiplier(groupEffects(b, group).religiousSpread);
+                        const contact = contactAtPol(k, b, r, group.culture, g, holyOf[b] === g || holyOf[r] === g);
+                        relCnt[g] += group.population / total * contact * G.HumanRules.multiplier(groupEffects(b, group).religiousSpread);
                     }
                 }
                 let best = -1, bp = 0;
@@ -398,10 +377,21 @@
         const sg = new Int8Array(nR + 1);
         const peoples = G.HistoryPeoples.create({ h, R: RPol, D, P: PPol, owner, human, species, origin: opt.origin, stage: sg,
             magic: opt.magic, speciesOf, cfg: opt.fullTerrain.cfg, carryOf, effectiveCulture, regionEffects, unrest, famine, sync, cultureNames: opt.cultureNames,
-            onMove: (n: number) => { migrated += n; }, onDeath: (r: number, n: number, cause: string) => { deaths += n; noteShock(r, n, SHOCK.indexOf(cause)); } });
+            onMove: (n: number, year: number, from: number, to: number, culture: number) => {
+                migrated += n;
+                recordClanPol?.(year, from, to, culture, n);
+            }, onDeath: (r: number, n: number, cause: string) => { deaths += n; noteShock(r, n, SHOCK.indexOf(cause)); } });
         let firstWinter: { city: number; year: number } | undefined;
+        // Look up the route row once per migration choice. Each neighbour has
+        // separate slots for open travel and the border toll. Keep the original
+        // divisor (not its reciprocal) to preserve rounding and tie decisions.
+        interface Pol08Passage {
+            route: Pol08MigrationRoute;
+            divisor: number;
+        }
         // stepHuman 单轮复用临时缓冲（绝不对外暴露引用）
         const shortagesPol = new Float64Array(nR + 1);
+        const foodRatesPol: ({ groups: readonly Pol08GroupKey[]; values: number[] } | undefined)[] = [];
         const dirtyPol = new Set<number>();
         const moveFromPol: number[] = [], moveToPol: number[] = [], moveSpeciesPol: number[] = [], moveCulturePol: number[] = [], moveReligionPol: number[] = [], movePopPol: number[] = [];
         const moveRoutePol: Pol08MigrationRoute[] = [], moveOverwinterPol: boolean[] = [];
@@ -416,7 +406,7 @@
             const started = Date.now();
             dirtyPol.clear();
             let moveCount = 0;
-            const food = G.HumanEconomy.allocate({ R: RPol, human, species, popTotal: h.popTotal, stage: sg, potentialAt: carryOf, effectsAt: groupEffects, routesAtSea, year: y });
+            const food = G.HumanEconomy.allocate({ R: RPol, human, species, popTotal: h.popTotal, stage: sg, potentialAt: carryOf, effectsAt: groupEffects, routesAtSea, year: y, rateCache: foodRatesPol });
             const afterFood = Date.now();
             humanMs.food += afterFood - started;
             foodSummary = food.summary;
@@ -449,9 +439,6 @@
                     if (oldPopulation < 50)
                         continue; // 本轮最多迁出 2%，不足一人自然无法迁移
                     const def = effectiveCulture(r, g.culture);
-                    let byCulture = migrationRoutes.get(def);
-                    if (!byCulture)
-                        migrationRoutes.set(def, byCulture = new Map());
                     let foundChoice = false;
                     if (multiGroup) {
                         for (let ci = 0; ci < choiceCount; ci++) {
@@ -467,31 +454,41 @@
                     }
                     if (!foundChoice) {
                         const pressure = Math.min(1, Math.max(0, occupancy - 0.7)) * 0.3;
-                        for (let k = RPol.off[r]; k < RPol.off[r + 1]; k++) {
-                            const b = RPol.nbr[k], edge = RPol.edges[RPol.eid[k]];
-                            if (edge.sea)
-                                continue;
+                        const start = RPol.off[r], end = RPol.off[r + 1], rowKey = r * nSpeciesPol + g.species;
+                        let byCulture = migrationRoutes.get(def);
+                        if (!byCulture)
+                            migrationRoutes.set(def, byCulture = new Map());
+                        let row = byCulture.get(rowKey);
+                        if (!row)
+                            byCulture.set(rowKey, row = new Array<Pol08Passage | undefined>((end - start) * 2));
+                        const fit = habitat[g.species];
+                        for (let k = start; k < end; k++) {
+                            const b = RPol.nbr[k];
                             const border = owner[b] >= 0 && owner[r] !== owner[b];
-                            const routeKey = (k * nSpeciesPol + g.species) * 2 + (border ? 1 : 0);
-                            let route: Pol08MigrationRoute | undefined = byCulture.get(routeKey);
-                            if (!route) {
-                                route = G.HumanAnchors.migration(s, RPol, r, b, edge, def, border ? { risk: 0.03, tollDays: 1 } : null);
-                                byCulture.set(routeKey, route);
+                            const slot = (k - start) * 2 + (border ? 1 : 0);
+                            let passage = row[slot];
+                            if (!passage) {
+                                const edge = RPol.edges[RPol.eid[k]];
+                                if (edge.sea)
+                                    continue;
+                                const route: Pol08MigrationRoute = G.HumanAnchors.migration(s, RPol, r, b, edge, def, border ? { risk: 0.03, tollDays: 1 } : null);
+                                passage = row[slot] = { route, divisor: 1 + route.cost / 30 };
                             }
-                            if (!route!.viable || (peoples.plural && (!RPol.weight[b] || !peoples.allows(b, g.species, g.culture))))
+                            const { route, divisor } = passage;
+                            if (!route.viable || (peoples.plural && (!RPol.weight[b] || !peoples.allows(b, g.species, g.culture))))
                                 continue;
                             // 越冬迁徙与常规迁徙共用实际可走的陆路。邻区须有空间、食物和适宜的栖居条件。
-                            if (exposed && shortagesPol[b] <= shortage && RPol.weight[b] > 0 && habitat[g.species][b] > .2) {
+                            if (exposed && shortagesPol[b] <= shortage && RPol.weight[b] > 0 && fit[b] > .2) {
                                 const free = Math.floor(carryOf(b) - human.total(b));
-                                const merit = (habitat[g.species][b] + 1 - shortagesPol[b]) / (1 + route!.cost / 30);
-                                if (free > 0 && (!shelter || merit > shelter.merit)) shelter = { b, route: route!, free, merit };
+                                const merit = (fit[b] + 1 - shortagesPol[b]) / divisor;
+                                if (free > 0 && (!shelter || merit > shelter.merit)) shelter = { b, route, free, merit };
                             }
-                            const gain = habitat[g.species][b] - here + pressure + (shortage - shortagesPol[b]) * 0.4;
-                            const score = gain / (1 + route!.cost / 30);
+                            const gain = fit[b] - here + pressure + (shortage - shortagesPol[b]) * 0.4;
+                            const score = gain / divisor;
                             if (score > bestScore) {
                                 bestScore = score;
                                 best = b;
-                                bestRoute = route!;
+                                bestRoute = route;
                             }
                         }
                         if (multiGroup) {
@@ -547,6 +544,7 @@
                     const a = moveFromPol[mi], b = moveToPol[mi], sp = moveSpeciesPol[mi], cu = moveCulturePol[mi], re = moveReligionPol[mi];
                     const route = moveRoutePol[mi], overwinter = moveOverwinterPol[mi];
                     const moved = human.move(a, b, sp, cu, re, n);
+                    if (!overwinter && moved) recordClanPol?.(y, a, b, cu, moved);
                     migrated += moved;
                     if (overwinter && moved) {
                         winter.moved += moved;
@@ -587,14 +585,13 @@
                         const b = RPol.nbr[k], source = cult[b];
                         if (source === -1 || source === target || speciesOf(source) !== speciesOf(target))
                             continue;
-                        const edge = RPol.edges[RPol.eid[k]], src = effectiveCulture(b, source), dst = effectiveCulture(r, target);
+                        const src = effectiveCulture(b, source), dst = effectiveCulture(r, target);
                         if (!src || !dst)
                             continue;
                         let contact = 0;
                         const sourceTotal = human.total(b);
                         for (const group of human.view(b)) {
-                            const faith = group.religion >= 0 ? RELS[group.religion] : null;
-                            contact += group.population / sourceTotal * G.HumanAnchors.contact(RPol, b, r, edge, effectiveCulture(b, group.culture), faith, false);
+                            contact += group.population / sourceTotal * contactAtPol(k, b, r, group.culture, group.religion, false);
                         }
                         if (contact <= 0)
                             continue;
@@ -620,6 +617,7 @@
                                 localTraits.set(key, new Map());
                             localTraits.get(key).set(id, strength);
                             localEffective.delete(key);
+                            foodRatesPol[r] = undefined;
                             localRegion[r] = 1;
                             exchanged.add(marker);
                             humanExchange.push({ year: y, region: r, sourceRegion: b, sourceCulture: source, targetCulture: target, trait: id, strength });
@@ -629,7 +627,7 @@
             }
             humanMs.population += Date.now() - afterFood;
         }
-        function creole(seat: number, q: any, y: number) { const civ = rulingCultureAtPol(q, y); return isNW(seat) && typeOfCult(civ) !== 'new-world' ? civ : civOfNew(seat); } // 殖民地分立出来的是移民国家：随母国的文明
+        function creole(seat: number, q: { civ: number; settled?: number; settledCiv?: number }, y: number) { const civ = rulingCultureAtPol(q, y); return isNW(seat) && typeOfCult(civ) !== 'new-world' ? civ : civOfNew(seat); } // 殖民地分立出来的是移民国家：随母国的文明
         function newPolity(y: number, cap: number, parents: { id: number; kind: string }[] | null | undefined, civ: number, lin?: number) {
             if (!civilized(civ))
                 throw new Error('无文明居民不能建立国家');

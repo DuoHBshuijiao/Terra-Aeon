@@ -363,7 +363,7 @@
       "colonAny": 85
     },
     "src/society/history/dejure.ts": {
-      "colonAny": 100,
+      "colonAny": 95,
       "arrayAny": 6
     },
     "src/society/history/domestic-roads.ts": {
@@ -415,15 +415,9 @@
       "colonAny": 32,
       "arrayAny": 2
     },
-    "src/society/human-economy.ts": {
-      "colonAny": 1
-    },
     "src/society/human-fortifications.ts": {
       "colonAny": 30,
       "arrayAny": 5
-    },
-    "src/society/human-population.ts": {
-      "colonAny": 20
     },
     "src/society/life-paths.ts": {
       "colonAny": 8
@@ -436,7 +430,7 @@
       "colonAny": 47
     },
     "src/society/military.ts": {
-      "colonAny": 108,
+      "colonAny": 94,
       "arrayAny": 4
     },
     "src/society/navigation.ts": {
@@ -465,9 +459,6 @@
     "src/society/parts/polity/07-body.ts": {
       "colonAny": 19,
       "arrayAny": 5
-    },
-    "src/society/parts/polity/08-body.ts": {
-      "colonAny": 3
     },
     "src/society/parts/polity/09-body.ts": {
       "colonAny": 46,

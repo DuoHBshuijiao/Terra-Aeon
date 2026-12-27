@@ -3,8 +3,18 @@
  * No currency, stockpiling or external supply. Sea deliveries require an eligible ancient port.
  * Production, transport capacity and loss coefficients are model assumptions.
  */
-(function (G: any) {
+(function (root: unknown) {
     'use strict';
+    const G = root as {
+        HumanAnchors: {
+            travelDays(edge: EconomyEdge, species: null, culture: null): number;
+            production(input: { laborHours: number; transportHours: number; trainingHours: number;
+                trainingOutput: number; materialHours: number; yieldRate: number }): { hoursPerUnit: number };
+        };
+        HumanRules: { multiplier(value: number): number };
+        HistoryCities: { cityExists(city: HarborCity, year: number): boolean };
+        HumanEconomy: { allocate: typeof allocate; harborRoutes: typeof harborRoutes };
+    };
     interface EconomyEdge {
         a: number;
         b: number;
@@ -60,6 +70,7 @@
     interface HumanPopulationLike {
         total(r: number): number;
         view(r: number): Iterable<PopulationGroup>;
+        groupList?(r: number): readonly PopulationGroup[];
     }
     interface SpeciesLike {
         foodNeed: number;
@@ -91,6 +102,9 @@
         stage: ArrayLike<number>;
         potentialAt?: (r: number) => number;
         effectsAt: (r: number, g: PopulationGroup) => EconomyEffects;
+        // Only supplied by the historical loop. It owns the fixed geography and
+        // clears a region when its local traits change independently of membership.
+        rateCache?: ({ groups: readonly PopulationGroup[]; values: number[] } | undefined)[];
         routesAtSea?: readonly SeaRoute[];
         year: number;
     }
@@ -177,7 +191,7 @@
         }
         return routes;
     }
-    function allocate({ R, human, species, popTotal, stage, potentialAt, effectsAt, routesAtSea, year }: AllocateOptions) {
+    function allocate({ R, human, species, popTotal, stage, potentialAt, effectsAt, routesAtSea, year, rateCache }: AllocateOptions) {
         if (typeof effectsAt !== 'function')
             throw Error('缺少人口组的文化与宗教效果');
         const n = R.nR, len = n + 1;
@@ -195,6 +209,9 @@
         offered.fill(0);
         const laborByStage = getLaborByStage();
         const mult = G.HumanRules.multiplier;
+        // Species requirements are fixed for this allocation only. Validate a
+        // missing or invalid entry when its first population group is visited.
+        const needs = Float64Array.from(species, (s) => Number.isFinite(s?.foodNeed) ? s.foodNeed : NaN);
         const weightArr = R.weight, prArr = R.Pr, riverArr = R.river, eNArr = R.eN;
         for (let r = 1; r <= n; r++) {
             const p = human.total(r), st = Math.max(0, Math.min(8, stage[r] || 0));
@@ -206,21 +223,48 @@
             const river = riverArr !== undefined && riverArr[r] > 0;
             const mountain = eNArr !== undefined && eNArr[r] >= .4;
             let labor = 0, weightedCost = 0, weightedTrade = 0, weightedLoss = 0, regDemand = 0;
-            for (const g of human.view(r)) {
-                const need = species[g.species] && species[g.species].foodNeed;
-                if (!Number.isFinite(need) || need <= 0 || !Number.isFinite(g.population) || g.population < 0)
+            const groups = human.groupList ? human.groupList(r) : Array.from(human.view(r));
+            const previous = rateCache?.[r], reuse = previous?.groups === groups;
+            const rates = previous?.values || (rateCache ? [] : null);
+            for (let k = 0; k < groups.length; k++) {
+                const g = groups[k], count = g.population, need = needs[g.species];
+                if (!(need > 0) || !Number.isFinite(count) || count < 0)
                     throw Error('粮食需求无效');
-                const fx = effectsAt(r, g);
-                const factor = mult(fx.foodOutput + (dry ? fx.dryFoodOutput : 0) + (river ? fx.riverFoodOutput : 0) + (mountain ? fx.mountainFoodOutput : 0));
-                const work = g.population * factor;
-                regDemand += g.population * need * mult(fx.foodNeed + (dry ? fx.dryFoodNeed : 0));
+                // Cache only multipliers. Re-evaluate every population product
+                // and accumulate in exactly the ledger's insertion order.
+                const offset = k * 5;
+                let factor: number, food: number, costFactor: number, trade: number, lossFactor: number;
+                if (reuse && rates) {
+                    factor = rates[offset];
+                    food = rates[offset + 1];
+                    costFactor = rates[offset + 2];
+                    trade = rates[offset + 3];
+                    lossFactor = rates[offset + 4];
+                } else {
+                    const fx = effectsAt(r, g);
+                    factor = mult(fx.foodOutput + (dry ? fx.dryFoodOutput : 0) + (river ? fx.riverFoodOutput : 0) + (mountain ? fx.mountainFoodOutput : 0));
+                    food = mult(fx.foodNeed + (dry ? fx.dryFoodNeed : 0));
+                    costFactor = mult(fx.laborCost);
+                    trade = mult(fx.tradeCapacity);
+                    lossFactor = mult(fx.tradeLoss);
+                    if (rates) {
+                        rates[offset] = factor;
+                        rates[offset + 1] = food;
+                        rates[offset + 2] = costFactor;
+                        rates[offset + 3] = trade;
+                        rates[offset + 4] = lossFactor;
+                    }
+                }
+                const work = count * factor;
+                regDemand += count * need * food;
                 labor += work;
                 // More output per worker lowers productive labour per food unit;
                 // an explicit labourCost effect modifies the input hours separately.
-                weightedCost += g.population * mult(fx.laborCost);
-                weightedTrade += work * mult(fx.tradeCapacity);
-                weightedLoss += work * mult(fx.tradeLoss);
+                weightedCost += count * costFactor;
+                weightedTrade += work * trade;
+                weightedLoss += work * lossFactor;
             }
+            if (rateCache && rates && !reuse) rateCache[r] = { groups, values: rates };
             demand[r] = regDemand;
             // Labour limits how much of the region's agricultural potential can be used.
             const potential = potentialAt ? potentialAt(r) : wr * popTotal * (.15 + .85 * st / 8); // 时代与治理下的承载之限（与人口账本同一套）

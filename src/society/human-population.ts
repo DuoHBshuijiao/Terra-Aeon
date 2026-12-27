@@ -1,11 +1,35 @@
 /* 联合人口账本：文明从属于种族，信仰可以独立改变。 */
-(function (G: any) {
+(function (G: typeof globalThis) {
     'use strict';
-    function create(nRegions: number, speciesOf: any) {
-        const regions = Array.from({ length: nRegions + 1 }, () => new Map());
+    interface Group {
+        species: number;
+        culture: number;
+        religion: number;
+        population: number;
+    }
+    type Identity = 'species' | 'culture' | 'religion';
+    function create(nRegions: number, speciesOf: (culture: number) => number) {
+        const regions = Array.from({ length: nRegions + 1 }, () => new Map<number | string, Group>());
+        // Food accounting reads the groups in insertion order without editing the
+        // ledger. Retain references, not population copies, until membership changes.
+        const lists: (readonly Group[] | undefined)[] = new Array(nRegions + 1);
+        function groupList(r: number): readonly Group[] {
+            return lists[r] ??= Array.from(regions[r].values());
+        }
+        function removeGroup(r: number, k: number | string): void {
+            regions[r].delete(k);
+            lists[r] = undefined;
+        }
         const totals = new Float64Array(nRegions + 1);
-        const key = (s: any, c: any, f: any) => `${s},${c},${f}`;
-        function add(r: number, species: any, culture: any, religion: any, population: number) {
+        // Internal map keys only. Pack common IDs into 30 bits (7 + 13 + 10)
+        // without truncating custom IDs or changing the order of groups.
+        function key(s: number, c: number, f: number): number | string {
+            if (Number.isInteger(s) && s >= 0 && s < 128 && Number.isInteger(c) && c >= -4096 && c < 4096 &&
+                Number.isInteger(f) && f >= -1 && f < 1023)
+                return (s * 8192 + c + 4096) * 1024 + f + 1;
+            return `${s},${c},${f}`;
+        }
+        function add(r: number, species: number, culture: number, religion: number, population: number) {
             if (!regions[r] || !Number.isSafeInteger(population) || population < 0)
                 throw new Error('非法人口或区块');
             if (!population)
@@ -15,25 +39,27 @@
             const k = key(species, culture, religion), map = regions[r], old = map.get(k);
             if (old)
                 old.population += population;
-            else
+            else {
                 map.set(k, { species, culture, religion, population });
+                lists[r] = undefined;
+            }
             totals[r] += population;
         }
-        function move(from: number, to: number, species: any, culture: any, religion: any, population: number) {
+        function move(from: number, to: number, species: number, culture: number, religion: number, population: number) {
             if (!regions[from] || !regions[to] || !Number.isSafeInteger(population) || population < 0)
                 throw new Error('非法迁移');
             const map = regions[from], k = key(species, culture, religion), g = map.get(k);
             const n = Math.min(population, g ? g.population : 0);
-            if (!n || from === to)
+            if (!g || !n || from === to)
                 return 0;
             g.population -= n;
             totals[from] -= n;
             if (!g.population)
-                map.delete(k);
+                removeGroup(from, k);
             add(to, species, culture, religion, n);
             return n;
         }
-        function adjust(r: number, species: any, culture: any, religion: any, delta: number) {
+        function adjust(r: number, species: number, culture: number, religion: number, delta: number) {
             if (!Number.isSafeInteger(delta))
                 throw new Error('非法人口变化');
             if (delta >= 0) {
@@ -42,15 +68,15 @@
             }
             const map = regions[r], k = key(species, culture, religion), old = map.get(k);
             const n = Math.min(-delta, old ? old.population : 0);
-            if (n) {
+            if (old && n) {
                 old.population -= n;
                 totals[r] -= n;
                 if (!old.population)
-                    map.delete(k);
+                    removeGroup(r, k);
             }
             return -n;
         }
-        function convert(r: number, field: any, target: any, fraction: number, source?: any) {
+        function convert(r: number, field: 'culture' | 'religion', target: number, fraction: number, source?: number) {
             if (field !== 'culture' && field !== 'religion')
                 throw new Error('非法认同维度');
             if (!Number.isFinite(fraction) || fraction < 0 || fraction > 1)
@@ -67,7 +93,7 @@
                 g.population -= n;
                 totals[r] -= n;
                 if (!g.population)
-                    regions[r].delete(k);
+                    removeGroup(r, k);
                 add(r, g.species, field === 'culture' ? target : g.culture, field === 'religion' ? target : g.religion, n);
                 changed += n;
             }
@@ -78,13 +104,35 @@
         function view(r: number) { return regions[r].values(); }
         function groupCount(r: number) { return regions[r].size; }
         function total(r: number) { return totals[r]; }
-        function dominant(r: number, field: any) {
-            if (regions[r].size === 1)
-                return regions[r].values().next().value[field];
-            const counts = new Map();
-            for (const g of regions[r].values())
-                counts.set(g[field], (counts.get(g[field]) || 0) + g.population);
+        // Most regions have few groups. Only slots below used belong to this
+        // query. Positive populations allow the winner to be updated in one pass.
+        const ids = new Float64Array(8), sums = new Float64Array(8);
+        function dominant(r: number, field: Identity): number {
+            const region = regions[r];
+            if (region.size === 1)
+                return region.values().next().value![field];
             let best = -1, max = 0;
+            if (region.size <= ids.length) {
+                let used = 0;
+                for (const g of region.values()) {
+                    const id = g[field];
+                    let slot = 0;
+                    while (slot < used && ids[slot] !== id) slot++;
+                    if (slot === used) {
+                        ids[used] = id;
+                        sums[used++] = 0;
+                    }
+                    const count = sums[slot] += g.population;
+                    if (count > max || (count === max && id < best)) {
+                        best = id;
+                        max = count;
+                    }
+                }
+                return best;
+            }
+            const counts = new Map<number, number>();
+            for (const g of region.values())
+                counts.set(g[field], (counts.get(g[field]) || 0) + g.population);
             for (const [v, n] of counts)
                 if (n > max || (n === max && v < best)) {
                     best = v;
@@ -92,7 +140,7 @@
                 }
             return best;
         }
-        function share(r: number, field: any, value: any) {
+        function share(r: number, field: Identity, value: number) {
             if (!totals[r])
                 return 0;
             let n = 0;
@@ -118,7 +166,7 @@
                 }
             return { year, offsets, species, culture, religion, population };
         }
-        return { add, move, adjust, convert, groups, view, groupCount, total, dominant, share, snapshot };
+        return { add, move, adjust, convert, groups, view, groupList, groupCount, total, dominant, share, snapshot };
     }
-    G.HumanPopulation = { create };
+    (G as typeof G & { HumanPopulation: { create: typeof create } }).HumanPopulation = { create };
 })(typeof self !== 'undefined' ? self : globalThis);

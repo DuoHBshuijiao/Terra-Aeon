@@ -63,7 +63,8 @@
             return n;
         };
         const humanSnapshots: any[] = [], humanExchange: any[] = [], humanMigration: any[] = [], exchanged = new Set();
-        const localTraits = new Map(), localEffective = new Map(), migrationRoutes = new Map();
+        const localTraits = new Map(), localEffective = new Map();
+        const migrationRoutes = new Map<unknown, Map<number, (Pol08Passage | undefined)[]>>();
         const cultureDefPol = (c: number) => c >= 0 ? h.civLib[c] : c <= -2 && D.ancient[-2 - c] ? D.ancient[-2 - c].libObj : null;
         const rndFortName = mulberry32Pol((h.seed | 0) + 81371);
         const fortManager = G.HumanFortifications.create({ R: RPol, h, roads: CPol.roads, cities: CPol.cities, constructionAt: (r: any) => regionEffects(r).constructionCost, nameOf(r: any) {

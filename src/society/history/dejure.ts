@@ -190,10 +190,10 @@
                 }
             }
         } return out; }
-        function stampSet(S: any) { stamp++; for (const r of S)
+        function stampSet(S: number[]): void { stamp++; for (const r of S)
             mark[r] = stamp; }
         // 被唯一一个王国包围（不临海、不接无法理之地）→ 返回那个王国，否则 -1；调用前须用 grow / stampSet 标好 S
-        function enclaveOf(S: any) { let K2 = -2; for (const r of S) {
+        function enclaveOf(S: number[]): number { let K2 = -2; for (const r of S) {
             if (coast[r])
                 return -1;
             for (let j = aOff[r]; j < aOff[r + 1]; j++) {
@@ -304,7 +304,7 @@
                 ev(y, 'reunify', { t: e, p, n });
         }
         // 谁有资格持有某个帝国头衔
-        function eligE(X: any,p: any,y: number) {
+        function eligE(X: { form: string | null; cap: number },p: number,y: number): boolean {
             const q = P[p];
             if (!alive(q, y))
                 return false;
@@ -338,10 +338,17 @@
             years.push(y);
         years.push(E);
         let prevY = y0, sz = new Int32Array(0);
-        const recount = () => { sz = new Int32Array(T.length); for (let r = 1; r <= nR; r++)
-            if (dk[r] >= 0)
-                sz[dk[r]]++; for (const X of T)
-            X.size = X.rank === 'k' ? sz[X.id] : 0; };
+        function recount(regions?: number[][]): void {
+            sz = new Int32Array(T.length);
+            for (let r = 1; r <= nR; r++) {
+                const k = dk[r];
+                if (k < 0) continue;
+                sz[k]++;
+                if (regions) (regions[k] ??= []).push(r);
+            }
+            for (const X of T)
+                X.size = X.rank === 'k' ? sz[X.id] : 0;
+        }
         const kingsHeld = (p: any) => { const s = held.get(p); if (!s)
             return []; const o = []; for (const t of s)
             if (T[t].rank === 'k')
@@ -685,15 +692,16 @@
                 const size = dirSize.get(X.id) || 0;
                 if (!size)
                     continue;
-                const sh = (p: any) => (dirShare.get(X.id * 65536 + p) || 0) / size;
+                const sh = (p: number): number => (dirShare.get(X.id * 65536 + p) || 0) / size;
                 let best = -1, bs = 0;
-                for (const [p] of nTop) {
-                    if (!eligE(X, p, y))
-                        continue;
-                    const v = sh(p);
-                    if (v > bs || (v === bs && p < best)) {
-                        best = p;
-                        bs = v;
+                // 宗主只看据都者。其余候选者只有份额能胜出时才需查历年身份与封臣关系。
+                if (f !== 'suzerain') {
+                    for (const p of nTop.keys()) {
+                        const v = sh(p);
+                        if ((v > bs || (v === bs && p < best)) && eligE(X, p, y)) {
+                            best = p;
+                            bs = v;
+                        }
                     }
                 }
                 if (f === 'confed') {
@@ -1132,15 +1140,14 @@
                         }
                 }
             }
-            recount();
             // 9d. 国中之国：被另一个更大的王国四面包围的王国，并入包围它的王国
+            // 统计时按区块编号建立反向索引，避免为每个王国重新扫描整幅地图。
+            const kingdomRegions: number[][] = [];
+            recount(kingdomRegions);
             for (const X of T) {
                 if (X.rank !== 'k' || X.destroyed !== null || !sz[X.id])
                     continue;
-                const S = [];
-                for (let r = 1; r <= nR; r++)
-                    if (dk[r] === X.id)
-                        S.push(r);
+                const S = kingdomRegions[X.id];
                 stampSet(S);
                 const K2 = enclaveOf(S);
                 if (K2 < 0 || sz[X.id] >= sz[K2])
@@ -1153,6 +1160,10 @@
                     cr[r] = 0;
                     cT[r] = -1;
                 }
+                // 同年稍后可能继续吞并外层王国，必须立即纳入新领土，保持原遍历顺序。
+                const outer = kingdomRegions[K2];
+                for (const r of S) outer.push(r);
+                outer.sort((a, b) => a - b);
                 sz[K2] += S.length;
                 sz[X.id] = 0;
                 ev(y, 'fold', { t: K2, from: X.id, n: S.length, why: 'enclave' });

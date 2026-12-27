@@ -168,6 +168,21 @@ test('frontierStrength matches exact reference with negative/large group keys, u
     // Neighbor 2 is land & owned by 0 (km=144 -> / (1 + 144/720) = / 1.2); neighbor 3 is sea -> ignored
     const s1Before = military.frontierStrength(1);
     assert.ok(s1Before > 0, 'frontierStrength(1) should be positive');
+    const snapshot = new Float64Array(owner.length).fill(-1);
+    const view = human.view;
+    let reads = 0;
+    human.view = (r) => {
+        reads++;
+        return view(r);
+    };
+    assert.equal(military.frontierStrength(1, snapshot), s1Before);
+    assert.equal(reads, 2);
+    assert.equal(snapshot[3], -1, 'a sea edge must not pull in a neighbouring garrison');
+    const second = military.frontierStrength(2, snapshot);
+    assert.equal(reads, 2, 'both local estimates are already known during scoring');
+    human.view = view;
+    assert.equal(second, military.frontierStrength(2));
+    assert.equal(military.frontierStrength(4, snapshot), s4);
 
     // Run a campaign from 1 -> 2 is invalid (same owner), so test 2 -> 4 (unowned) to consume used in region 1 & 2
     const rec = military.resolve({
@@ -185,6 +200,9 @@ test('frontierStrength matches exact reference with negative/large group keys, u
     assert.ok(rec.forces.attacker.mobilized > 0);
     const s1After = military.frontierStrength(1);
     assert.ok(s1After < s1Before, 'frontierStrength(1) must decrease after mobilization consumes used/standing');
+    assert.equal(military.frontierStrength(1, snapshot.fill(-1)), s1After);
+    const effect = military.output().effects.find((e) => e.campaignId === rec.id);
+    assert.deepEqual(effect.regions, effect.exposure.map((e) => e.region));
     // Calling frontierStrength repeatedly without state changes must be bit-for-bit deterministic
     assert.ok(Object.is(military.frontierStrength(1), s1After));
     assert.ok(Object.is(military.frontierStrength(2), military.frontierStrength(2)));
@@ -324,6 +342,63 @@ test('routeFor and refineRoute produce identical paths across repeated calls wit
     }
 });
 
+test('overlapping campaign corridors reuse only shared coarse steps within one world', () => {
+    const W = 6, H = 3;
+    // Both routes start 7 -> 8 -> 9, then continue east to 10 or south to 15.
+    const regionOf = new Int32Array(W * H);
+    regionOf.set([1, 1, 1, 2], 7);
+    regionOf[15] = 3;
+    const R = {
+        nR: 3, regionOf, Heap: TestHeap, center: [0, 7, 10, 15],
+        off: [0, 0, 2, 3, 4], nbr: [2, 3, 1, 1], eid: [0, 1, 0, 1],
+        edges: [{ a: 1, b: 2, km: 60 }, { a: 1, b: 3, km: 60 }]
+    };
+    const terrain = buildGridTerrain(W, H, regionOf);
+    const previous = globalThis.NavigationOverland;
+    const checks = [];
+    globalThis.NavigationOverland = {
+        create: () => ({
+            dryLine: () => true,
+            dryLineBoth: (p, q) => {
+                checks.push([p.x, p.y, q.x, q.y]);
+                return true;
+            }
+        })
+    };
+    try {
+        for (let run = 0; run < 2; run++) {
+            checks.length = 0;
+            const human = {
+                total: () => 100000,
+                view: () => [{ species: 0, culture: 0, religion: 0, population: 100000 }],
+                adjust: (r, s, c, f, delta) => delta
+            };
+            const military = globalThis.Military.create({
+                R, terrain, fullTerrain: { P: { W: W * 2, H: H * 2 } }, human,
+                species: [{ foodNeed: 1 }], effectsAt: () => ({}), cultureAt: () => null, random: () => 0.5
+            });
+            const food = {
+                foodAvailable: new Float64Array(4).fill(1e8),
+                foodDemand: new Float64Array(4),
+                foodProduction: new Float64Array(4).fill(1e7)
+            };
+            military.beginTick({ year: 100, food, owner: [-1, 0, 1, 2] });
+            for (const target of [2, 3]) {
+                const record = military.resolve({
+                    year: 100, source: 1, target, attacker: 0, defender: target - 1, edge: target - 2,
+                    stage: 4, defenderStage: 4, cohesion: 0.7, defenderCohesion: 0.7,
+                    allies: { attacker: [], defender: [] }
+                });
+                assert.equal(Object.hasOwn(record, 'allies'), false);
+                assert.deepEqual(record.route.points, [[3, 3], [5, 3], [7, 3], target === 2 ? [9, 3] : [7, 5]]);
+            }
+            assert.deepEqual(checks, [[5, 3, 3, 3], [7, 3, 5, 3], [9, 3, 7, 3], [7, 5, 7, 3]]);
+        }
+    } finally {
+        globalThis.NavigationOverland = previous;
+    }
+});
+
 test('recruit handles multi-unit reserves, wanted=0 skip, holy-war filter, compOf ordering, and chronicle formatting', () => {
     const R = {
         nR: 2,
@@ -341,7 +416,7 @@ test('recruit handles multi-unit reserves, wanted=0 skip, holy-war filter, compO
             { population: 80000, species: 0, culture: 1, religion: 2 }, // excluded by holy-war for religion 1
             { population: 5, species: 0, culture: 2, religion: 1 } // wanted = 0 (floor(5 * 0.04 * 0.92) = 0)
         ],
-        [{ population: 90000, species: 0, culture: 0, religion: 2 }]
+        Array.from({ length: 6 }, (_, culture) => ({ population: 15000, species: 0, culture, religion: 2 }))
     ];
     let travelCalls = 0;
     const origTravel = globalThis.HumanAnchors.travelDays;
@@ -398,6 +473,26 @@ test('recruit handles multi-unit reserves, wanted=0 skip, holy-war filter, compO
         // Attacker had 3 groups: religion 2 skipped, pop=5 wanted=0 skipped -> only 1 group + 1 standing travelDays call
         assert.ok(travelCalls <= 3, `expected wanted=0 group to skip travelDays, got ${travelCalls} calls`);
         assert.ok(rec.forces.attacker.comp.length >= 2, 'feudal reserve splits into levy + knight (+ retinue)');
+        // Check both grouping paths against the original report order and accounting.
+        const { attacker, defender } = rec.forces;
+        assert.deepEqual(
+            attacker.groups.map((g) => [g.culture, g.unit]),
+            [[0, 'knight'], [0, 'levy'], [0, 'retinue'], [1, 'retinue']]
+        );
+        const cultures = groups[2].map((g) => g.culture);
+        assert.deepEqual(
+            defender.groups.map((g) => [g.culture, g.unit]),
+            [
+                ...cultures.flatMap((c) => [[c, 'merc'], [c, 'militia']]),
+                ...['guard', 'frontier', 'watch'].flatMap((unit) => cultures.map((c) => [c, unit]))
+            ]
+        );
+        for (const force of [attacker, defender]) {
+            assert.equal(force.groups.reduce((n, g) => n + g.mobilized, 0), force.mobilized);
+            for (const cause of ['combat', 'disease', 'starvation']) {
+                assert.equal(force.groups.reduce((n, g) => n + g.deaths[cause], 0), force.deaths[cause]);
+            }
+        }
         // Verify compOf is sorted descending by count
         for (let i = 1; i < rec.forces.attacker.comp.length; i++) {
             assert.ok(rec.forces.attacker.comp[i - 1][1] >= rec.forces.attacker.comp[i][1]);
