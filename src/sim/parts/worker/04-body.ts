@@ -113,10 +113,10 @@
             rd[i] = Math.min(255, Math.round(RD[i] * 16));
         return { W, H, ev, rg, bi, vg, fl, sd, rd, tree: fields.P.ancient?.tree, magicStrength: fields.M?.surface?.strength.slice() };
     }
-    function globeBiomeColors(biomes: any) {
+    function globeBiomeColors(biomes: ReadonlyArray<readonly [unknown, string, ...unknown[]]>): number[][] {
         // Keep established globe colors for biome IDs 0–12; newer biomes use climate's color definitions.
         const legacy = [[236, 240, 243], [138, 136, 112], [58, 86, 56], [146, 152, 92], [78, 118, 60], [44, 92, 52], [134, 132, 84], [184, 162, 122], [210, 180, 132], [162, 152, 92], [92, 124, 54], [40, 88, 40], [142, 130, 118]];
-        return biomes.map(([, color]: any, index: number) => {
+        return biomes.map(([, color], index: number) => {
             if (legacy[index])
                 return legacy[index];
             const rgb = parseInt(color.slice(1), 16);
@@ -146,7 +146,7 @@
             C[i * 3 + 2] = b;
             Wt[i] = 1;
         }
-        const blur = (S: any, ch: number, R: number) => {
+        const blur = (S: ArrayLike<number>, ch: number, R: number) => {
             const O = new Float32Array(S.length), T = new Float32Array(S.length);
             for (let y = 0; y < H; y++)
                 for (let c = 0; c < ch; c++) {
@@ -183,7 +183,7 @@
         const depthB = blur(blur(Float32Array.from(e, (v: number) => Math.min(0, v)), 1, 3), 1, 3);
         const kD = 1 / 49 / 49;
         const lakeF = blur(Float32Array.from(Hy.lake), 1, 1).map(v => v / 9);
-        const bil = (A: any, x: number, y: number, ch = 1, c = 0) => {
+        const bil = (A: ArrayLike<number>, x: number, y: number, ch = 1, c = 0) => {
             let sx = x - 0.5, sy = Math.min(H - 1.001, Math.max(0, y - 0.5));
             sx = ((sx % W) + W) % W;
             const x0 = sx | 0, tx = sx - x0, x1 = x0 + 1 === W ? 0 : x0 + 1, y0 = sy | 0, ty = sy - y0, y1 = Math.min(H - 1, y0 + 1);
@@ -285,7 +285,7 @@
         }
         return { albedo, water, relief };
     }
-    function basinOutlet(P: any, Hy: any, cell: number) {
+    function basinOutlet(P: { elev: Float32Array; editedLakes?: Uint8Array; terrainImport?: { lakes?: Uint8Array } }, Hy: { basinOutlets: ArrayLike<{ cell: number; kind: string }>; basinId: ArrayLike<number>; down: ArrayLike<number>; lake: ArrayLike<number> }, cell: number) {
         const shown = Hy.basinOutlets[Hy.basinId[cell] - 1];
         if (shown)
             return shown;
@@ -474,7 +474,11 @@
     interface StripRenderJob {
         id: number;
         req: StripRenderReq;
-        renderer: { render: (req: Record<string, unknown>) => StripRenderBuffer };
+        renderer: {
+            render(req: Record<string, unknown>): StripRenderBuffer;
+            render(req: Record<string, unknown>, edit: undefined, work: SurfaceWorkRen): StripRenderBuffer | null;
+        };
+        work?: SurfaceWorkRen;
         post: (msg: Record<string, unknown>, transfers?: Transferable[]) => void;
         previewed: boolean;
         row: number;
@@ -485,17 +489,63 @@
         for (const job of STRIP_JOBS.values())
             job.post({ type: 'aborted', requestType: 'render', id: job.id });
         STRIP_JOBS.clear();
+        GWor.MesoTerrain?.stopParallel?.();
+        GWor.Noise?.stopCoastTiles?.();
     }
     const STRIP_JOBS = new Map<number, StripRenderJob>(); // id -> job
+    // Only predict from still-visible, full-resolution terrain jobs for this renderer.
+    function mesoQueueWor(owner: object): StripRenderRegion[] {
+        const active = STRIP_JOBS.values().next().value;
+        if (!active || active.work !== owner) return [];
+        const regions: StripRenderRegion[] = [];
+        for (const { req, renderer } of STRIP_JOBS.values()) {
+            if (renderer === active.renderer && req.nativeBands && req.topic === 'terrain' &&
+                !req.overview && req.s === active.req.s && req.w <= 256 && req.h <= 256 && req.aux?.['elev'] !== false)
+                regions.push(req);
+            if (regions.length === 8) break;
+        }
+        return regions;
+    }
     let stripScheduled = false;
     const STRIP_ROWS = 64;
     // Yield between strips for cancellations and input without chaining timers.
     const stripChannel = inWorker && typeof MessageChannel === 'function' ? new MessageChannel() : null;
     if (stripChannel) stripChannel.port1.onmessage = runStrips;
-    function scheduleStrips() {
+    // A new tile does not unblock a suspended head. A preview can still
+    // preempt it. Wakes from completion, cancellation and timeout clear the
+    // wait before scheduling, using an ordinary turn for helper replies.
+    let boostedSlice = false;
+    let turnStarted = 0;
+    function coastStateWor(job: StripRenderJob | undefined): 'pending' | 'ready' | undefined {
+        if (!job?.req.nativeBands || job.req.topic !== 'terrain' || job.req.overview) return undefined;
+        return GWor.Noise?.coastTileState?.(job.req);
+    }
+    const stripScheduler = (globalThis as { scheduler?: { yield?(): Promise<void> } }).scheduler;
+    function scheduleStrips(continuation = false, completed?: StripRenderJob): void {
         if (stripScheduled) return;
+        const head = STRIP_JOBS.values().next().value;
+        if (head?.work && GWor.MesoTerrain?.waitingForChunk?.(head.work)) {
+            let preview = false;
+            for (const job of STRIP_JOBS.values())
+                if (job.req.overview && job.req.firstFrame && !job.previewed) { preview = true; break; }
+            if (!preview) {
+                // An idle helper can serve newly visible regions while the
+                // renderer remains asleep on the current terrain block.
+                if (STRIP_JOBS.size > 1) GWor.MesoTerrain.offerRegions?.(head.work);
+                return;
+            }
+        }
         stripScheduled = true;
-        if (stripChannel) stripChannel.port2.postMessage(null);
+        // Let a pending coast reply through before doing more of its work locally.
+        // Cross a tile boundary only when its inputs have already arrived. Never
+        // chain priority tasks, even if the entire visible queue is ready.
+        const ready = completed && head && completed.renderer === head.renderer &&
+            completed.req.s === head.req.s && coastStateWor(head) === 'ready';
+        boostedSlice = !!stripScheduler?.yield && !boostedSlice &&
+            (continuation ? coastStateWor(head) !== 'pending' : !!ready && performance.now() - turnStarted < 48);
+        if (boostedSlice && stripScheduler?.yield)
+            void stripScheduler.yield().then(runStrips, runStrips);
+        else if (stripChannel) stripChannel.port2.postMessage(null);
         else setTimeout(runStrips, 0);
     }
     // 缩小与跨经线平移也要有完整底图，完整地表与条带在其后细化。
@@ -527,6 +577,7 @@
         return false;
     }
     function runStrips() {
+        turnStarted = performance.now();
         stripScheduled = false;
         let job = STRIP_JOBS.values().next().value;
         let firstNative: StripRenderJob | null = null;
@@ -544,15 +595,27 @@
             job = firstNative;
         if (!job)
             return;
-        STRIP_JOBS.delete(job.id);
+        if (job.req.overview || job.req.w > 256 || job.req.h > 256) STRIP_JOBS.delete(job.id);
         try {
             if (job.req.overview) {
                 if (!renderOverviewStep(job)) STRIP_JOBS.set(job.id, job);
             } else if (job.req.w <= 256 && job.req.h <= 256) {
-                // 标准 256×256 瓦片单次完成，避免 4 条带轮转把首个中心瓦片拖慢 3-4× 并省去 4 次 pad-crop 缓冲分配。
-                // renderer.render(job.req) 内部已处理 pad 扩边与裁剪，直接返回 req.w × req.h 完整缓冲。
+                // 保持队首和整块交付。让出期间 cancelRender 可直接删除尚未完成的地表。
                 job.previewed = true;
-                const buf = job.renderer.render(job.req);
+                const work = job.req.nativeBands && job.req.topic === 'terrain' ?
+                    (job.work ??= { deadline: 0 }) : undefined;
+                if (work) {
+                    // Race the helper for only one short slice. When it is late or
+                    // unavailable, subsequent slices keep making full local progress.
+                    const pending = !work.partial && coastStateWor(job) === 'pending';
+                    work.deadline = performance.now() + (pending ? 8 : 20);
+                }
+                const buf = work ? job.renderer.render(job.req, undefined, work) : job.renderer.render(job.req);
+                if (!buf) {
+                    if (!work || !GWor.MesoTerrain?.waitingForChunk?.(work)) scheduleStrips(true);
+                    return;
+                }
+                STRIP_JOBS.delete(job.id);
                 const mask = buf.surfaceMask;
                 job.post({ type: 'strip', id: job.id, y: 0, h: job.req.h, buf, mask }, mask ? [buf.buffer, mask.buffer] : [buf.buffer]);
                 job.row = job.req.h;
@@ -590,11 +653,11 @@
             }
         }
         catch (err: unknown) {
+            STRIP_JOBS.delete(job.id);
             const msg = err instanceof Error ? (err.stack || err.message) : String(err);
             job.post({ type: 'error', id: job.id, requestType: 'render', message: msg });
         }
-        if (STRIP_JOBS.size)
-            scheduleStrips();
+        if (STRIP_JOBS.size) scheduleStrips(false, job);
     }
     // ---------- 生成后的覆盖层（等高线 / 风场 / 洋流 / 等压线 / 国界省界 / 专题注记）----------
     // 世界一建好就发 ready 让地图开始渲染，覆盖层拆成小块任务在后台分时推进：
@@ -618,6 +681,11 @@
             overlayPost = null;
             if (p && data)
                 p({ type: 'overlays', data, worldGen: gen });
+            // 首张地图与覆盖层均已交付，空闲时只整理本世界的年表，不解压军史或向页面发送数据。
+            if (inWorker && world?.Hc && !world.history) setTimeout(() => {
+                if (worldGen !== gen || STRIP_JOBS.size || rollbackCurrent || !world?.Hc || world.history) return;
+                try { prepareTimelineWor(); } catch { /* 首次手动打开时重试并呈现错误。 */ }
+            }, 1500);
             return;
         }
         try {
@@ -636,7 +704,14 @@
         scheduleOverlays();
     }
     // 首开只传地图、战史统计与折叠卡片需要的字段。完整军报和结算流水由当前世界持有。
-    const waitingHistory = new Set<any>();
+    function prepareTimelineWor(progress?: (stage: string, fraction: number) => void): void {
+        if (world.history) return;
+        const source = world.historySource || world;
+        const past = source.historyCv ? { ...source, Cv: source.historyCv } : source;
+        world.history = GWor.History.run(past, progress, world.Cv);
+        if (world.historySource) world.historySource.history = world.history;
+    }
+    const waitingHistory = new Set<number>();
     const historyJobs = new Map(), historyIds = new WeakMap();
     function campaignBrief(c: any) {
         const { id, attacker, defender, source, target, startTime, resultTime, endTime, objective, status,
@@ -662,7 +737,8 @@
             t.id === 'supply-raid' ? { id: t.id, effect: { attackerShortage: t.effect?.attackerShortage } } : { id: t.id });
         return brief;
     }
-    function sendHistoryBatch(id: any, post: any) {
+    function sendHistoryBatch(id: number, post: (message: { type: 'historyChunk'; id: number; key: string; data: unknown[] }
+        | { type: 'history'; id: number; done: true }) => void): void {
         const job = historyJobs.get(id);
         if (!job)
             return;
@@ -700,7 +776,7 @@
         geographicPotential.set(fields.Cl, { key, M: fields.M, values });
         return values;
     }
-    function currentCell(cv: any, city: any) {
+    function currentCell(cv: { W: number; H: number }, city: { x: number; y: number }): number {
         return Math.max(0, Math.min(cv.H - 1, Math.floor(city.y / 2))) * cv.W +
             ((Math.floor(city.x / 2) % cv.W) + cv.W) % cv.W;
     }
@@ -780,7 +856,7 @@
         populationDensityScale(cv, settledCoasts);
         return true;
     }
-    function refreshAdministration(world: any, base: any, geography: any, affected: any, changedCells: any, realms: any = new Set()) {
+    function refreshAdministration(world: any, base: any, geography: any, affected: any, changedCells: any, realms: Pick<ReadonlySet<number>, 'has'> = new Set<number>()) {
         const cv = world.Cv, h = base.hist || world.authoredGeography, current = geography || h, { N, W, cellKm } = h;
         const D = GWor.HistoryAdministration;
         // 沿用分省的治理半径。松散诸部用该政体已标出的直辖范围，交通速度照时代计算。

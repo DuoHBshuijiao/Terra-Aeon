@@ -54,7 +54,7 @@
         declare rowBytes: number;
         declare prev: Uint8Array | Uint8ClampedArray;
         declare head: Uint8Array[];
-        declare writer: any;
+        declare writer: WritableStreamDefaultWriter<BufferSource>;
         declare out: Uint8Array[];
         declare done: Promise<void>;
         constructor(w: number, h: number, { depth = 8, color = 2, text = {} }: { depth?: number; color?: number; text?: Record<string, string> } = {}) {
@@ -112,7 +112,7 @@
                 c = crcUpdate(c, p);
                 size += p.length;
             }
-            return { blob: new Blob(parts as any, { type: 'image/png' }), crc: (c ^ 0xffffffff) >>> 0, size };
+            return { blob: new Blob(parts as BlobPart[], { type: 'image/png' }), crc: (c ^ 0xffffffff) >>> 0, size };
         }
         abort() {
             this.done.catch(() => { });
@@ -156,7 +156,7 @@
         end.setUint16(10, files.length, true);
         end.setUint32(12, cdSize, true);
         end.setUint32(16, offset, true);
-        return new Blob([...parts, ...central, end] as any, { type: 'application/zip' });
+        return new Blob([...parts, ...central, end] as BlobPart[], { type: 'application/zip' });
     }
     function save(blob: Blob, name: string): void {
         const a = document.createElement('a');
@@ -943,7 +943,7 @@
         return r === 0 || r === 180 || r === -180 ? Math.abs(r) + '°' : Math.abs(r) + '°' + (r > 0 ? 'E' : 'W');
     }
     const lonTag = () => S.shift ? `-中心${centerLon().replace('°', '')}` : '';
-    function sizes(W: number, H: number, speed?: number | null, format: string = 'png', selected: number = 0): any[] {
+    function sizes(W: number, H: number, speed?: number | null, format: string = 'png', selected: number = 0): { m: number; w: number; h: number; long?: boolean }[] {
         const limits = imageExport.limits(format);
         const lowMem = Boolean(G.AndroidDownload) || ((navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 4) < 4;
         const pixels = lowMem && format === 'png' ? Math.min(limits.pixels, 1.5e8) : limits.pixels;
@@ -973,7 +973,7 @@
             return new Uint8Array(buf, 0, Math.min(need, buf.byteLength));
         });
     }
-    async function heightBand(req: any): Promise<any> {
+    async function heightBand(req: Parameters<typeof renderBand>[0]): Promise<{ height: Float32Array; lake: Uint8Array }> {
         const m = await app().call('exportHeight', { req });
         return m.data;
     }
@@ -1031,9 +1031,9 @@
         if (!S.topics.picked.size)
             S.topics.picked.add('terrain');
     }
-    const seg = (key: string, field: string, list: any, cur: any) => `<div class="xp-seg" role="group">${list.map(([v, label, sub]: any) => `<button type="button" data-k="${key}" data-f="${field}" data-v="${v}" aria-pressed="${String(v) === String(cur)}">${esc(label)}${sub ? `<small>${esc(sub)}</small>` : ''}</button>`).join('')}</div>`;
-    const chk = (key: string, field: string, label: string, on: any, hint?: any) => `<label class="xp-chk"><input type="checkbox" data-k="${key}" data-f="${field}"${on ? ' checked' : ''}><span>${esc(label)}${hint ? `<small>${esc(hint)}</small>` : ''}</span></label>`;
-    const row = (title: string, body: string, note?: any) => `<div class="xp-row"><div class="xp-lab">${esc(title)}</div><div class="xp-ctl">${body}${note ? `<p class="xp-note">${note}</p>` : ''}</div></div>`;
+    const seg = (key: string, field: string, list: any, cur: unknown) => `<div class="xp-seg" role="group">${list.map(([v, label, sub]: any) => `<button type="button" data-k="${key}" data-f="${field}" data-v="${v}" aria-pressed="${String(v) === String(cur)}">${esc(label)}${sub ? `<small>${esc(sub)}</small>` : ''}</button>`).join('')}</div>`;
+    const chk = (key: string, field: string, label: string, on: boolean, hint?: string) => `<label class="xp-chk"><input type="checkbox" data-k="${key}" data-f="${field}"${on ? ' checked' : ''}><span>${esc(label)}${hint ? `<small>${esc(hint)}</small>` : ''}</span></label>`;
+    const row = (title: string, body: string, note?: string) => `<div class="xp-row"><div class="xp-lab">${esc(title)}</div><div class="xp-ctl">${body}${note ? `<p class="xp-note">${note}</p>` : ''}</div></div>`;
     function rasterFormat(key: string): string {
         return key === 'layers' || (key === 'gray' && S.gray.kind === 'data') ? 'png' : S[key].format;
     }
@@ -1048,15 +1048,15 @@
         const owner = key === 'layers' ? 'topics' : key;
         if (!opts.some(o => o.m === cur))
             cur = S[owner].m = (opts.filter(o => o.m <= cur).pop() || opts[0]).m;
-        return seg(owner, 'm', opts.map((o: any) => {
+        return seg(owner, 'm', opts.map((o) => {
             const detail = `${o.m}× · ${fmtMP(o.w * o.h)}`;
             const estimate = key === 'layers' ? '' : ` · 约 ${fmtTime(o.w * o.h * count / speed)}`;
             return [o.m, `${o.w.toLocaleString('zh-CN')} × ${o.h.toLocaleString('zh-CN')}`, detail + estimate + (o.long ? ' · 最高' : '')];
         }), cur);
     }
-    function svgLevels(): any {
+    function svgLevels(): { levels: { v: number; color: string; label: string; short: string }[]; base: { color: string; label: string } } {
         const w = world(), o = S.svg, hi = w.maxE + 150;
-        let land: any;
+        let land: number[];
         if (o.levels === 'simple')
             land = [0, 200, 500, 1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000, 9000];
         else if (o.levels === 'fine')
@@ -1067,7 +1067,7 @@
         }
         else
             land = [0, 100, 200, 300, 500, 750, 1000, 1250, 1500, 2000, 2500, 3000, 3500, 4000, 4500, 5000, 6000, 7000, 8000, 9000];
-        land = [...new Set(land as number[])].filter((v: number) => v === 0 || v < hi).sort((a: number, b: number) => a - b);
+        land = [...new Set(land)].filter((v: number) => v === 0 || v < hi).sort((a: number, b: number) => a - b);
         const sea: number[] = o.sea ? [-10000, -9000, -8000, -7000, -6000, -5000, -4000, -3000, -2000, -1000, -500, -200].filter((v: number) => v > w.minE - 50) : [];
         const all: number[] = [...sea, ...land];
         const top = (v: number): number => { const i = all.indexOf(v); return i < all.length - 1 ? all[i + 1] : v + (v - (all[i - 1] ?? 0)); };
@@ -1081,7 +1081,7 @@
         const d = app().data;
         if (scan?.d === d) return Promise.resolve(scan);
         if (scanning?.d === d) return scanning.promise;
-        const task: any = { d };
+        const task: { d: unknown; promise?: ReturnType<typeof measureRange> } = { d };
         scanning = task;
         task.promise = measureRange(d).finally(() => { if (scanning === task) scanning = null; });
         return task.promise;
@@ -1090,7 +1090,7 @@
         const w = world();
         let mn = Infinity, mx = -Infinity;
         const col = new Float64Array(w.W);
-        await heightField({ cancelled: false }, w, 1, (f: any, y: number, n: number) => {
+        await heightField({ cancelled: false }, w, 1, (f: { height: Float32Array; lake: Uint8Array }, y: number, n: number) => {
             for (const v of f.height) {
                 if (v < mn)
                     mn = v;
@@ -1113,7 +1113,7 @@
         return result;
     }
     // 自动：找陆地最少的那片大洋（环形滑窗求每条经线带的陆地量，取接近最少的最长一段），接缝放在它正中——两侧海面对半，大陆落在图中间
-    function autoShift(sc: any): number {
+    function autoShift(sc: { col: ArrayLike<number> }): number {
         const W = world().W, col = sc.col, R = Math.max(2, Math.round(W / 60)), win = new Float64Array(W);
         let acc = 0, lo = Infinity, hi = 0;
         for (let k = -R; k <= R; k++)
@@ -1165,7 +1165,7 @@
     const reliefOverlay = (o: { rivers: boolean; borders: boolean; graticule: boolean; gratStyle: GratStyle; gratCells: number; sea: string }): GratOverlayOptions => ({ rivers: o.rivers, borders: o.borders, graticule: o.gratStyle !== 'none', gratStyle: o.gratStyle, gratCells: o.gratCells, riverColor: o.sea === 'gray' ? 'rgba(128,132,140,.85)' : 'rgba(128,142,166,.88)', riverK: 0.62, borderColor: 'rgba(96,100,110,.75)', gratColor: 'rgba(255,255,255,.45)' });
     // 图幅预览：始终按不平移渲染一张小图并缓存，拖动时只在画布上环形重画，不再请求推演线程
     const previews = new Map<string, any>();
-    let previewWorld: any = null;
+    let previewWorld: unknown = null;
     function dropPreview(key: string): void {
         const entry = previews.get(key);
         if (!entry) return;
@@ -1173,7 +1173,7 @@
         if (entry.cv) entry.cv.width = entry.cv.height = 0;
         previews.delete(key);
     }
-    function getPreview(key: string, make: any): any {
+    function getPreview(key: string, make: (token: { cancelled?: boolean }) => Promise<HTMLCanvasElement>): HTMLCanvasElement | null {
         if (previewWorld !== app().data) {
             for (const key of previews.keys()) dropPreview(key);
             previewWorld = app().data;
@@ -1183,7 +1183,7 @@
         if (previews.size >= 6) dropPreview(previews.keys().next().value as string);
         const next: any = {};
         previews.set(key, next);
-        make(next).then((cv: any) => {
+        make(next).then((cv: HTMLCanvasElement) => {
             if (previews.get(key) !== next || previewWorld !== app().data || !dlg.open) {
                 cv.width = cv.height = 0;
                 if (previews.get(key) === next) dropPreview(key);
@@ -1204,7 +1204,7 @@
             return getPreview(['relief', worldKey(), o.sea, o.rivers, o.coast, o.borders, o.gratStyle, o.gratCells].join('|'), (token: { cancelled?: boolean }) => rasterImage(token, w, pw, ph, 'terrain', 0, reliefAux(o, pw), reliefOverlay(o), null, 'preview'));
         }
         const aux = Object.assign(a.auxObj(), { dpr: 1, gray: false, humA: 0 });
-        return getPreview(['map', worldKey(), aux.style].join('|'), (token: any) => rasterImage(token, w, pw, ph, 'terrain', 0, aux, { rivers: true, riverK: 0.8 }, null, 'preview'));
+        return getPreview(['map', worldKey(), aux.style].join('|'), (token: { cancelled?: boolean }) => rasterImage(token, w, pw, ph, 'terrain', 0, aux, { rivers: true, riverK: 0.8 }, null, 'preview'));
     }
     function paintPan(): void {
         const cv = dlg && $('canvas[data-pan]', dlg);
@@ -1264,7 +1264,9 @@
               const cv = document.createElement('canvas');
               cv.width = 192;
               cv.height = 96;
-              (cv.getContext('2d') as any).drawImage(img, 0, 0);
+              const previewContext = cv.getContext('2d');
+              if (!previewContext) return;
+              previewContext.drawImage(img, 0, 0);
               const url = a.thumbs[topic] = cv.toDataURL('image/jpeg', 0.82);
               const tile = dlg.querySelector(`[data-topic="${topic}"] + .xp-th`);
               if (tile) {
@@ -1874,7 +1876,7 @@
             endJob(j);
         }
     }
-    function eta(j: any, done: number, _total?: any): string {
+    function eta(j: { t0: number }, done: number, _total?: number): string {
         const el = (performance.now() - j.t0) / 1000;
         return done > 0.02 && el > 1.5 ? ` · 还需约 ${fmtTime(el * (1 - done) / done)}` : '';
     }
@@ -1927,7 +1929,7 @@
             rivers: o.rivers && d.rivers ? { pts: d.rivers.pts, offs: d.rivers.offs, tiers: d.rivers.tiers, widths: d.rivers.widths, measuredStrokes, qth: d.qth, maxTier: m > 1 ? 3 : 2 } : null,
             riverW: Math.max(0.5, ow / 2600)
         };
-        const worker = new Worker('app/export-worker.js?build=1711r86');
+        const worker = new Worker('app/export-worker.js?build=1711r87');
         const blob = await new Promise<Blob>((resolve, reject) => {
             j.cancel = function () { this.cancelled = true; reject(CANCEL); };
             worker.onmessage = ({ data }: MessageEvent) => {
@@ -2126,7 +2128,7 @@
                 if (ctx)
                     ctx.putImageData(new ImageData(new Uint8ClampedArray(source.buffer as ArrayBuffer, source.byteOffset, ow * n * 4), ow, n), 0, fullCanvas ? y : 0);
                 if (png) {
-                    let px: any = source;
+                    let px: Uint8Array | Uint8ClampedArray = source;
                     if (paint) {
                         paint(ctx, y, n);
                         px = ctx.getImageData(0, 0, ow, n).data;
@@ -2188,7 +2190,7 @@
     }
     async function exportTopics(j: any, w: any): Promise<void> {
         const o = S.topics, m = o.m, ow = w.W * m, oh = w.H * m, format = o.format;
-        const picked = TOPICS.flatMap((g: any) => g[2].map((x: any) => x[0])).filter((k: string) => o.picked.has(k)), files: any[] = [];
+        const picked = TOPICS.flatMap((g: any) => g[2].map((x: any) => x[0])).filter((k: string) => o.picked.has(k)), files: Parameters<typeof zipStore>[0] = [];
         const transparentWater = format === 'png' && (o.transparentSea || o.transparentLakes)
             ? { sea: o.transparentSea, lakes: o.transparentLakes } : null;
         const waterTag = transparentWater ? (o.transparentSea && o.transparentLakes ? '-水域透明' : o.transparentSea ? '-海洋透明' : '-湖泊透明') : '';
@@ -2213,12 +2215,12 @@
         rate['map'] = picked.length * ow * oh / ((performance.now() - j.t0) / 1000);
         saveRasterSet(j, files, `${safeName(w.name)}-专题图-${files.length}张-${ow}x${oh}${lonTag()}${waterTag}.zip`);
     }
-    function rasterText(w: any, label: string): any {
+    function rasterText(w: { name: string }, label: string): Record<string, string> {
         return { Title: w.name + ' · ' + label, Projection: 'equirectangular', LongitudeShift: String(S.shift), Software: '星球推演 · 世界生成器' };
     }
     async function exportLayers(j: any, w: any): Promise<void> {
         const m = S.topics.m, ow = w.W * m, oh = w.H * m, rows = bandRows(ow);
-        const paths = app().map.paths, picked = pickedLayers(), files: any[] = [];
+        const paths = app().map.paths, picked = pickedLayers(), files: Parameters<typeof zipStore>[0] = [];
         const canvas = document.createElement('canvas');
         canvas.width = ow;
         canvas.height = rows;
@@ -2255,10 +2257,10 @@
             canvas.height = 0;
         }
     }
-    function saveRasterSet(j: any, files: any[], zipName: string): void {
+    function saveRasterSet(j: any, files: Parameters<typeof zipStore>[0], zipName: string): void {
         check(j);
-        let blob: any, name: any;
-        const total2 = files.reduce((s2: number, f: any) => s2 + f.size, 0);
+        let blob: Blob | undefined, name = zipName;
+        const total2 = files.reduce((s2: number, f: { size: number }) => s2 + f.size, 0);
         if (files.length === 1) {
             blob = files[0].blob;
             name = files[0].name;
@@ -2282,17 +2284,17 @@
         if (!d) return;
         const wn = d.wonders || [], wk = d.works || [], nt = d.naturals || [], wl = d.wonderLists || [];
         const st = G.PoiUI && G.PoiUI.STATE_LABEL || {};
-        const fmtY = (y: any) => G.HistoryDate ? G.HistoryDate.label(y) : `第 ${y} 年`;
+        const fmtY = (y: number) => G.HistoryDate ? G.HistoryDate.label(y) : `第 ${y} 年`;
         const wName = (document.getElementById('worldName')?.textContent || '未命名世界').trim();
         const md = [`# ${wName} · 奇观、重大工程与自然胜景志`, '', `> 生成自 星球推演 ${G.Config.APP_VERSION} · 共收录奇观 ${wn.length} 座、重大工程 ${wk.length} 项、自然胜景 ${nt.length} 处。`, ''];
-        const row = (...cells: any[]) => md.push('| ' + cells.map(v => String(v ?? '').replace(/\|/g, '｜').replace(/[\r\n]+/g, ' ').trim() || '—').join(' | ') + ' |');
+        const row = (...cells: unknown[]) => md.push('| ' + cells.map(v => String(v ?? '').replace(/\|/g, '｜').replace(/[\r\n]+/g, ' ').trim() || '—').join(' | ') + ' |');
         const nameOf = (k: string, fb: string) => typeof a.nameOf === 'function' ? a.nameOf(k, fb) : fb;
         if (wl.length) {
             md.push('## 一、历代世界奇观榜', '');
             for (const ls of wl) {
                 md.push(`### ${ls.title || '世界奇观榜'}（${fmtY(ls.year)}）`, '');
-                (ls.items || []).forEach(({ id }: any, i: number) => {
-                    const o = wn.find((x: any) => x.id === id);
+                (ls.items || []).forEach(({ id }: { id: string | number }, i: number) => {
+                    const o = wn.find((x: { id: string | number }) => x.id === id);
                     if (o) md.push(`${i + 1}. **${nameOf('wonder:' + o.id, o.name)}**（${o.form || o.base} · ${st[o.now] || o.now} · 营造国：${o.builder?.country || '古国'}）`);
                 });
                 md.push('');
@@ -2307,7 +2309,7 @@
         for (const k of wk) {
             if (!G.PoiUI) break;
             // 工程段按地理走向排列，始修段不一定排在首位。
-            const parts = (k.segs || []).map((_seg: any, i: number) => G.PoiUI.workProfile(k, i));
+            const parts = (k.segs || []).map((_seg: unknown, i: number) => G.PoiUI.workProfile(k, i));
             if (!parts.length) {
                 row(nameOf('work:' + k.id, k.name), k.cat || '工程', st[k.now] || k.now, k.builder?.country || '历代王朝', '—', Number.isFinite(k.start) ? fmtY(k.start) : '—', '—');
                 continue;

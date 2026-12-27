@@ -1,9 +1,52 @@
     const inWorker = typeof document === 'undefined' && typeof importScripts === 'function';
-    const RESOURCE_BUILD = '1711r86';
-    if (inWorker)
+    const RESOURCE_BUILD = '1711r87';
+    const mesoHelperWor = inWorker && new URL(self.location.href).searchParams.has('mesoHelper');
+    const coastHelperWor = mesoHelperWor && new URL(self.location.href).searchParams.get('mesoHelper') === 'coast';
+    if (coastHelperWor)
+        importScripts('noise-core.js?build=' + RESOURCE_BUILD, 'noise.js?build=' + RESOURCE_BUILD);
+    else if (mesoHelperWor)
+        importScripts('meso-terrain.js?build=' + RESOURCE_BUILD, 'render.js?build=' + RESOURCE_BUILD);
+    else if (inWorker)
         importScripts(...['../data/naturals.js', '../data/works.js', '../data/wonders.js', 'noise-core.js', 'noise.js', 'edges.js', 'libraries.js', 'toponymy.js', 'han-toponymy.js', 'phono-toponymy.js', 'anthroponymy.js', 'historical-names.js', 'culture-ext.js', 'naming.js', 'admin.js', 'religions.js', 'human-rules.js', 'human-anchors.js', 'human-population.js', 'human-economy.js', 'human-fortifications.js', 'holy-war.js', 'history/date.js', 'military.js', 'terrain-coast.js', 'terrain-import.js', 'planet.js', 'terrain-evolve.js', 'ancient-sea.js', 'ancient-fault.js', 'ancient-uplands.js', 'world-tree.js', 'ancient-placement.js', 'climate-normals.js', 'climate.js', 'hydro.js', 'soil.js', 'navigation-overland.js', 'navigation.js', 'history/query.js', 'life-paths.js', 'life-story.js', 'life.js', 'life-text.js', 'ice-refuge.js', 'society.js', 'road-display.js', 'borders.js', 'citysite.js', 'city-input.js', 'magic.js', 'magic-relief.js', 'geomorph-fields.js', 'meso-terrain.js', 'render.js', 'naturals.js', 'history/regions.js', 'history/dawn.js', 'history/cities.js', 'history/domestic-roads.js', 'history/administration.js', 'history/province-regime.js', 'history/territory.js', 'history/works-sim.js', 'history/works-geo.js', 'history/magic-civil.js', 'history/wonders.js', 'history/peoples.js', 'history/polity.js', 'history/outline.js', 'history/heritage.js', 'history/dejure.js', 'history/church.js', 'history/apply.js', 'history/index.js', 'coast-noise.js', 'coast-field.js', 'creation.js', 'creation-human.js', 'creation-bridge.js', 'creation-current.js', 'creation-finalize.js', 'earth-cache.js', 'world-snapshot.js', '../app/world-package.js'].map(src => src + '?build=' + RESOURCE_BUILD));
-    const GWor: any = self;
-    let world: any = null, atlas: object | null = null, RWor: any = null, preparedCurrent: { base: object; next: { P: object; Hy: object; K: object; Cl: object }; renderer: object } | null = null, rollbackCurrent: object | null = null;
+    // 经典脚本共享的全局绑定。显式列出旧模块，取名与人物生成使用各自的接口。
+    type WorkerLegacyModules = Pick<typeof G,
+        'AdminSys' | 'AncientFault' | 'AncientPlacement' | 'AncientSea' | 'AncientUplands' | 'AtlasCoastField' |
+        'Borders' | 'CityInput' | 'CitySite' | 'Climate' | 'Creation' | 'CreationBridge' | 'CreationCurrent' |
+        'CreationFinalize' | 'DataNaturals' | 'DeepAtlas' | 'EarthCache' | 'History' | 'HistoryAdministration' |
+        'HistoryApply' | 'HistoryDawn' | 'HistoryDejure' | 'HistoryRegions' | 'HumanAnchors' | 'HumanRules' |
+        'Hydro' | 'MagicCivil' | 'MagicField' | 'MagicRelief' | 'MesoTerrain' | 'NaturalWonders' | 'Navigation' |
+        'Noise' | 'Planet' | 'RegimeProvinces' | 'Render' | 'roadDisplay' | 'Society' | 'Soil' | 'TerrainEvolve' |
+        'TerrainImport' | 'WorldPackage' | 'WorldSnapshot' | 'WorldTree'>;
+    interface WorkerScriptScope extends WorkerLegacyModules {
+        navigator: Navigator;
+        NavigationOverland: { withGeneration<T>(P: OverlandPlanet, Hy: OverlandHydro, run: () => T): T };
+        NameGen: NameGenApi;
+        CULTURE_LIBRARIES: NameLib[];
+        Life: {
+            generate(history: object, cfg: object, request: object, navigate: unknown, environment?: object): object;
+            validateRecord(person: object, key: string): void;
+        };
+    }
+    const GWor = self as typeof self & WorkerScriptScope;
+    interface WorkerMapRenderer {
+        pal: Record<string, ArrayLike<number>>;
+        political?(): {
+            C: { A: ArrayLike<number>; B: ArrayLike<number>; off: ArrayLike<number>; pts: Float32Array };
+            topicOf(member: number): number;
+        } | null;
+        renderTerrainPatch(req: object, patch: object, water: object | null): Uint8ClampedArray | null;
+        render(req: { field: 'height' }): { height: Float32Array; lake: Uint8Array };
+        render(req: Record<string, unknown>): StripRenderBuffer;
+    }
+    type WorkerPublishedWorld = Pick<Parameters<typeof publishWorld>[0],
+        'P' | 'Cl' | 'K' | 'M' | 'Hy' | 'Cv' | 'Hc' | 'potential' | 'history' | 'historySource' |
+        'historyCv' | 'terrainBase' | 'authoredGeography' | 'generationMs' | 'soloSoil'> & {
+        cfg: NameGenConfig & { seed: number; radius: number; terrainV: number; earthReference?: unknown;
+            terrainInput?: unknown; magic?: { enabled?: boolean; [key: string]: unknown };
+            riverEdits?: unknown; soloRolls: Record<string, number> };
+    };
+    // 首次 publishWorld 之前没有当前世界，消息入口按是否已就绪进行分派。
+    let world: WorkerPublishedWorld, atlas: object | null = null, RWor: WorkerMapRenderer | null = null, preparedCurrent: { base: object; next: { P: object; Hy: object; K: object; Cl: object }; renderer: WorkerMapRenderer } | null = null, rollbackCurrent: object | null = null;
     interface StagedWorldPack {
         token: number;
         world: Record<string, unknown>;
@@ -33,7 +76,7 @@
         const { terrainInput, creationTerrain, ...settings } = cfg;
         return JSON.stringify(settings);
     }
-    const natureConfigKey = GWor.Creation.natureConfigKey;
+    const natureConfigKey = GWor.Creation?.natureConfigKey;
     function equalRaster(a: ArrayLike<number> | null | undefined, b: ArrayLike<number> | null | undefined) {
         if (a === b)
             return true;
@@ -471,20 +514,25 @@
         }
         return A;
     }
-    function populationDensityScale(Cv: { W: number; H: number; popDensity: ArrayLike<number>; populationDensitySmoothed?: Float32Array; land: ArrayLike<number>; ice: ArrayLike<number>; hist: { area: ArrayLike<number> }; stats: { populationDensityMean?: number; populationDensityUniform?: boolean; populationDensityBreaks?: number[]; populationDensityHigh?: number } }, settledCoasts?: { has(i: number): boolean }, rowArea: ArrayLike<number> = Cv.hist.area) {
+    function populationDensityScale(Cv: { W: number; H: number; popDensity: ArrayLike<number>; populationDensitySmoothed?: Float32Array; land: ArrayLike<number>; ice: ArrayLike<number>; hist?: { area: ArrayLike<number>; histV?: number }; stats: { populationDensityMean?: number; populationDensityUniform?: boolean; populationDensityBreaks?: number[]; populationDensityHigh?: number } }, settledCoasts?: { has(i: number): boolean }, rowArea?: ArrayLike<number>): void {
         // 同一世界以有人陆地的面积加权分位数分级；平滑时海洋、冰盖和无人区不参与平均。
         const { W, H } = Cv, N = Cv.popDensity.length;
-        const smoothDensity = Cv.populationDensitySmoothed = new Float32Array(N), weights = new Float32Array(N);
-        const tmpDensity = new Float32Array(N), tmpWeights = new Float32Array(N);
+        // hv7 的承载力已在分配前柔化。再次跨区平滑会把人口移到相邻区块。
+        // 无地表居民的世界由 refreshAuthored 直接提供行面积，没有历史对象。
+        const areaByRow = rowArea ?? Cv.hist?.area;
+        if (!areaByRow) throw new Error('人口密度统计缺少行面积');
+        const allocated = (Cv.hist?.histV ?? 0) >= 7;
+        const smoothDensity = Cv.populationDensitySmoothed = new Float32Array(N), weights = new Float32Array(allocated ? 0 : N);
+        const tmpDensity = new Float32Array(weights.length), tmpWeights = new Float32Array(weights.length);
         const occupied = (i: number) => Cv.popDensity[i] > 0 && (Cv.land[i] && !Cv.ice[i] || settledCoasts?.has(i));
         // 在对数域平滑（几何平均）：稠密核心与稀疏四野之间是等比的渐变，不会被几个极值格拉成一圈深色硬边
         for (let i = 0; i < N; i++)
-            if (occupied(i)) {
+            if (!allocated && occupied(i)) {
                 smoothDensity[i] = Math.log(Cv.popDensity[i]);
                 weights[i] = 1;
             }
         // 滑动窗口一次处理人口和覆盖面积，复用四张网格，避免逐格重复求和与分配多组临时数组。
-        for (let it = 0; it < 2; it++) {
+        for (let it = 0; !allocated && it < 2; it++) {
             for (let y = 0; y < H; y++) {
                 const row = y * W;
                 let v = 0, w = 0;
@@ -531,8 +579,8 @@
         let minDensity = Infinity, maxDensity = 0, inhabitedArea = 0, inhabitants = 0;
         for (let i = 0; i < smoothDensity.length; i++)
             if (occupied(i)) {
-                smoothDensity[i] = Math.exp(smoothDensity[i] / weights[i]);
-                const v = smoothDensity[i], area = rowArea[(i / Cv.W) | 0];
+                smoothDensity[i] = allocated ? Cv.popDensity[i] : Math.exp(smoothDensity[i] / weights[i]);
+                const v = smoothDensity[i], area = areaByRow[(i / Cv.W) | 0];
                 minDensity = Math.min(minDensity, v);
                 maxDensity = Math.max(maxDensity, v);
                 inhabitedArea += area;
@@ -551,7 +599,7 @@
             for (let i = 0; i < smoothDensity.length; i++)
                 if (occupied(i)) {
                     const k = Math.min(bins - 1, Math.floor((Math.log(smoothDensity[i]) - lo) / span * bins));
-                    hist[k] += rowArea[(i / Cv.W) | 0];
+                    hist[k] += areaByRow[(i / Cv.W) | 0];
                 }
             // 最高一档的色带延伸到 99.5% 分位：最稠密的核心仍有由浅入深的层次，不会整片涂成同一种最深色
             const percentiles = [0.1, 0.35, 0.65, 0.9, 0.995], values: number[] = [];

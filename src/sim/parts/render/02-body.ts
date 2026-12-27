@@ -308,12 +308,14 @@
             ps: sampleGrid(K.Ps[season], gx, W, climateRow, cW) };
     }
     // 河谷只调整陆地高程。港城和航线在 projectSites 中贴合真实岸线，显示层不再挖湾。
-    function valleyKit({ W, H }: { W: number; H: number }, marine: any, baseAt: (x: number, y: number) => number, terrainChannels: any) {
+    type ValleyDataRen = { cnt: Int32Array; ids: Int32Array; Sf: Float64Array };
+    function valleyKit({ W, H }: { W: number; H: number }, marine: any, baseAt: (x: number, y: number) => number, terrainChannels: any, initial?: ValleyDataRen | null) {
         const N = W * H;
         const wrapX = (x: number) => ((x % W) + W) % W;
-        let kit: any; // 首次放大出图时才建（约百万次地表采样），之后整张世界复用
+        let kit: ValleyDataRen | null | undefined = initial; // 首次放大出图时才建（约百万次地表采样），之后整张世界复用
         const cellOf = (gx: number, gy: number) => Math.min(H - 1, Math.max(0, Math.floor(gy))) * W + wrapX(Math.floor(gx));
         return {
+            snapshot(): ValleyDataRen | null { this.near(0, 0); return kit ?? null; },
             near(gx: number, gy: number) {
                 if (kit === undefined) {
                     G.Noise.setCoastDistFast(true);
@@ -332,7 +334,7 @@
             bed(gx: number, gy: number, offset?: number[]): boolean {
                 return !!kit && applyKit(kit,gx,gy,0,true,offset) === 1;
             },
-            apply(gx: number, gy: number, elevation: number): number { return applyKit(kit, gx, gy, elevation); }
+            apply(gx: number, gy: number, elevation: number): number { return kit ? applyKit(kit, gx, gy, elevation) : elevation; }
         };
         function buildKit() {
         const R = terrainChannels.rivers, qth = terrainChannels.qth || 1;
@@ -455,7 +457,7 @@
         each((c, i) => { ids[fill[c]++] = i; });
         return { cnt, ids, Sf: Float64Array.from(S) };
         }
-        function applyKit({ cnt, ids, Sf }: { cnt: Int32Array; ids: Int32Array; Sf: Float64Array }, gx: number, gy: number, eR: number, bedOnly = false, offset?: number[]): number {
+        function applyKit({ cnt, ids, Sf }: ValleyDataRen, gx: number, gy: number, eR: number, bedOnly = false, offset?: number[]): number {
             const c = cellOf(gx, gy);
             let r0 = eR, gR = 1, fR = 0;
             for (let k = cnt[c]; k < cnt[c + 1]; k++) {

@@ -552,6 +552,8 @@ export interface MesoErodeExports {
   memory: WebAssembly.Memory;
   meso_prepare(w: number, h: number): number;
   meso_buffer(slot: number): number;
+  /** Optional single intermediate pass. Only OutElev is consumed. */
+  meso_incision?(w: number, h: number, kIncision: number, mExp: number, nExp: number, diffCoeff: number, maxDrop: number): void;
   meso_run(
     w: number,
     h: number,

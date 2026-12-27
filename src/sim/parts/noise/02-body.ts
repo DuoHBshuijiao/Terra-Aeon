@@ -1,8 +1,16 @@
     function gridSD(S: ArrayLike<number>, W: number, H: number, x: number, y: number) {
-        const sx0 = x - 0.5, sy0 = Math.min(H - 1.001, Math.max(0, y - 0.5)), sx = ((sx0 % W) + W) % W, xi = sx | 0, tx = sx - xi, xj = xi + 1 === W ? 0 : xi + 1, yi = sy0 | 0, ty = sy0 - yi, yj = Math.min(H - 1, yi + 1);
+        const sx0 = x - 0.5, sy0 = Math.min(H - 1.001, Math.max(0, y - 0.5)), sx = coastX(sx0, W), xi = sx | 0, tx = sx - xi, xj = xi + 1 === W ? 0 : xi + 1, yi = sy0 | 0, ty = sy0 - yi, yj = Math.min(H - 1, yi + 1);
         return (S[yi * W + xi] * (1 - tx) + S[yi * W + xj] * tx) * (1 - ty) + (S[yj * W + xi] * (1 - tx) + S[yj * W + xj] * tx) * ty;
     }
-    function buildCoastDT(A: any, W: number, H: number, tx: number, ty: number) {
+    interface CoastSamples {
+        x: number; y: number; n: number; values: Float64Array;
+        width: number; height: number; version: number; near: ArrayLike<number> | undefined;
+        warp: number | undefined; rough: number | undefined; terrain: object | undefined; shore: object | undefined;
+    }
+    interface CoastTiles extends Map<number, Float32Array | null> {
+        recent?: CoastSamples[];
+    }
+    function buildCoastDT(A: ArrayLike<number>, W: number, H: number, tx: number, ty: number, tiles: CoastTiles): Float32Array | null {
         // EDT uses cos(latitude) for horizontal distances. Retain the full
         // physical search radius even at the poleward edge of this tile.
         const pole = Math.max(0, Math.min(ty*DT_TILE,H-(ty+1)*DT_TILE)-DT_MARGIN);
@@ -19,24 +27,63 @@
                 }
         if (!near)
             return null;
-        const n = span * DT_RES, N = n * n, cv = new Float32Array(N), NR = CTX.lakeNearOf.get(A);
+        const n = span * DT_RES, N = n * n, NR: ArrayLike<number> | undefined = CTX.lakeNearOf.get(A);
+        // 相邻 EDT 块的扩边重叠。只复用同一场、同一未环绕坐标的原始取样，
+        // 不拼接距离结果（纬度权重与搜索边界属于当前块）。清理 dtCache 时一并失效。
+        const recent = tiles.recent ??= [], x0 = cx0 * DT_RES, y0 = cy0 * DT_RES;
+        const values = new Float64Array(N).fill(NaN);
+        const version: number = CTX.coastVersion, warp: number | undefined = CTX.warpAmp.get(A);
+        const rough: number | undefined = CTX.roughOf.get(A), terrain: object | undefined = CTX.terrainBindings.get(A);
+        const shore: object | undefined = CTX.surveyedShore.get(A);
+        for (const prev of recent) {
+            if (prev.width !== W || prev.height !== H || prev.version !== version || prev.near !== NR ||
+                prev.warp !== warp || prev.rough !== rough || prev.terrain !== terrain || prev.shore !== shore) continue;
+            const dx = prev.x - x0, dy = prev.y - y0;
+            const left = Math.max(0, dx), right = Math.min(n, dx + prev.n);
+            if (left >= right) continue;
+            const end = Math.min(n, dy + prev.n);
+            for (let j = Math.max(0, dy); j < end; j++) {
+                const start = (j - dy) * prev.n + left - dx;
+                values.set(prev.values.subarray(start, start + right - left), j * n + left);
+            }
+        }
         let any = false, all = true;
         for (let j = 0; j < n; j++) {
             const y = Math.min(H - 0.001, Math.max(0.001, cy0 + (j + 0.5) / DT_RES));
+            if (j && (y === 0.001 || cy0 + (j - 0.5) / DT_RES >= H - 0.001)) {
+                values.copyWithin(j * n, (j - 1) * n, j * n);
+                continue;
+            }
             for (let i = 0; i < n; i++) {
+                const k = j * n + i;
+                if (!Number.isNaN(values[k])) {
+                    if (values[k] <= 0) any = true;
+                    else all = false;
+                    continue;
+                }
                 // 离格网海岸 2.5 格以外海陆已定（显示岸线与格网岸线相差不过一格左右），不必逐点求值
                 const gx = cx0 + (i + 0.5) / DT_RES, g = gridSD(S, W, H, gx, y);
                 let v = g > DT_BAND ? 100 : g < -DT_BAND ? -100 : coastSurface(A, W, H, gx, y, true);
                 if (NR && v <= 0) {
-                    const sx = (((gx - 0.5) % W) + W) % W, xi = sx | 0, xj = xi + 1 === W ? 0 : xi + 1, yi = Math.min(H - 1, Math.max(0, Math.floor(y - 0.5))), yj = Math.min(H - 1, yi + 1);
+                    const sx = coastX(gx - 0.5, W), xi = sx | 0, xj = xi + 1 === W ? 0 : xi + 1, yi = Math.min(H - 1, Math.max(0, Math.floor(y - 0.5))), yj = Math.min(H - 1, yi + 1);
                     if (NR[yi * W + xi] > 4 && NR[yi * W + xj] > 4 && NR[yj * W + xi] > 4 && NR[yj * W + xj] > 4)
                         v = 100;
                 }
-                cv[j * n + i] = v;
+                values[k] = v;
                 if (v <= 0)
                     any = true;
                 else
                     all = false;
+            }
+        }
+        // 常规纬度保留最近 8 块，高纬度随扩边缩减块数，每个场最多约 512 KiB。
+        recent.unshift({ x: x0, y: y0, n, values, width: W, height: H, version, near: NR, warp, rough, terrain, shore });
+        let retained = 0;
+        for (let i = 0; i < recent.length; i++) {
+            retained += recent[i].values.byteLength;
+            if (i >= 8 || retained > 512 * 1024) {
+                recent.length = i;
+                break;
             }
         }
         const m = DT_TILE * DT_RES + 2, out = new Float32Array(m * m);
@@ -44,6 +91,7 @@
             out.fill(any ? -DT_MAX : DT_MAX);
             return out;
         }
+        const cv = Float32Array.from(values);
         const extra = (margin-DT_MARGIN)*DT_RES, full = m+2*extra;
         const rustOut = buildCoastDTRust(cv, n, full, cy0, H);
         if (rustOut) {
@@ -56,39 +104,34 @@
         }
         // 亚采样精度：紧挨岸线的采样点按与邻点的线性插值给出到零线的距离，再做两遍（陆→海、海→陆）得带符号距离
         // land=true：源为“紧挨岸线的陆地采样点”，各自带上到零线的亚采样距离（与邻点线性插值）；land=false 同理为海侧
-        const seed = (land: boolean) => {
-            const f = new Float64Array(N).fill(1e20);
-            for (let j = 0; j < n; j++)
-                for (let i = 0; i < n; i++) {
-                    const k = j * n + i, a = cv[k];
-                    if ((a > 0) !== land)
-                        continue;
-                    let best = 1e20;
-                    const nb = (b: number) => { if ((b > 0) === land)
-                        return; const t = a / (a - b); if (t * t < best)
-                        best = t * t; };
-                    if (i > 0)
-                        nb(cv[k - 1]);
-                    if (i < n - 1)
-                        nb(cv[k + 1]);
-                    if (j > 0)
-                        nb(cv[k - n]);
-                    if (j < n - 1)
-                        nb(cv[k + n]);
-                    f[k] = best;
-                }
-            return f;
+        // 每条水平、垂直边只检查一次。两侧各自计算分数，保留原浮点运算顺序。
+        const land = new Float64Array(N).fill(1e20), sea = new Float64Array(N).fill(1e20);
+        const edge = (k: number, l: number): void => {
+            const a = cv[k], b = cv[l];
+            if ((a > 0) === (b > 0)) return;
+            const fa = a > 0 ? land : sea, fb = b > 0 ? land : sea;
+            const ta = a / (a - b), tb = b / (b - a);
+            if (ta * ta < fa[k]) fa[k] = ta * ta;
+            if (tb * tb < fb[l]) fb[l] = tb * tb;
         };
+        for (let j = 0; j < n; j++)
+            for (let i = 0; i < n; i++) {
+                const k = j * n + i;
+                if (i) edge(k, k - 1);
+                if (j) edge(k, k - n);
+            }
+        // 纵向变换仍搜索完整扩边，只将最终输出所需的行交给横向变换。
+        const off = margin * DT_RES - 1;
         const col = new Float64Array(n), dd = new Float64Array(n), v = new Int32Array(n), z = new Float64Array(n + 1);
         const pass = (f: Float64Array) => {
             for (let i = 0; i < n; i++) {
                 for (let j = 0; j < n; j++)
                     col[j] = f[j * n + i];
                 edt1(col, n, 1, dd, v, z);
-                for (let j = 0; j < n; j++)
+                for (let j = off; j < off + m; j++)
                     f[j * n + i] = dd[j];
             }
-            for (let j = 0; j < n; j++) {
+            for (let j = off; j < off + m; j++) {
                 const y = cy0 + (j + 0.5) / DT_RES, c = Math.max(0.15, Math.cos((0.5 - y / H) * Math.PI));
                 for (let i = 0; i < n; i++)
                     col[i] = f[j * n + i];
@@ -98,7 +141,7 @@
             }
             return f;
         };
-        const toSea = pass(seed(true)), toLand = pass(seed(false)), off = margin * DT_RES - 1;
+        const toSea = pass(land), toLand = pass(sea);
         for (let j = 0; j < m; j++)
             for (let i = 0; i < m; i++) {
                 const k = (j + off) * n + i + off;
@@ -108,23 +151,25 @@
         return out;
     }
     // 到显示岸线的带符号距离（格，陆为正）；离岸太远的块返回 NaN
-    function coastTrueDist(A: any, W: number, H: number, x: number, y: number) {
-        let M = CTX.dtCache.get(A);
-        if (!M) {
-            M = new Map<any, any>();
-            CTX.dtCache.set(A, M);
-        }
-        x = ((x % W) + W) % W;
+    function coastTrueDist(A: ArrayLike<number>, W: number, H: number, x: number, y: number): number {
+        x = coastX(x, W);
         y = Math.min(H - 0.001, Math.max(0.001, y));
         if (gridSD(coastSD(A, W, H), W, H, x, y) > DT_MAX + DT_BAND)
             return NaN; // 离岸很远：不必建块
+        let M: CoastTiles | undefined = CTX.dtCache.get(A);
+        if (!M) {
+            M = new Map<number, Float32Array | null>();
+            CTX.dtCache.set(A, M);
+        }
         const tx = Math.floor(x / DT_TILE), ty = Math.floor(y / DT_TILE), key = ty * 65536 + tx;
         let T = M.get(key);
         if (T === undefined) {
-            T = buildCoastDT(A, W, H, tx, ty);
+            T = buildCoastDT(A, W, H, tx, ty, M);
             M.set(key, T);
-            if (M.size > DT_KEEP)
-                M.delete(M.keys().next().value);
+            if (M.size > DT_KEEP) {
+                const oldest = M.keys().next();
+                if (!oldest.done) M.delete(oldest.value);
+            }
         }
         if (!T)
             return NaN;
@@ -137,27 +182,16 @@
     function setFlatMask(A: any, mask: any) { if (A && mask)
         CTX.flatOf.set(A, mask); }
     const FLAT_WARP = 0.45;
-    function elevPos(A: any, W: number, H: number, x: number, y: number) {
+    function elevPos(A: ArrayLike<number>, W: number, H: number, x: number, y: number): number[] | null {
         if (!sea2(A) || CTX.terrainBindings.has(A))
             return null;
-        const F = CTX.flatOf.get(A);
-        let af = 0;
-        if (F) {
-            const sx0 = x - 0.5, sy0 = Math.min(H - 1.001, Math.max(0, y - 0.5)), sx = ((sx0 % W) + W) % W, xi = sx | 0, tx = sx - xi, xj = xi + 1 === W ? 0 : xi + 1, yi = sy0 | 0, ty = sy0 - yi, yj = Math.min(H - 1, yi + 1);
-            af = FLAT_WARP * ((F[yi * W + xi] * (1 - tx) + F[yi * W + xj] * tx) * (1 - ty) + (F[yj * W + xi] * (1 - tx) + F[yj * W + xj] * tx) * ty);
-        }
-        if (!(af > 0.001))
-            return coastPos(A, W, H, x, y);
-        const P = coastProx(A, W, H), sx0 = x - 0.5, sy0 = Math.min(H - 1.001, Math.max(0, y - 0.5)), sx = ((sx0 % W) + W) % W, xi = sx | 0, tx = sx - xi, xj = xi + 1 === W ? 0 : xi + 1, yi = sy0 | 0, ty = sy0 - yi, yj = Math.min(H - 1, yi + 1);
-        const p = (P[yi * W + xi] * (1 - tx) + P[yi * W + xj] * tx) * (1 - ty) + (P[yj * W + xi] * (1 - tx) + P[yj * W + xj] * tx) * ty;
-        const f = 1 - Math.abs(p), ac = f <= 0.001 ? 0 : SEA_WARP * Math.min(1, f * 1.6), a = Math.max(ac, af);
-        const lo = (x / W) * Math.PI * 2, la = (0.5 - y / H) * Math.PI, c = Math.cos(la), k = W / (2 * Math.PI);
-        const px = c * Math.cos(lo) * k, py = c * Math.sin(lo) * k, pz = Math.sin(la) * k;
-        posOut[0] = x + a * (warpN(px * 0.42, py * 0.42, pz * 0.42) * 0.62 + warpN(px * 1.1 + 7.3, py * 1.1, pz * 1.1) * 0.26 + warpN(px * 2.9 - 2.1, py * 2.9, pz * 2.9 + 4.4) * 0.12) / Math.max(0.35, c);
-        posOut[1] = Math.min(H - 0.001, Math.max(0.001, y + a * (warpN(px * 0.42 - 13.1, py * 0.42, pz * 0.42 + 5.2) * 0.62 + warpN(px * 1.1, py * 1.1 - 3.9, pz * 1.1) * 0.26 + warpN(px * 2.9, py * 2.9 + 8.8, pz * 2.9 - 1.7) * 0.12)));
+        const F: ArrayLike<number> | undefined = CTX.flatOf.get(A);
+        const q = coastWarp2(A, W, H, x, y, SEA_WARP, F);
+        posOut[0] = q[0];
+        posOut[1] = Math.min(H - 0.001, Math.max(0.001, q[1]));
         return posOut;
     }
-    function coastDist(cv: number, A: any, W: number, H: number, x: number, y: number) {
+    function coastDist(cv: number, A: ArrayLike<number>, W: number, H: number, x: number, y: number) {
         const s2 = sea2(A);
         if (!CTX.distFast && !CTX.terrainBindings.has(A)) { // 海岸与湖岸同法
             const de = coastTrueDist(A, W, H, x, y);
@@ -178,7 +212,7 @@
             x = q[0];
             y = Math.min(H - 0.001, Math.max(0.001, q[1]));
         }
-        const S = coastSD(A, W, H), sx0 = x - 0.5, sy0 = Math.min(H - 1.001, Math.max(0, y - 0.5)), sx = ((sx0 % W) + W) % W, xi = sx | 0, tx = sx - xi, xj = xi + 1 === W ? 0 : xi + 1, yi = sy0 | 0, ty = sy0 - yi, yj = Math.min(H - 1, yi + 1);
+        const S = coastSD(A, W, H), sx0 = x - 0.5, sy0 = Math.min(H - 1.001, Math.max(0, y - 0.5)), sx = coastX(sx0, W), xi = sx | 0, tx = sx - xi, xj = xi + 1 === W ? 0 : xi + 1, yi = sy0 | 0, ty = sy0 - yi, yj = Math.min(H - 1, yi + 1);
         const dg = Math.max(0, (S[yi * W + xi] * (1 - tx) + S[yi * W + xj] * tx) * (1 - ty) + (S[yj * W + xi] * (1 - tx) + S[yj * W + xj] * tx) * ty);
         const t = cv / 100;
         if (t >= 0.85)
@@ -195,7 +229,7 @@
         const v = Math.max(0, Math.min(1, (dg - 1.2) / 1.0)), w2 = v * v * (3 - 2 * v);
         return r + (dg - r) * w2;
     }
-    function coastCap(cv: number, A: any, W: number, H: number, x: number, y: number) {
+    function coastCap(cv: number, A: ArrayLike<number> | null, W: number, H: number, x: number, y: number) {
         if (!A) {
             const t = cv / 100;
             return t >= 0.999 ? Infinity : t <= 0 ? 0 : 110 * t / (1 - t);
@@ -207,16 +241,13 @@
         let slope = COAST_SLOPE;
         if (sea2(A)) {
             const lo = (x / W) * Math.PI * 2, la = (0.5 - y / H) * Math.PI, c = Math.cos(la), k = W / (2 * Math.PI);
-            const s = coastN(c * Math.cos(lo) * k * 0.11 - 23, c * Math.sin(lo) * k * 0.11, Math.sin(la) * k * 0.11 + 41) * 0.7 + coastN(c * Math.cos(lo) * k * 0.33, c * Math.sin(lo) * k * 0.33 + 12, Math.sin(la) * k * 0.33) * 0.3;
-            slope *= Math.exp(1.1 * s + 0.9 * coastBulge(A, W, H, x, y));
+            const px = c * Math.cos(lo) * k, py = c * Math.sin(lo) * k, pz = Math.sin(la) * k;
+            const s = coastN(px * 0.11 - 23, py * 0.11, pz * 0.11 + 41) * 0.7 + coastN(px * 0.33, py * 0.33 + 12, pz * 0.33) * 0.3;
+            // 与 shoreValue 岸线起伏同源的最低频层，让岬角岸坡陡、海湾岸坡缓。
+            const bulge = coastN(px * 0.9, py * 0.9, pz * 0.9);
+            slope *= Math.exp(1.1 * s + 0.9 * bulge);
         }
         return slope * CTX.coastKm * COAST_REACH * u / (1 - u);
-    }
-    // 岸线起伏与陆上地势同源：海岸零线的格下岬湾来自 shoreValue 里的分形起伏，这里取它最低频的一层（不扭曲，岸坡只随之缓变）——
-    // 岬角（起伏为正、陆地被推向海里）岸坡陡、山脊一路伸到海边；海湾（为负）岸坡缓、湾后是低平谷地。等高线于是随岸线的岬湾起伏，不再与岸线各走各的。
-    function coastBulge(_A: unknown, W: number, H: number, x: number, y: number) {
-        const lo = (x / W) * Math.PI * 2, la = (0.5 - y / H) * Math.PI, c = Math.cos(la), k = W / (2 * Math.PI);
-        return coastN(c * Math.cos(lo) * k * 0.9, c * Math.sin(lo) * k * 0.9, Math.sin(la) * k * 0.9);
     }
     const smin = (b: number, c: number) => { if (c === Infinity)
         return b; const r = b / Math.max(1e-6, c), r4 = r * r * r * r; return b / Math.sqrt(Math.sqrt(1 + r4)); };
@@ -373,10 +404,10 @@
         return level + (e - level) * t;
     }
     // 地形设色与道路断面使用同一组局部起伏，避免两种比例尺下山谷错位。
-    function reliefSampler(W: number, n2: any, j2: any) {
+    function reliefSampler(W: number, n2: (x: number, y: number) => number, j2: (x: number, y: number) => number) {
         // 缩放细节：低地是柔和的分形起伏；起伏越大（山地）越多换成“脊状”多重分形——尖脊、支脊与其间的冲沟，
         // 坐标先做一次轻微域扭曲，山脊不再是均匀的圆团。均值为零，不整体抬高或压低地表。
-        function reliefNoise(x: number, y: number, octaves: number, amplitude: number) {
+        function reliefNoise(x: number, y: number, octaves: number, amplitude: number): number {
             let sum = 0, frequency = 0.9, a = amplitude;
             for (let octave = 0; octave < octaves; octave++) {
                 sum += n2(x * frequency, y * frequency) * a;
@@ -399,7 +430,7 @@
             }
             return sum * (1 - 0.5 * rugged) + ridge * rugged;
         }
-        function wrappedReliefNoise(x: number, y: number, octaves: number, amplitude: number) {
+        function wrappedReliefNoise(x: number, y: number, octaves: number, amplitude: number): number {
             if (x < 0 || x >= W)
                 x = ((x % W) + W) % W;
             const detail = reliefNoise(x, y, octaves, amplitude);

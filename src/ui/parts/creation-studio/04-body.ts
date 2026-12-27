@@ -202,7 +202,7 @@
         }
     }
     // 收集上次自然预览后受影响的区域；海岸采样最多影响笔迹外 12 格。
-    function growLiveBox(x: number, y: number, last: any) {
+    function growLiveBox(x: number, y: number, last: readonly number[] | null | undefined) {
         const d = doc(), r = brush().size * (S.tool === 'mountain' ? 5 : 1.9) + 14, y0 = Math.max(0, Math.min(y, last ? last[1] : y) - r), y1 = Math.min(d.H, Math.max(y, last ? last[1] : y) + r), lat = Math.min(y0, d.H - y1), cl = Math.max(0.05, Math.sin(Math.PI * Math.max(0, lat) / d.H)), rx = Math.min(d.W / 2, r / cl), lx = last ? last[0] : x;
         let x0 = Math.min(x, lx) - rx, x1 = Math.max(x, lx) + rx;
         if (x0 < 0 || x1 >= d.W || x1 - x0 >= d.W) {
@@ -253,9 +253,9 @@
     const COUNTRY_PARTS = ['country', 'province', 'cities'];
     const fmtArea = (a: number) => a >= 1e4 ? `${(a / 1e4).toFixed(a >= 1e5 ? 0 : 1)} 万平方公里` : `${Math.max(100, Math.round(a / 100) * 100).toLocaleString('zh-CN')} 平方公里`;
     const cellArea = (d: { radius?: number; W: number; H: number }, y: number) => { const R = d.radius || 6400; return (2 * Math.PI * R / d.W) * (Math.PI * R / d.H) * Math.max(0.02, Math.cos((0.5 - (y + 0.5) / d.H) * Math.PI)); };
-    function countryDone(before: any, moved: any, actor: any, changedCells: any) {
+    function countryDone(before: any, moved: any, actor: number, changedCells: Iterable<number>) {
         const d = doc(), h = C.humanView(d), B = before.h_country, L = h.layers.country, W = h.W, areaGrid = { W: h.W, H: h.H, radius: d.radius }, names = new Map((before.t_countries || []).map((e: { id: number; name: string }) => [e.id, e.name]));
-        const lost = new Map(), takers = new Map();
+        const lost = new Map<number, number>(), takers = new Map<number, Map<number, number>>();
         let opened = 0;
         for (const i of changedCells) {
             if (!h.land[i])
@@ -267,7 +267,7 @@
             if (a >= 0) {
                 lost.set(a, (lost.get(a) || 0) + ar);
                 if (b >= 0) {
-                    const m = takers.get(a) || new Map();
+                    const m = takers.get(a) || new Map<number, number>();
                     m.set(b, (m.get(b) || 0) + ar);
                     takers.set(a, m);
                 }
@@ -280,11 +280,11 @@
             if (h.land[i])
                 landless.delete(L[i]);
         // 一国被涂光、圈光：它被吞并了。从国家列表移除，剩下没有土地的省份一并移除；都城重新确定
-        const gone = actor != null && actor >= 0 ? [...landless].filter((id: any) => names.has(id)) : [];
+        const gone = actor != null && actor >= 0 ? [...landless].filter((id: number) => names.has(id)) : [];
         if (gone.length) {
-            const g = new Set(gone), removed = new Set(d.provinces.filter((p: any) => g.has(p.country)).map((p: any) => p.id));
+            const g = new Set(gone), removed = new Set(d.provinces.filter((p: { country: number }) => g.has(p.country)).map((p: { id: number }) => p.id));
             d.countries = d.countries.filter((e: { id: number }) => !g.has(e.id));
-            d.provinces = d.provinces.filter((p: any) => !g.has(p.country));
+            d.provinces = d.provinces.filter((p: { country: number }) => !g.has(p.country));
             for (let i = 0; i < h.layers.province.length; i++) {
                 if (removed.has(h.layers.province[i]))
                     h.layers.province[i] = -1;
@@ -297,7 +297,7 @@
         }
         // 吞并方保留自己原来的都城，被并入的都城降为普通城市
         if (actor != null && actor >= 0) {
-            const was = (before.t_cities || []).find((c: any) => c.capital && B[C.cellOf(h, c.x * 2, c.y * 2)] === actor), keep = was && d.cities.find((c: any) => c.id === was.id && C.humanAt(d, 'country', c.x, c.y) === actor);
+            const was = (before.t_cities || []).find((c: { capital?: boolean; x: number; y: number }) => c.capital && B[C.cellOf(h, c.x * 2, c.y * 2)] === actor), keep = was && d.cities.find((c: { id: number; x: number; y: number }) => c.id === was.id && C.humanAt(d, 'country', c.x, c.y) === actor);
             if (keep)
                 for (const c of d.cities)
                     if (c !== keep && c.capital && C.humanAt(d, 'country', c.x, c.y) === actor)
@@ -313,23 +313,23 @@
         if (affected.size)
             C.ensureProvinceSeats(d, affected);
         C.assignCapitals(d);
-        if (d.cities.length !== before.t_cities.length || d.cities.some((city: any, i: any) => city.capital !== before.t_cities[i].capital || city.size !== before.t_cities[i].size))
+        if (d.cities.length !== before.t_cities.length || d.cities.some((city: { capital: boolean; size: number }, i: number) => city.capital !== before.t_cities[i].capital || city.size !== before.t_cities[i].size))
             C.touch(d, 'cities');
         if (d.provinces.length !== before.t_provinces.length)
             C.touch(d, 'province');
         push({ type: 'state', before, after: C.snapshotState(d, COUNTRY_PARTS) });
-        const nm = (id: any) => names.get(id) || (C.entity(d, 'country', id) || {}).name || '某国', movedTo = (from: any, to: any) => (moved || []).filter((m: any) => m.from === from && m.to === to).length;
+        const nm = (id: number) => names.get(id) || (C.entity(d, 'country', id) || {}).name || '某国', movedTo = (from: number, to: number) => (moved || []).filter((m: { from: number; to: number }) => m.from === from && m.to === to).length;
         const lines = [];
         if (actor != null && actor >= 0) {
-            const took = [...lost].filter(([id]: any) => id !== actor && !gone.includes(id)).sort((a: any, b: any) => b[1] - a[1]);
-            const parts = took.slice(0, 3).map(([id, a]: any) => `从「${nm(id)}」夺取约 ${fmtArea(a)}${movedTo(id, actor) ? `（${movedTo(id, actor)} 个省整省归入）` : ''}`);
+            const took = [...lost].filter(([id]) => id !== actor && !gone.includes(id)).sort((a, b) => b[1] - a[1]);
+            const parts = took.slice(0, 3).map(([id, a]) => `从「${nm(id)}」夺取约 ${fmtArea(a)}${movedTo(id, actor) ? `（${movedTo(id, actor)} 个省整省归入）` : ''}`);
             if (took.length > 3)
-                parts.push(`另从 ${took.length - 3} 国夺取约 ${fmtArea(took.slice(3).reduce((s2: any, x: any) => s2 + x[1], 0))}`);
+                parts.push(`另从 ${took.length - 3} 国夺取约 ${fmtArea(took.slice(3).reduce((s2, x) => s2 + x[1], 0))}`);
             if (opened > 0)
                 parts.push(`开拓无主之地约 ${fmtArea(opened)}`);
             for (const id of gone) {
-                const by = [...(takers.get(id) || new Map())].sort((a: any, b: any) => b[1] - a[1]), main = by[0] && by[0][0];
-                parts.push(main === actor || !main ? `吞并了「${nm(id)}」（全境约 ${fmtArea(lost.get(id))}${movedTo(id, actor) ? `，${movedTo(id, actor)} 个省随之并入` : ''}）` : `「${nm(id)}」被瓜分，主要并入「${nm(main)}」`);
+                const by = [...(takers.get(id) || new Map<number, number>())].sort((a, b) => b[1] - a[1]), main = by[0] && by[0][0];
+                parts.push(main === actor || !main ? `吞并了「${nm(id)}」（全境约 ${fmtArea(lost.get(id)!)}${movedTo(id, actor) ? `，${movedTo(id, actor)} 个省随之并入` : ''}）` : `「${nm(id)}」被瓜分，主要并入「${nm(main)}」`);
             }
             if (parts.length)
                 lines.push(`「${nm(actor)}」${parts.join('；')}`);
@@ -353,7 +353,7 @@
         for (let i = 0; i < L.length; i++)
             if (L[i] === v && h.land[i] && (!province || h.layers.province[i] === province.id))
                 area += cellArea(areaGrid, (i / h.W) | 0);
-        const provs = province ? [province] : d.provinces.filter((p: any) => p.country === v), towns = d.cities.filter((c: any) => C.cityInfo(d, c).country?.id === v), cap = towns.find((c: any) => c.capital);
+        const provs = province ? [province] : d.provinces.filter((p: any) => p.country === v), towns = d.cities.filter((c: any) => C.cityInfo(d, c).country?.id === v), cap = towns.find((c: { capital?: boolean }) => c.capital);
         if (province ? !(await confirmBox(`将「${esc(province.name)}」并入「${esc(a.name)}」？`, `本省约 ${fmtArea(area)}，省界、城市和治所随省转移。`, '吞并整省')) : !(await confirmBox(`「${esc(a.name)}」吞并「${esc(b.name)}」？`, `「${esc(b.name)}」全境约 ${fmtArea(area)} 并入「${esc(a.name)}」：${provs.length ? `${provs.length} 个省原样保留，改属「${esc(a.name)}」` : '它没有划分省份'}${towns.length ? `，${towns.length} 座城市随之易主${cap ? `，原都城${esc(cap.name)}降为普通城市` : ''}` : ''}。「${esc(b.name)}」将从国家列表移除。<br>可以撤销。`, '吞并')))
             return;
         const before = C.snapshotState(d, COUNTRY_PARTS), moved = [], changedCells = [];
@@ -379,7 +379,7 @@
     }
     function lassoTerrain(pts: any, toLand: any) {
         let modified = false;
-        const d = doc(), { W, H, terrain: T } = d, x0r = pts[0], P: any = [];
+        const d = doc(), { W, H, terrain: T } = d, x0r = pts[0], P: number[] = [];
         C.brushWeights(d);
         for (let k = 0; k < pts.length; k += 2) {
             let x = pts[k];
@@ -426,7 +426,7 @@
             }
         return modified;
     }
-    const cityPickRadius = (pointerType: any) => (pointerType === 'touch' ? 12 : 7.2) / vp().s;
+    const cityPickRadius = (pointerType: string) => (pointerType === 'touch' ? 12 : 7.2) / vp().s;
     function cityAt(x: number, y: number, radius: number, accepts?: any) {
         const d = doc(), wx = wrapX(x);
         let best = null;
@@ -439,8 +439,8 @@
         }
         return best;
     }
-    function roadSnapRadius(pointerType: any) { return (pointerType === 'touch' ? 12 : 10) / vp().s; }
-    function roadTarget(x: any, y: any, kind: any, pointerType: any) {
+    function roadSnapRadius(pointerType: string | undefined): number { return (pointerType === 'touch' ? 12 : 10) / vp().s; }
+    function roadTarget(x: number, y: number, kind: string, pointerType?: string) {
         const d = doc(), radius = roadSnapRadius(pointerType);
         const city = cityAt(x, y, radius);
         if (city)
@@ -452,9 +452,9 @@
         if (S.roadGesture || !dr || dr.pts.length < 4)
             return;
         const layer = dr.kind === 'land' ? 'roads' : 'waterways';
-        const ids = new Set(dr.junctions.map((snap: any) => snap.roadId));
+        const ids = new Set(dr.junctions.map((snap: { roadId: string | number }) => snap.roadId));
         const before = C.snapshotRoadEdit(d, ids, layer);
-        const A = d.cities.find((c: any) => c.id === dr.a), B = d.cities.find((c: any) => c.id === dr.b);
+        const A = d.cities.find((c: { id: string | number }) => c.id === dr.a), B = d.cities.find((c: { id: string | number }) => c.id === dr.b);
         for (const snap of dr.junctions)
             C.addRoadJunction(d, snap);
         const cls = dr.cls === 'auto' ? (A && B ? C.roadClass(A, B) : 'regional') : dr.cls;
@@ -484,7 +484,7 @@
         const group = ui.bar.querySelector('[data-road-actions]');
         if (!group)
             return;
-        const road = S.tool === 'select' && S.road != null && doc().roads.find((r: any) => r.id === S.road);
+        const road = S.tool === 'select' && S.road != null && doc().roads.find((r: { id: string | number }) => r.id === S.road);
         if (S.tool === 'select')
             hint(road?.needsRebuild ? '这条路线需要重算，请打开详情处理' : road ? '在线上点一下加节点，拖动节点调整弯度' : '点选一条路线，编辑节点或等级');
         else if (S.tool === 'pan')
@@ -505,7 +505,7 @@
       <button class="btn ghost" data-act="deleteRoadNode" title="${title}" ${internal && !locked ? '' : 'disabled'}>删除节点</button>`;
     }
     function addRoadMidpoint() {
-        const road = doc().roads.find((r: any) => r.id === S.road);
+        const road = doc().roads.find((r: { id: string | number }) => r.id === S.road);
         if (!road || road.needsRebuild || S.roadGesture)
             return;
         const view = editingRoad(road), hit = C.roadMidpoint(view);
@@ -519,7 +519,7 @@
         }
     }
     function deleteSelectedRoadNode() {
-        const d = doc(), road = d.roads.find((r: any) => r.id === S.road), node = S.roadNode;
+        const d = doc(), road = d.roads.find((r: { id: string | number }) => r.id === S.road), node = S.roadNode;
         if (!road || road.needsRebuild || S.roadGesture || !Number.isInteger(node))
             return;
         const knots = C.roadKnots(editingRoad(road)).slice();
@@ -535,7 +535,7 @@
         (commitRoadShape as any)(road, knots, null);
     }
     function deleteRoad() {
-        const d = doc(), index = d.roads.findIndex((r: any) => r.id === S.road);
+        const d = doc(), index = d.roads.findIndex((r: { id: number | string }) => r.id === S.road);
         if (index < 0)
             return;
         const layer = d.roads[index].kind === 'land' ? 'roads' : 'waterways';
@@ -650,7 +650,7 @@
     }
     // 自动生成：每一步都放在同一个位置——步骤标题与范围选择下面的第一块；里面先“全世界”、再“本区域”。
     // 图层还是空的时默认展开；展开或收起之后按步骤记住，重绘面板不会跳回去
-    function genBlock(key: any, name: any, world: any, local: any, localLabel: any, empty: any, extra?: any) {
+    function genBlock(key: string, name: string, world: any, local: any, localLabel: any, empty: any, extra?: any) {
         if (!world && !local)
             return '';
         const open = S.genOpen && Object.prototype.hasOwnProperty.call(S.genOpen, key) ? S.genOpen[key] : !!empty;
@@ -803,7 +803,7 @@
             scope = `<div class="st-sec st-scope-sec"><label class="st-num"><span>所属国家</span><select data-opt="provCountry"><option value="">选择国家</option>${d.countries.map((k: any) => `<option value="${k.id}" ${k.id === countrySel ? 'selected' : ''}>${esc(k.name)}</option>`).join('')}</select></label></div>`;
         if (scopedLanguage)
             scope = '<div class="st-sec st-scope-sec">' + cultureSelector(d) + '<p class="st-note">' + (culture ? '紫色虚线标出当前文明的边界。' : '选择文明后可查看边界、生成或绘制该文明的语言。') + '</p></div>';
-        const countInput = (label: any) => `<label class="st-num"><span>${label}</span><input type="number" data-opt="${countKey}" min="1" max="600" value="${S.opt[countKey] || ''}" placeholder="按世界设置"></label>`;
+        const countInput = (label: string) => `<label class="st-num"><span>${label}</span><input type="number" data-opt="${countKey}" min="1" max="600" value="${S.opt[countKey] || ''}" placeholder="按世界设置"></label>`;
         const fillAll = '<div class="st-row"><button class="btn ghost" data-act="autoLayer" data-mode="fill">只补全空白</button><button class="btn ghost" data-act="autoLayer" data-mode="all">全部重新生成</button></div>';
         let world = '', local = '';
         if (layer === 'province') {
@@ -882,7 +882,7 @@
       <div class="st-city-list">${cities.map((c: any) => `<button class="st-city-row${city?.id === c.id ? ' on' : ''}" data-cityid="${c.id}"><span>${esc(c.name)}</span><small>${c.id === seat?.id ? '治所' : c.capital ? '都城' : (SIZES.find((s: any) => s[0] === c.size) || [, '城市'])[1]}</small></button>`).join('')}</div>
       <div class="st-row"><button class="btn ghost" data-tool="placeCity">在省内添加城市</button></div>`;
     }
-    function showProvinceCity(id: any, tool: any = 'citySelect') {
+    function showProvinceCity(id: any, tool: string = 'citySelect') {
         const d = doc(), c = d.cities.find((city: any) => city.id === id);
         if (!c)
             return false;
@@ -907,7 +907,7 @@
         return true;
     }
     function provinceSeat(d: any, province: any) {
-        const city = d.cities.find((c: any) => c.id === (province.seat ?? province.autoSeat));
+        const city = d.cities.find((c: { id: string | number }) => c.id === (province.seat ?? province.autoSeat));
         const affiliation = city && C.cityAffiliation(d, city);
         return affiliation?.province === province.id && affiliation.country === province.country ? city : null;
     }
@@ -1056,7 +1056,7 @@
         for (const k of worldLayers)
             rows.push([k,C.LAYER_NAME[k],d.modes[k],d[C.TABLE[k]].length+' 个']);
         rows.push(['province','城市',d.modes.cities,sm.cities+' 座'],['roads','陆路',d.modes.roads,sm.roads+' 条'],['roads','水路',d.modes.waterways,sm.waterways+' 条']);
-        const entry=(step: any,title: any)=>{
+        const entry = (step: string, title: string): string => {
             if (S.follow && app.isBuiltinEarth() && (GEO_STEPS.includes(step) || step==='magic')) return title;
             const target=step==='magic'?'data-act="editMagic"':`data-step="${step}"`;
             return `<button type="button" class="st-link" ${target}>${title} ›</button>`;
@@ -1221,7 +1221,7 @@
             return st.lakePreview?.lake || null;
         return lakes;
     }
-    function sameLakeMask(a: any, b: any) {
+    function sameLakeMask(a: Uint8Array | null | undefined, b: Uint8Array | null | undefined) {
         if (a === b)
             return true;
         if (!a || !b)
@@ -1287,14 +1287,14 @@
                 renderAnalysis();
             }, reportError);
         }
-        catch (error: any) {
+        catch (error: unknown) {
             reportError(error);
         }
     }
     function ensureAnalysis() { if (S.analysisRev !== doc().terrainRev)
         analyzeNow(); }
     // 自然海岸：地形改动停下来后再算（倒角距离 + 采样器），算好后预览换成自然海岸——跟随地图时补画新海岸，空世界整幅出 2 倍精度底图
-    function scheduleCoast(now?: any, retry: any = false) {
+    function scheduleCoast(now?: boolean, retry = false) {
         if (!S.follow) {
             S.liveBox = null;
             if (now && S.anyChange !== false) scheduleLakePreview(S);
@@ -1420,7 +1420,7 @@
     }
     function buildCoast(box?: number[] | null) {
         const st = S, d = doc(), rev = d.terrainRev, job = st.coastJob, B = terrainBase().T;
-        const worker = st.coastWorker = new Worker('app/creation-coast-worker.js?build=1711r86');
+        const worker = st.coastWorker = new Worker('app/creation-coast-worker.js?build=1711r87');
         worker.onmessage = (e: MessageEvent) => {
             worker.terminate();
             if (st.coastWorker === worker)

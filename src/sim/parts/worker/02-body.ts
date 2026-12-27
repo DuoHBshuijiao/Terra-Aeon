@@ -508,20 +508,43 @@
         return o;
     }
     // The world builder and the editor use the same present-day human geography.
-    function simulateHumanHistory(P: any, Cl: any, Hy: any, cfg: any, progress: (text: string, value: number) => void, creation: any, M: any) {
+    function simulateHumanHistory(...args: Parameters<typeof runHumanHistoryWor>): ReturnType<typeof runHumanHistoryWor> {
+        return GWor.NavigationOverland.withGeneration(args[0], args[2], () => runHumanHistoryWor(...args));
+    }
+    interface HistorySiteWor {
+        x: number;
+        y: number;
+        sourceIndex?: number;
+        sourceCreation?: number;
+    }
+    interface HistoryDraftWor {
+        W: number;
+        H: number;
+        cities?: HistorySiteWor[];
+        cityAnchors?: HistorySiteWor[];
+        countries?: { id: number; name: string }[];
+        provinces?: { id: number; name: string; country: number }[];
+        human: { land: ArrayLike<number>; layers: { country: ArrayLike<number> } };
+        layers: Partial<Record<'country' | 'province' | 'culture' | 'language', ArrayLike<number>>>;
+        cultures?: { origin?: [number, number] }[];
+        languages?: { origin?: [number, number] }[];
+    }
+    function runHumanHistoryWor(P: OverlandPlanet, Cl: unknown, Hy: OverlandHydro,
+        cfg: { rolls?: { h: number }; countries?: number }, progress: (text: string, value: number) => void,
+        creation: HistoryDraftWor | null | undefined, M: unknown) {
         const scale = creation ? (P.W / 2) / creation.W : 1;
-        const sites = (rows: any) => rows?.map((c: any) => ({ ...c, x: c.x * scale, y: c.y * scale,
+        const sites = (rows?: HistorySiteWor[]) => rows?.map(c => ({ ...c, x: c.x * scale, y: c.y * scale,
             existing: Number.isInteger(c.sourceIndex) || Number.isInteger(c.sourceCreation) }));
         const fixedCities = sites(creation?.cities), preserveCities = sites(creation?.cityAnchors);
         const countryDraft = creation?.layers.country && !creation.layers.province && creation.countries?.length
-            ? { countries: creation.countries.map((c: any) => ({ creation: c.id, name: c.name })),
+            ? { countries: creation.countries.map(c => ({ creation: c.id, name: c.name })),
                 land: creation.human.land, country: creation.human.layers.country, cities: fixedCities || [] } : null;
-        const district = (k: any) => {
+        const district = (k: 'culture' | 'language') => {
             if (!creation?.layers[k])
                 return null;
-            const W = P.W / 2, H = P.H / 2, src = creation.layers[k];
-            const layer = creation.W === W && creation.H === H ? src : Int16Array.from({ length: W * H }, (_, i) => src[Math.floor((Math.floor(i / W) + 0.5) * creation.H / H) * creation.W + Math.floor((i % W + 0.5) * creation.W / W)]);
-            const rows = creation[GWor.Creation.TABLE[k]].map((r: any) => r.origin ? { ...r, origin: [r.origin[0] * scale, r.origin[1] * scale] } : r);
+            const W = P.W / 2, H = P.H / 2, src = creation.layers[k], draft = creation;
+            const layer = creation.W === W && creation.H === H ? src : Int16Array.from({ length: W * H }, (_, i) => src[Math.floor((Math.floor(i / W) + 0.5) * draft.H / H) * draft.W + Math.floor((i % W + 0.5) * draft.W / W)]);
+            const rows = creation[GWor.Creation.TABLE[k] as 'cultures' | 'languages']!.map(r => r.origin ? { ...r, origin: [r.origin[0] * scale, r.origin[1] * scale] } : r);
             return { rows, layer };
         };
         const culture = district('culture'), language = district('language');
@@ -529,8 +552,8 @@
             draftCultures: culture && { cultures: culture.rows, layer: culture.layer }, siteRegions: { language } });
         if (generatedProvinces) {
             const plan = generatedProvinces;
-            const provinces = plan.provinces.map((p: any, id: number) => ({ id, name: p.name, country: plan.countries[p.country].creation }));
-            creation = { ...creation, provinces, layers: { ...creation.layers, province: plan.province } };
+            const provinces = plan.provinces.map((p: { name: string; country: number }, id: number) => ({ id, name: p.name, country: plan.countries[p.country].creation }));
+            creation = { ...creation!, provinces, layers: { ...creation!.layers, province: plan.province } };
         }
         // 世界创作底稿：玩家确认的人文设定替换人文推演的同名结果，作为历史推演的初始依据（未设置的图层照常自动生成）
         let cfgH = cfg;
@@ -540,7 +563,7 @@
             if (rep.layers.includes('country'))
                 cfgH = Object.assign({}, cfg, { countries: Math.max(1, Cv.countries.length) });
         }
-        if (Cv.hist && cfg.rolls?.h > 0) {
+        if (Cv.hist && cfg.rolls && cfg.rolls.h > 0) {
             const h0 = Cv.hist.seed;
             Cv.hist.seedDawn = (h0 + Math.imul(cfg.rolls?.h | 0, 0x9e3779b1) + SALT['d']) | 0;
             Cv.hist.seed = (h0 + Math.imul(cfg.rolls?.h | 0, 0x9e3779b1) + SALT['h']) | 0;

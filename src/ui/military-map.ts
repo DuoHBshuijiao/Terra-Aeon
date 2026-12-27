@@ -1,23 +1,62 @@
 /* 按月回放真实战役。底图为行军通道留白，动态层绘制进军、撤退和战地纪年。 */
 (function (G: any) {
     'use strict';
-    const indexes = new WeakMap<any, any>(), paths = new WeakMap<any, any>(), PAGE = 12, month = (t: number) => Math.floor(t * 12 + 1e-7);
+    interface CampaignSpan {
+        startTime: number;
+        endTime: number;
+        battle?: object;
+        route?: object;
+        attacker: number;
+        allies?: Record<string, object[]>;
+    }
+    interface CampaignCalendar {
+        offsets: Uint32Array;
+        ids: Uint32Array;
+    }
+    interface MarchPath {
+        points: number[][];
+        lengths: number[];
+        total: number;
+        west: number;
+        east: number;
+        north: number;
+        south: number;
+    }
+    const indexes = new WeakMap<object, CampaignCalendar>();
+    const paths = new WeakMap<object, MarchPath>();
+    const PAGE = 12, month = (t: number) => Math.floor(t * 12 + 1e-7);
     let view = 'here', log: any = { q: '', sort: 'recent', big: false, page: 0, open: null }, app: any, panel: any, world: any = null, time: any = null, enabled = true, revision = 0, drawn: any[] = [], selection: any = null, selected: any = null, page = 0, frame: any = null, animation: any = null, raf = 0;
-    function rows(H: any, t: number) {
+    // 按年压缩倒排索引。只筛选所查月份，不为数万个月分别分配战役数组。
+    function rows(H: { E: number; military?: { campaigns: CampaignSpan[] } }, t: number): CampaignSpan[] {
+        const list = H.military?.campaigns;
+        if (!list?.length) return [];
+        const m = month(t), year = Math.floor(m / 12);
+        const last = H.E;
+        if (year < 0 || year > last) return [];
         let index = indexes.get(H);
         if (!index) {
-            index = new Map<any, any>();
-            for (const c of H.military?.campaigns || []) {
-                if (!c.battle || !c.route) continue;
-                for (let m = month(c.startTime); m <= month(c.endTime); m++) {
-                    if (!index.has(m))
-                        index.set(m, []);
-                    index.get(m).push(c);
+            const offsets = new Uint32Array(last + 2);
+            const eachYear = (visit: (y: number, i: number) => void): void => {
+                for (let i = 0; i < list.length; i++) {
+                    const c = list[i];
+                    if (!c.battle || !c.route) continue;
+                    const from = Math.max(0, Math.floor(month(c.startTime) / 12));
+                    const to = Math.min(last, Math.floor(month(c.endTime) / 12));
+                    for (let y = from; y <= to; y++) visit(y, i);
                 }
-            }
-            indexes.set(H, index);
+            };
+            eachYear(y => offsets[y + 1]++);
+            for (let y = 1; y < offsets.length; y++) offsets[y] += offsets[y - 1];
+            const ids = new Uint32Array(offsets[last + 1]), cursor = offsets.slice();
+            eachYear((y, i) => { ids[cursor[y]++] = i; });
+            indexes.set(H, index = { offsets, ids });
         }
-        return index.get(month(t)) || [];
+        const result: CampaignSpan[] = [];
+        for (let i = index.offsets[year]; i < index.offsets[year + 1]; i++) {
+            const c = list[index.ids[i]];
+            if (month(c.startTime) <= m && m <= month(c.endTime)) result.push(c);
+        }
+        return result;
     }
     let searchTimer: any;
     function init(a: any) {
@@ -231,7 +270,7 @@
         panel.scrollTop = scroll;
     }
     function openCampaign(id: string) {
-        if (!world && G.Timeline?.data)
+        if (G.Timeline?.data)
             world = G.Timeline.data;
         const c = world?.military?.campaigns.find((x: any) => x.id === id);
         if (!c)
@@ -268,9 +307,17 @@
         requestAnimationFrame(() => { const row = panel.querySelector('.ml-item.open'); if (row)
             panel.scrollTop = row.offsetTop - 80; });
     }
-    function openLog(tab = 'month') { if (!world && G.Timeline?.data)
-        world = G.Timeline.data; if (!world?.military)
-        return; G.Timeline?.clearDetails(); G.Person?.hide(); G.City?.close(); view = tab; selection = null; renderPanel(); panel.scrollTop = 0; }
+    function openLog(tab = 'month') {
+        if (G.Timeline?.data) world = G.Timeline.data;
+        if (!world?.military) return;
+        G.Timeline?.clearDetails();
+        G.Person?.hide();
+        G.City?.close();
+        view = tab;
+        selection = null;
+        renderPanel();
+        panel.scrollTop = 0;
+    }
     function hit(sx: number, sy: number) {
         if (!enabled) return false;
         const marker = (drawn as any).findLast((m: any) => m.box
@@ -291,9 +338,9 @@
         return true;
     }
     // 在连续的世界坐标中平滑格网转角。端点与真实路线一致，不把相邻战役拼成一条行军线。
-    function route(cp: any, W: number) {
-        if (paths.has(cp))
-            return paths.get(cp);
+    function route(cp: { route?: { points?: number[][]; kind?: string } }, W: number): MarchPath | null {
+        const cached = paths.get(cp);
+        if (cached) return cached;
         const raw: number[][] | undefined = cp.route?.points;
         if (!raw?.length)
             return null;
@@ -316,7 +363,7 @@
             south = Math.max(south, y);
         };
         // 直线航程略作弯曲；陆路只在原有通道内圆角。
-        if (cp.route.kind === 'sea-crossing' && line.length <= 3) {
+        if (cp.route?.kind === 'sea-crossing' && line.length <= 3) {
             const [a, b] = line[0], [x, y] = line.at(-1) as number[];
             line.splice(1, line.length - 2, [(a + x) / 2 - (y - b) * .19, (b + y) / 2 + (x - a) * .19]);
         }
@@ -331,11 +378,11 @@
             }
         }
         add(line.at(-1) as number[]);
-        const path = { points, lengths, total: lengths.at(-1), west, east, north, south };
+        const path = { points, lengths, total: lengths[lengths.length - 1], west, east, north, south };
         paths.set(cp, path);
         return path;
     }
-    function position(path: any, progress: number) {
+    function position(path: MarchPath, progress: number) {
         const d = Math.max(0, Math.min(1, progress)) * path.total;
         let lo = 0, hi = path.points.length - 1;
         if (!hi) return path.points[0];
@@ -394,7 +441,7 @@
             }
         }
         for (const cp of rows(H, t)) {
-            if (!(filter as any)(cp)) continue;
+            if (!filter?.(cp)) continue;
             project(cp, cp, null);
             for (const side of ['attacker', 'defender'])
                 for (const ally of cp.allies?.[side] || [])

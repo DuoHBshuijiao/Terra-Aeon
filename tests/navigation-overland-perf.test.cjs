@@ -189,6 +189,132 @@ function buildTestTerrain(G, W, H, seed) {
     return { P: { W, H, elev }, Hy: { lake, lakeRel }, rng };
 }
 
+test('the simplex3 envelope covers every skew cell used by coast sign shortcuts', () => {
+    // Sort the fractional skew coordinates a >= b >= c by symmetry. The four
+    // vertices are 000, 100, 110, 111. Unskewing by I - 11ᵀ/6 cannot enlarge
+    // a ball, so each entire subcube stays within radius D of its centre.
+    const N = 64, D = Math.sqrt(3) / (2 * N) + 1e-9;
+    function bound(u, v, w) {
+        const t = (u + v + w) / 6;
+        const r = Math.hypot(u - t, v - t, w - t);
+        // Gradient length sqrt(2). The radial envelope peaks at sqrt(.6/9).
+        const a = Math.max(r - D, Math.min(r + D, Math.sqrt(.6 / 9)));
+        return 32 * Math.SQRT2 * a * Math.max(0, .6 - a * a) ** 4;
+    }
+    let max = 0;
+    for (let i = 0; i < N; i++) {
+        for (let j = 0; j <= i; j++) {
+            for (let k = 0; k <= j; k++) {
+                const a = (i + .5) / N, b = (j + .5) / N, c = (k + .5) / N;
+                max = Math.max(max, bound(a, b, c) + bound(a - 1, b, c) +
+                    bound(a - 1, b - 1, c) + bound(a - 1, b - 1, c - 1));
+            }
+        }
+    }
+    assert.ok(max < 1.228, 'simplex3 must stay within the 1.25 navigation bound');
+});
+
+test('certified coast signs match full cubic and warped samples, with fallback at uncertain shores', () => {
+    const { Noise, NoiseCore } = loadCore(['noise-core', 'noise']);
+    const W = 64, H = 32, rng = NoiseCore.mulberry32(7123);
+    for (const version of [1, 2]) {
+        Noise.setCoastVersion(version);
+        for (const lake of [false, true]) {
+            const field = Float32Array.from({ length: W * H }, (_, i) => {
+                const x = i % W;
+                const height = 42 + rng() * 80;
+                return x === 18 ? 0.1 : x < 19 || x > 56 ? height : -height;
+            });
+            if (lake) Noise.setCoastWarp(field, 0.75, 0.4);
+            const probe = Noise.coastClearance.signProbe(field, W, H);
+            const signs = new Set();
+            for (let n = 0; n < 4000; n++) {
+                const x = n % 3 ? rng() * W : n % W;
+                const y = n % 5 ? rng() * H : n % 2 ? 0 : H - 1e-9;
+                const i = Math.floor(y) * W + Math.floor(x);
+                const sign = probe(i, x, y);
+                signs.add(sign);
+                const full = Math.sign(Noise.coastClearance(field, W, H, x, y));
+                if (sign) assert.equal(sign, full);
+                assert.equal(Math.sign(Noise.coastClearance(field, W, H, x, y, true)), full);
+            }
+            assert.deepEqual([...signs].sort(), [-1, 0, 1]);
+            assert.equal(probe(0, -0.1, 0), 0);
+            Noise.withCoastContext(Noise.createCoastContext(), () => assert.equal(probe(0, 0, 0), 0));
+        }
+    }
+    const imported = new Float32Array(W * H).fill(100);
+    Noise.bindTerrain(imported, {});
+    assert.equal(Noise.coastClearance.signProbe(imported, W, H), null);
+});
+
+test('coast certificates reuse a low shelf across cells and reject a mixed patch', () => {
+    const { Noise } = loadCore(['noise-core', 'noise']);
+    const W = 32, H = 16;
+    Noise.setCoastVersion(2);
+    const field = Float32Array.from({ length: W * H }, (_, i) => i % W < 16 ? 9 : -9);
+    const probe = Noise.coastClearance.signProbe(field, W, H);
+    for (const x of [2.75, 3.25, 12.125, 20.25, 21.75, 24.875]) {
+        const sign = probe(8 * W + Math.floor(x), x, 8.5);
+        assert.equal(sign, x < 16 ? 1 : -1);
+        assert.equal(sign, Math.sign(Noise.coastClearance(field, W, H, x, 8.5)));
+    }
+    assert.equal(probe(8 * W + 16, 16, 8.5), 0);
+});
+
+test('patch certificates agree with full samples on uneven shelves and wide polar warps', () => {
+    const { Noise, NoiseCore } = loadCore(['noise-core', 'noise']);
+    const rng = NoiseCore.mulberry32(51917);
+    for (const [W, H] of [[5, 5], [37, 19], [128, 64]]) {
+        for (const version of [1, 2]) {
+            Noise.setCoastVersion(version);
+            for (const amp of [0, .75, 3.25]) {
+                const field = Float32Array.from({ length: W * H }, (_, i) => {
+                    const x = i % W, y = Math.floor(i / W);
+                    const plateau = Math.sin(x * .4) + Math.cos(y * .7) > 0 ? 1 : -1;
+                    return rng() < .06 ? (rng() - .5) * 600 : plateau * (.01 + rng() ** 2 * 32);
+                });
+                if (amp) Noise.setCoastWarp(field, amp, 1.7);
+                const probe = Noise.coastClearance.signProbe(field, W, H);
+                for (let n = 0; n < 4096; n++) {
+                    const x = n % 3 ? rng() * W : n % 2 ? .5 - 1e-12 : W - 1e-12;
+                    const y = n % 5 ? rng() * H : n % 2 ? H - 1e-12 : 0;
+                    const sign = probe(Math.floor(y) * W + Math.floor(x), x, y);
+                    if (sign) assert.equal(sign, Math.sign(Noise.coastClearance(field, W, H, x, y)));
+                }
+            }
+        }
+    }
+});
+
+test('shore sign shortcuts preserve thresholds, mixed quadrants, seams and poles', () => {
+    const { Noise, NoiseCore } = loadCore(['noise-core', 'noise']);
+    const W = 32, H = 16, rng = NoiseCore.mulberry32(178);
+    const heights = [.70, .93].flatMap(t => [-1e-6, 1e-6].map(d => 25 * Math.atanh(t + d)));
+    const offsets = [0, .001, .499, .5, .501, .999];
+    for (const version of [1, 2]) {
+        Noise.setCoastVersion(version);
+        for (const lake of [false, true]) {
+            const field = Float32Array.from({ length: W * H }, (_, i) => {
+                const x = i % W, y = Math.floor(i / W);
+                if (x < 16) return heights[x >> 2] * (y < 8 ? 1 : -1);
+                return (x + y) % 2 ? rng() * 300 : -rng() * 300;
+            });
+            if (lake) Noise.setCoastWarp(field, .85, 1.4);
+            const probe = Noise.coastClearance.signProbe(field, W, H);
+            for (let i = 0; i < field.length; i++) {
+                for (const dx of offsets) for (const dy of offsets) {
+                    const x = i % W + dx, y = Math.floor(i / W) + dy;
+                    const sign = probe(i, x, y);
+                    const full = Math.sign(Noise.coastClearance(field, W, H, x, y));
+                    if (sign) assert.equal(sign, full);
+                    assert.equal(Math.sign(Noise.coastClearance(field, W, H, x, y, true)), full);
+                }
+            }
+        }
+    }
+});
+
 test('NavigationOverland.surface matches reference medium() and segment() bit-for-bit across coasts, lakes, dateline, and diagonals', () => {
     const G = loadCore(['noise-core', 'noise', 'navigation-overland']);
     G.Noise.setCoastVersion(2);
@@ -216,10 +342,50 @@ test('NavigationOverland.surface matches reference medium() and segment() bit-fo
         const got = optSurf.segment(ax, ay, bx, by, m);
         const exp = refSurf.segment(ax, ay, bx, by, m);
         assert.equal(got, exp, `segment mismatch #${t}: (${ax},${ay})->(${bx},${by}) m=${m}`);
+        if (m === 0) {
+            const pair = exp && refSurf.segment(bx, by, ax, ay, 0);
+            assert.equal(optSurf.bothLand(ax, ay, bx, by), pair, `both directions #${t}`);
+        }
         if (got) trueCount++;
         else falseCount++;
     }
     assert.ok(trueCount > 100 && falseCount > 100, `expected both true (${trueCount}) and false (${falseCount}) segments`);
+});
+
+test('military checks share equal samples but retain reverse-only rounding and uniform-start checks', () => {
+    const G = loadCore(['noise-core', 'noise', 'navigation-overland']);
+    const nav = G.NavigationOverland;
+    const P = { W: 12, H: 8, elev: new Float32Array(96).fill(100) };
+    const Hy = { lake: new Uint8Array(96) };
+    P.elev[3 * P.W] = -1;
+    let samples = 0;
+    let blockedX = NaN;
+    G.Noise.coastClearance = (_field, _w, _h, x) => {
+        samples++;
+        return x === blockedX ? -1 : 1;
+    };
+    const s = nav.surface(P, Hy);
+    assert.ok(s.segment(0.5, 4.5, 1.5, 4.5, 0) && s.segment(1.5, 4.5, 0.5, 4.5, 0));
+    const separate = samples;
+    samples = 0;
+    assert.ok(s.bothLand(0.5, 4.5, 1.5, 4.5));
+    assert.ok(samples < separate * 0.6, `${samples} vs ${separate}`);
+
+    // A diagonal takes 46 steps. One ulp is enough to change a shoreline decision.
+    blockedX = 1.5 - 42 / 46;
+    assert.notEqual(blockedX, 0.5 + 4 / 46);
+    assert.ok(s.segment(0.5, 4.5, 1.5, 5.5, 0));
+    assert.equal(s.segment(1.5, 5.5, 0.5, 4.5, 0), false);
+    nav.withGeneration(P, Hy, () => {
+        assert.equal(s.bothLand(0.5, 4.5, 1.5, 5.5), false);
+        assert.ok(s.segment(0.5, 4.5, 1.5, 5.5, 0));
+        assert.equal(s.segment(1.5, 5.5, 0.5, 4.5, 0), false);
+    });
+
+    // The first direction can take the uniform shortcut without testing any interior sample.
+    blockedX = 2.75;
+    assert.ok(s.segment(3.5, 4.5, 2.5, 4.5, 0));
+    assert.equal(s.bothLand(3.5, 4.5, 2.5, 4.5), false);
 });
 
 test('NavigationOverland.surface reduces coastClearance calls on blocked coastal segments and isolates worlds', () => {
@@ -268,4 +434,85 @@ test('NavigationOverland.surface reduces coastClearance calls on blocked coastal
     assert.equal(typeof surf2.segment(10.5, 10.5, 12.5, 11.5, 0), 'boolean');
     const optOutAgain = pairs.map(([ax, ay, bx, by, m]) => optSurf.segment(ax, ay, bx, by, m));
     assert.deepEqual(optOutAgain, refOut);
+});
+
+test('generation shares directed land edges across planners only for the same immutable inputs', () => {
+    const G = loadCore(['noise-core', 'noise', 'navigation-overland']);
+    const nav = G.NavigationOverland;
+    const P = { W: 12, H: 8, elev: new Float32Array(96).fill(100) };
+    const Hy = { lake: new Uint8Array(96) };
+    P.elev[2 * P.W + 4] = -1; // force detailed shoreline sampling
+    const edge = [4.5, 4.5, 5.5, 4.5, 0];
+    let samples = 0;
+    G.Noise.coastClearance = (_field, _w, _h, x, y) => {
+        samples++;
+        return x === 4.5 && y === 3.5 ? -1 : 1;
+    };
+    const query = () => nav.surface(P, Hy).segment(...edge);
+    const blocked = () => nav.surface(P, Hy).segment(4.5, 4.5, 4.5, 3.5, 0);
+    const fresh = (fn) => {
+        const before = samples;
+        const result = fn();
+        assert.ok(samples > before);
+        return result;
+    };
+    G.Noise.setCoastVersion(2);
+    nav.withGeneration(P, Hy, () => {
+        assert.equal(fresh(query), true);
+        const first = samples;
+        assert.equal(query(), true);
+        assert.equal(samples, first);
+        assert.equal(fresh(blocked), false);
+        const second = samples;
+        assert.equal(blocked(), false);
+        assert.equal(samples, second);
+        fresh(() => nav.surface(P, Hy).segment(5.5, 4.5, 4.5, 4.5, 0));
+        fresh(() => nav.surface(P, Hy).segment(4.5, 4.5, 5.50000001, 4.5, 0));
+        fresh(() => nav.surface({ ...P }, Hy).segment(...edge));
+        fresh(() => nav.surface(P, { ...Hy }).segment(...edge));
+        assert.equal(nav.surface(P, Hy, () => false).segment(...edge), false);
+        assert.equal(nav.surface(P, Hy).segment(4.5, 4.5, 5.5, 4.5, 1), false);
+        G.Noise.setCoastVersion(1);
+        fresh(query);
+        G.Noise.setCoastVersion(2);
+        assert.throws(() => nav.withGeneration(P, Hy, () => {
+            fresh(query);
+            throw new Error('interrupted');
+        }), /interrupted/);
+        const nested = samples;
+        assert.equal(query(), true);
+        assert.equal(samples, nested);
+    });
+    fresh(query);
+    nav.withGeneration(P, Hy, () => fresh(query));
+    Hy.lake[4 * P.W + 5] = 1;
+    assert.equal(nav.withGeneration(P, Hy, query), false);
+});
+
+test('shared land edges match uncached checks in all eight directions including the dateline', () => {
+    const G = loadCore(['noise-core', 'noise', 'navigation-overland']);
+    const nav = G.NavigationOverland;
+    const { P, Hy } = buildTestTerrain(G, 32, 16, 12345);
+    for (const version of [1, 2]) {
+        G.Noise.setCoastVersion(version);
+        const reference = nav.surface(P, Hy);
+        const cases = [];
+        for (let y = 0.5; y < P.H; y++) {
+            for (let x = 0.5; x < P.W; x++) {
+                for (let dy = -1; dy <= 1; dy++) {
+                    for (let dx = -1; dx <= 1; dx++) {
+                        const args = [x, y, x + dx, y + dy, 0];
+                        cases.push([args, reference.segment(...args)]);
+                    }
+                }
+            }
+        }
+        nav.withGeneration(P, Hy, () => {
+            for (let pass = 0; pass < 2; pass++) {
+                const surface = nav.surface(P, Hy);
+                for (const [args, want] of cases) assert.equal(surface.segment(...args), want, args.join(','));
+                cases.reverse();
+            }
+        });
+    }
 });

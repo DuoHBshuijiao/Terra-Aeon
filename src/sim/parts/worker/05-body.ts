@@ -421,7 +421,7 @@
             throw Error('河流已改动，请重新预览');
         const fields = requestedNature(m, progress, preview?.fields), { P, Cl, Hy } = fields;
         const { W, H } = P, rv = Hy.riversView ||= riversForView(P, Hy);
-        const land = Uint8Array.from(P.elev, (z: any, i: any) => +(z > 0 && !Hy.lake[i]));
+        const land = Uint8Array.from(P.elev, (z: number, i: number) => +(z > 0 && !Hy.lake[i]));
         const potential = geographicFields(fields, m.cfg, progress);
         const data = { W, H, land, rivers: { ...rv, qth: Hy.qth }, rejectedRiverEdits: Hy.rejectedRiverEdits,
             tann: Cl.Tann, pann: Cl.Pann, biome: Cl.biome, lake: Hy.lake, lakeSurface: Hy.dispElev,
@@ -622,7 +622,7 @@
         const data: any = { human: { W: P.W, H: P.H, land, layers } };
         for (const k of keys) {
             const fine = cv[k + 'F'], rows = cv[GWor.Creation.TABLE[k]];
-            const colors = fromCurrent ? RWor.pal[k] : k === 'country' ? GWor.Render.countryPalette(cv).country : GWor.Render.themePalette(k, rows, !!fine);
+            const colors = fromCurrent && RWor ? RWor.pal[k] : k === 'country' ? GWor.Render.countryPalette(cv).country : GWor.Render.themePalette(k, rows, !!fine);
             data[GWor.Creation.TABLE[k]] = rows.map((r: any, index: any) => ({ name: r.name, creation: r.creation,
                 color: Array.from(colors.subarray(index * 3, index * 3 + 3)), culture: r.culture, type: r.type, subsistence: r.subsistence, library: r.library,
                 ...(k === 'culture' && { libraryId:r.libraryId, species:r.species }),

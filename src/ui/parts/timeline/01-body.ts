@@ -115,7 +115,7 @@ declare const G: any;
     const yOf = (t: any) => !H ? 0 : t <= PRE ? t / PRE * Y0 : Y0 + (t - PRE) / (1 - PRE) * (endTime() - Y0);
     // 深层只在其独立记账区间内回放，沿用地表时间轴的拖动、播放与键盘入口。
     const deep = () => tlOn && G.DeepMap?.layer;
-    const seekYear = (t: any) => deep() ? G.DeepMap.yearAt(t) : Math.floor(yOf(t));
+    const seekYear = (t: number) => deep() ? G.DeepMap.yearAt(t) : Math.floor(yOf(t));
     function syncAtlas() {
         if (!tlOn || !H || hFor !== tlApp.data) return;
         setPlaying(false);
@@ -163,7 +163,7 @@ declare const G: any;
         <button class="tl-chip tl-ico" id="tlWonders" title="世界奇观榜：历代评定与天下奇观名录"><svg viewBox="0 0 24 24"><path d="M12 3 21 12 12 21 3 12Z"/></svg>奇观榜</button>
         <button class="tl-icon" id="tlClose" title="退出历史视角，回到现在的人文地图"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
       </div>
-      <div class="tl-loading" id="tlLoading" hidden><span id="tlLoadText">正在推演历史…</span><div class="bar"><i id="tlLoadBar"></i></div></div>`;
+      <div class="tl-loading" id="tlLoading" hidden><span id="tlLoadText">正在读取历史地图…</span><div class="bar"><i id="tlLoadBar"></i></div></div>`;
         document.body.appendChild(bar);
         const cap = document.createElement('div');
         cap.className = 'tl-caption';
@@ -510,10 +510,11 @@ declare const G: any;
         };
         tlDollar('tlWonders').onclick = () => { if (G.PoiUI) G.PoiUI.openWonderLists(tlApp); };
         tlDollar('tlPeople').onclick = () => G.Person.list();
-        tlDollar('tlWar').onclick = () => { if (G.MilitaryMap?.open)
-            G.MilitaryMap.hide();
-        else
-            G.MilitaryMap?.openLog('month'); };
+        tlDollar('tlWar').onclick = () => {
+            if (militaryStatus === 'failed') void openTl();
+            else if (G.MilitaryMap?.open) G.MilitaryMap.hide();
+            else G.MilitaryMap?.openLog('month');
+        };
         tlDollar('tlRiverBtn').onclick = () => toggleRiver();
         tlDollar('tlPowerBtn').onclick = () => G.PowerRank && G.PowerRank.toggle();
         if (G.PowerRank)
@@ -668,7 +669,17 @@ declare const G: any;
     function toggleDrawer(force?: any) { const dr = tlDollar('tlDrawer'); dr.hidden = force === undefined ? !dr.hidden : !force; tlDollar('tlRows').classList.toggle('on', !dr.hidden); if (!dr.hidden)
         drawRows(); }
     // ---------- 打开 / 关闭 ----------
-    async function openTl() {
+    let militaryStatus: 'ready' | 'loading' | 'failed' = 'ready';
+    function setMilitaryStatus(status: typeof militaryStatus): void {
+        militaryStatus = status;
+        const war = tlDollar('tlWar');
+        if (!war) return;
+        war.disabled = status === 'loading';
+        war.lastChild.textContent = status === 'ready' ? '战事' : status === 'failed' ? '重试战事' : '战事加载中';
+        war.title = (status === 'failed' ? '战事加载失败，点击重试' : status === 'loading' ? '正在读取军队与战役' : '战事簿：当月战斗与历代战役记录');
+        tlDollar('tlPowerBtn').disabled = status !== 'ready';
+    }
+    async function openTl(): Promise<void> {
         if (!tlApp.data || tlApp.data.info?.hasHistory === false)
             return;
         // 打开历史时间线前关闭 3D 球体，并提前触发主线程 WASM 绑定使 gradient 内核生效。
@@ -699,36 +710,47 @@ declare const G: any;
             Object.assign(tlApp.aux, { grid: false, polar: false, landform: false, borders: false, cities: false, roads: false, nominal: false, gray: true }); // 地形改为灰度渲染
             tlApp.ui && tlApp.ui.refresh();
         }
-        if (!H || hFor !== tlApp.data) {
+        if (!H || hFor !== tlApp.data || militaryStatus === 'failed') {
+            if (loading) return;
+            const d = tlApp.data, retry = H && hFor === d;
             tlDollar('tlMagic').hidden = true;
             tlDollar('tlLoading').hidden = false;
-            tlDollar('tlLoadText').textContent = '正在推演历史…';
+            tlDollar('tlLoadText').textContent = '正在准备历史地图与编年史…';
             tlDollar('tlLoadBar').style.width = '5%';
-            const d = tlApp.data, job = loading = loading || tlApp.call('history', {});
-            let m: any;
+            const job = loading = tlApp.timelineRequest((field: string, count: number) => {
+                if (loading !== job) return;
+                tlDollar('tlWar').title = field === 'campaigns' ? '已读取 ' + count + ' 场战役' : '已读取 ' + count + ' 支军队';
+            });
             try {
-                m = await job;
-            }
-            catch (error: any) {
-                if (loading === job)
-                    loading = null;
-                if (error.name !== 'AbortError' && tlOn && tlApp.data === d)
+                const m = await job.mapReady;
+                if (loading !== job || !tlOn || tlApp.data !== d) return;
+                if (!m?.data) throw new Error('缺少历史地图');
+                H = tlApp.history = m.data;
+                hFor = d;
+                prepare();
+                if (!retry) year = 0;
+                setMilitaryStatus('loading');
+            } catch (error: unknown) {
+                if (loading !== job) return;
+                cancelLoading();
+                hFor = null;
+                if (!(error instanceof DOMException && error.name === 'AbortError') && tlOn && tlApp.data === d)
                     tlDollar('tlLoadText').textContent = '历史加载失败，请关闭后重试';
                 return;
             }
-            if (loading === job)
+            // 分片在后台组装完成后一次切换，按用户此刻所选年份刷新，保留拖动和播放位置。
+            job.complete.then((result: { data: object }) => {
+                if (loading !== job || tlApp.data !== d) return;
                 loading = null;
-            if (!tlOn || tlApp.data !== d)
-                return;
-            if (!m || !m.data) {
-                tlDollar('tlLoadText').textContent = '历史推演失败，请重新推演世界后再试';
-                return;
-            }
-            H = m.data;
-            tlApp.history = H;
-            hFor = d;
-            prepare();
-            year = 0;
+                H = tlApp.history = result.data;
+                setMilitaryStatus('ready');
+                if (tlOn && !deep()) setYear(year, true);
+            }, () => {
+                if (loading !== job || tlApp.data !== d) return;
+                loading = null;
+                setMilitaryStatus('failed');
+                if (tlOn && !deep()) setYear(year, true);
+            });
         }
         tlDollar('tlLoading').hidden = true;
         tlDollar('tlLegend').hidden = false;
@@ -746,10 +768,12 @@ declare const G: any;
         const job = loading;
         loading = null;
         tlApp.cancelHistory(job.requestId);
+        if (militaryStatus === 'loading') setMilitaryStatus('failed');
         tlDollar('tlLoadText').textContent = '历史加载已取消，请重新打开历史地图';
     }
-    function closeTl(keepTab?: any) {
-        cancelLoading();
+    function closeTl(keepTab?: unknown) {
+        // 地图已经可用时允许本世界的军史继续加载；换世界和重置仍会取消。
+        if (!H || hFor !== tlApp.data) cancelLoading();
         tlOn = false;
         G.DeepMap.historyMode(false);
         setPlaying(false);
@@ -791,6 +815,8 @@ declare const G: any;
     }
     const toggle = () => tlOn ? closeTl() : openTl();
     function reset() {
+        cancelLoading();
+        setMilitaryStatus('ready');
         if (tlOn) closeTl(true);
         if (evRaf) { cancelAnimationFrame(evRaf); evRaf = 0; }
         if (pulseRaf) { cancelAnimationFrame(pulseRaf); pulseRaf = 0; }
@@ -833,8 +859,8 @@ declare const G: any;
         loading = null;
         ov = null;
     }
-    function progressTl(m: any) { if (!tlOn)
-        return; tlDollar('tlLoadText').textContent = '正在推演历史 · ' + m.stage; tlDollar('tlLoadBar').style.width = Math.round(m.f * 100) + '%'; }
+    function progressTl(m: { stage: string; f: number }): void { if (!tlOn || !loading)
+        return; tlDollar('tlLoadText').textContent = '正在整理历史 · ' + m.stage; tlDollar('tlLoadBar').style.width = Math.round(m.f * 100) + '%'; }
     // ---------- 配色：相邻者不同色 ----------
     function historyColors(adjacency: any, fixedColors?: any) {
         const order = Array.from(adjacency.keys()).sort((a: any, b: any) => adjacency[b].size - adjacency[a].size || a - b);
@@ -842,6 +868,13 @@ declare const G: any;
     }
     function buildPalettes() {
         const nC = H.civs.length, nA = H.ancient.length, nRel = H.religions.length;
+        if (H.populationAtlas && !nA && tlApp.data.pal?.culture && tlApp.data.pal.religion) {
+            const palette = (rgb: number[], n: number) => Array.from({ length: n }, (_, i) => rgb.slice(i * 3, i * 3 + 3));
+            civPal = palette(tlApp.data.pal.culture, nC);
+            ancPal = [];
+            relPal = palette(tlApp.data.pal.religion, nRel);
+            return;
+        }
         const cAdj = Array.from({ length: nC + nA }, () => new Set()), rAdj = Array.from({ length: nRel }, () => new Set());
         const nodeC = (r: any) => H.civ[r] >= 0 ? H.civ[r] : -1, nodeA = (r: any) => H.ancientOf[r] >= 0 ? nC + H.ancientOf[r] : -1;
         const link = (S: any, a: any, b: any) => { if (a >= 0 && b >= 0 && a !== b) {
@@ -877,6 +910,17 @@ declare const G: any;
         ancPal = cp.slice(nC);
         const fixed = H.religions.map((r: any) => r.color?.map((v: any) => Math.round(v * 0.8 + 255 * 0.2)));
         relPal = historyColors(rAdj, fixed);
+        // 终年沿用当代专题调色板；古文明在当代可能有新的编号。
+        if (H.populationAtlas && tlApp.data.pal) {
+            const { culture, religion } = tlApp.data.pal;
+            tlApp.data.cultures.forEach((row: { ancient?: number }, i: number) => {
+                const color = Array.from(culture.slice(i * 3, i * 3 + 3));
+                if (row.ancient != null) ancPal[row.ancient] = color;
+                else if (i < nC) civPal[i] = color;
+            });
+            for (let i = 0; i < relPal.length; i++)
+                relPal[i] = Array.from(religion.slice(i * 3, i * 3 + 3));
+        }
     }
     const civColor = (c: any) => civPal[c] || [180, 170, 150];
     const ancColor = (a: any) => ancPal[a] || [160, 130, 100];
@@ -914,37 +958,30 @@ declare const G: any;
         {
             const F = H.shoreRegions?.length ? H.regionF.slice() : H.regionF, n = H.nR + 1, cnt = new Int32Array(n + 1);
             for (let i: any=0;i<(H.shoreRegions?.length || 0);i+=2) F[H.shoreRegions[i]]=H.shoreRegions[i+1];
-            for (let i: any = 0; i < F.length; i++)
-                cnt[F[i]]++;
+            // 水面不参与增量重涂。计数时填好无人陆地，再用一次遍历同时建立索引和外框。
+            for (let i = 0; i < F.length; i++) {
+                const r = F[i];
+                if (r) cnt[r]++;
+                else if (H.landF[i]) buf[i] = VEIL;
+            }
             pxOff = new Int32Array(n + 1);
-            for (let r: any = 1; r <= n; r++)
-                pxOff[r] = pxOff[r - 1] + cnt[r - 1];
+            for (let r = 1; r <= n; r++) pxOff[r] = pxOff[r - 1] + cnt[r - 1];
             const at = pxOff.slice();
-            pxList = new Int32Array(F.length);
-            for (let i: any = 0; i < F.length; i++)
-                pxList[at[F[i]]++] = i;
-            pxBox = new Int32Array(n * 4);
-            for (let r: any = 0; r < n; r++) {
-                pxBox[4 * r] = 1e9;
-                pxBox[4 * r + 1] = 1e9;
-                pxBox[4 * r + 2] = -1;
-                pxBox[4 * r + 3] = -1;
+            pxList = new Int32Array(pxOff[n]);
+            pxBox = new Int32Array(n * 4).fill(-1);
+            for (let r = 1; r < n; r++) {
+                pxBox[4 * r] = H.FW;
+                pxBox[4 * r + 1] = H.FH;
             }
-            for (let i: any = 0; i < F.length; i++) {
-                const r = F[i], y = (i / H.FW) | 0, x = i - y * H.FW, b = 4 * r;
-                if (x < pxBox[b])
-                    pxBox[b] = x;
-                if (y < pxBox[b + 1])
-                    pxBox[b + 1] = y;
-                if (x > pxBox[b + 2])
-                    pxBox[b + 2] = x;
-                if (y > pxBox[b + 3])
-                    pxBox[b + 3] = y;
-            }
-            const LF = H.landF;
-            for (let i: any = pxOff[0]; i < pxOff[1]; i++) {
-                const p = pxList[i];
-                buf[p] = LF[p] ? VEIL : 0;
+            for (let i = 0; i < F.length; i++) {
+                const r = F[i];
+                if (!r) continue;
+                pxList[at[r]++] = i;
+                const y = (i / H.FW) | 0, x = i - y * H.FW, b = 4 * r;
+                if (x < pxBox[b]) pxBox[b] = x;
+                if (y < pxBox[b + 1]) pxBox[b + 1] = y;
+                if (x > pxBox[b + 2]) pxBox[b + 2] = x;
+                if (y > pxBox[b + 3]) pxBox[b + 3] = y;
             }
         }
         const O = H.outline;
@@ -1071,15 +1108,16 @@ declare const G: any;
             hi = m - 1;
     } LOG_SINCE = since; return v; }
     let LOG_SINCE: any = 0;
-    function cultureAt(r: any, y: any, s: any) {
-        if (s < 1)
-            return null;
-        return logAt(H.cultLog, r, y);
+    function cultureAt(r: number, y: number, s: number): number | null {
+        if (s < 1 && !H.populationAtlas) return null;
+        const cu = logAt(H.cultLog, r, y);
+        if (s < 1 && cu === -1) return null;
+        return cu;
     }
-    function religionAt(r: any, y: any, cu: any) {
-        if (cu === null)
-            return null;
-        return logAt(H.relLog, r, y);
+    function religionAt(r: number, y: number, cu: number | null) {
+        if (cu === null && !H.populationAtlas) return null;
+        const faith = logAt(H.relLog, r, y);
+        return cu === null && faith < 0 ? null : faith;
     }
     const cuColor = (cu: any) => cu >= 0 ? civColor(cu) : cu <= -2 ? ancColor(-2 - cu) : FARMER;
     // ---------- 国家 ----------
@@ -1150,9 +1188,15 @@ declare const G: any;
             break;
         entry = g;
     } return entry; }
-    function sysAt(p: any, y: any) { const A = G.AdminSys; if (!A)
-        return 'feudal'; if (isRebel(p, y))
-        return 'rebel'; return A.mapClassAt(H.polities[p], y); }
+    function sysAt(p: number, y: number): string {
+        if (!G.AdminSys) return 'feudal';
+        // 起义独立之前，斜纹标记控制方，底色仍为所属国制度。
+        if (isRebel(p, y)) {
+            if (!H.populationAtlas) return 'rebel';
+            p = countryOf(p, y);
+        }
+        return G.AdminSys.mapClassAt(H.polities[p], y);
+    }
     function govLabelAt(p: any, y: any) { const g = govAt(p, y); return g ? g[1] : ''; }
     // 制度图（参考 CK3 的政体地图）：一种制度一种颜色，不再按国家微调深浅——同制度的国家连成一片，国与国之间只靠国界区分；
     // 附庸沿用本国制度色（略浅），与宗主之间用虚线；部落酋邦与松散政体由中心向外渐淡、不画碎界
@@ -1186,7 +1230,7 @@ declare const G: any;
         const f = (y - from) / (to - from);
         return values[offset + left] * (1 - f) + values[offset + left + 1] * f;
     }
-    const regPopAt = (r: any, y: any) => populationSample(H.regionPop, r, y);
+    const regPopAt = (r: number, y: number) => populationSample(H.regionPop, r, y);
     // 人口账本里的非常之死（战乱、破城、饥荒、瘟疫、民变）：按年份排好，取一段时间、一片地方的合计
     let popNowV: any = null, popNowH: any = null;
     const popNow = () => { if (popNowH !== H) {
@@ -1220,8 +1264,11 @@ declare const G: any;
     function popScale() {
         if (popScaleCache && popScaleCache.H === H)
             return popScaleCache;
+        const stats = tlApp?.data?.stats;
+        if (H.populationAtlas && stats?.populationDensityBreaks?.length === 4)
+            return popScaleCache = { H, breaks: stats.populationDensityBreaks, high: stats.populationDensityHigh };
         const list = [];
-        let tot: any = 0;
+        let tot = 0;
         for (let r: any = 1; r <= H.nR; r++) {
             const ar = H.area[r], p = regPopAt(r, H.E);
             if (ar > 0 && p > 0) {
@@ -1247,9 +1294,10 @@ declare const G: any;
             breaks[i] = Math.max(breaks[i], breaks[i - 1] * 1.5); // 上面几档至少相差一半：与现在的人口图同一规则
         return popScaleCache = { H, breaks, high: Math.max(v[4], breaks[3] * 1.8) };
     }
-    function popPos(d: any) {
+    function popPos(d: number) {
         if (!(d > 0))
             return 0;
+        if (H.populationAtlas && tlApp.data.stats?.populationDensityUniform) return 2.5;
         const { breaks: c, high } = popScale();
         let i: any = 0;
         while (i < c.length && (i === 0 ? d > c[i] : d >= c[i]))
@@ -1257,7 +1305,7 @@ declare const G: any;
         const lo = i ? c[i - 1] : 0, hi = i < c.length ? c[i] : high;
         return i + (hi > lo ? (lo > 0 ? Math.max(0, Math.min(1, Math.log(d / lo) / Math.log(hi / lo))) : Math.max(0, Math.min(1, (d - lo) / (hi - lo)))) : 0.5);
     }
-    function popColor(ps: any) { const i = Math.max(0, Math.min(4, Math.floor(ps))), f = Math.max(0, Math.min(1, ps - i)), a = POP_LUT[i], b = POP_LUT[i + 1]; return [0, 1, 2].map((k: any) => Math.round(a[k] + (b[k] - a[k]) * f)); }
+    function popColor(ps: number) { const i = Math.max(0, Math.min(4, Math.floor(ps))), f = Math.max(0, Math.min(1, ps - i)), a = POP_LUT[i], b = POP_LUT[i + 1]; return [0, 1, 2].map((k: any) => Math.round(a[k] + (b[k] - a[k]) * f)); }
     const fmtDen = (n: any) => n === 0 ? '0' : n < 0.001 ? n.toPrecision(2) : String(Number(n.toPrecision(3)));
     function popRange(i: any, unit: any = true) { const c = popScale().breaks.map(fmtDen); return (i === 0 ? `≤ ${c[0]}` : i === 4 ? `≥ ${c[3]}` : `${c[i - 1]}–${c[i]}`) + (unit ? ' 人/km²' : ''); }
     const isRebel = (p: any, y: any) => { const q = H.polities[p]; return !!q.rtype && y >= q.rebelSince && (q.rebelUntil === null || q.rebelUntil === undefined || y < q.rebelUntil); };
@@ -1314,7 +1362,16 @@ declare const G: any;
     } return titles; }
     function polName(p: any, y: any, n: any) { return unpre(polName0(p, y, n)); }
     // 松散政体：looseUntil 起出现城邑、诸部归一，成为有都城的国家
-    const looseAtY = (q: any, y: any) => q.creationCurrent && y >= q.creationCurrent.year ? q.creationCurrent.loose : q.loose && !(q.looseUntil !== undefined && q.looseUntil !== null && y >= q.looseUntil) ? q.loose : null;
+    function looseAtY(q: { creationCurrent?: { year: number; loose?: string }; loose?: string; looseUntil?: number | null;
+        gov?: Array<[number, string, string]> }, y: number) {
+        if (q.creationCurrent && y >= q.creationCurrent.year) return q.creationCurrent.loose;
+        if (q.loose && (q.looseUntil == null || y < q.looseUntil)) return q.loose;
+        if (!H.populationAtlas) return null;
+        let kind: string | undefined;
+        if (q.gov) for (let i = q.gov.length - 1; i >= 0; i--)
+            if (q.gov[i][0] <= y) { kind = q.gov[i][2]; break; }
+        return kind === 'nomad' ? 'nomadic' : kind === 'tribal-loose' ? 'tribal' : null;
+    }
     function polName0(p: any, y: any, n: any) {
         const q = H.polities[p];
         if (q.creationCurrent && y >= q.creationCurrent.year)

@@ -9,21 +9,43 @@
             const fqth = qth;
             const eastWidth = Float64Array.from({ length: FH }, (_: any, y: any) =>
                 Math.max(.12, Math.cos(Math.PI * ((y + .5) / FH - .5))));
-            const segDry = (ax: any, ay: any, bx: any, by: any) => routeSurface.segment(ax, ay, bx, by, 0);
+            // Smoothing and final validation revisit the same directed chords.
+            // The hash selects a slot only. Compare all four original doubles,
+            // without rounding, wrapping or interchanging endpoints.
+            const slots = 32768, coords = new Float64Array(slots * 4), results = new Int8Array(slots);
+            function segment(ax: number, ay: number, bx: number, by: number, mode: number): boolean {
+                const hash = Math.imul(ax * 1024, 73856093) ^ Math.imul(ay * 1024, 19349663)
+                    ^ Math.imul(bx * 1024, 83492791) ^ Math.imul(by * 1024, 2654435761);
+                const slot = (hash ^ (hash >>> 16)) & (slots - 1), at = slot * 4;
+                const saved = results[slot];
+                if (Math.abs(saved) === mode + 1 && coords[at] === ax && coords[at + 1] === ay &&
+                    coords[at + 2] === bx && coords[at + 3] === by) return saved > 0;
+                const ok: boolean = routeSurface.segment(ax, ay, bx, by, mode);
+                coords[at] = ax;
+                coords[at + 1] = ay;
+                coords[at + 2] = bx;
+                coords[at + 3] = by;
+                results[slot] = ok ? mode + 1 : -(mode + 1);
+                return ok;
+            }
+            const segDry = (ax: number, ay: number, bx: number, by: number) => segment(ax, ay, bx, by, 0);
             const ptWet = (x: any, y: any) => routeSurface.medium(x, y) !== 0;
-            const fullCenter = (j: any) => [j % FW + .5, Math.floor(j / FW) + .5];
+            const fullCenter = (j: number): [number, number] => [j % FW + .5, Math.floor(j / FW) + .5];
             const mediumAtCenter = new Int8Array(FN).fill(-2);
-            const centerMedium = (j: any) => mediumAtCenter[j] === -2 ? (mediumAtCenter[j] = routeSurface.medium(...fullCenter(j))) : mediumAtCenter[j];
+            const centerMedium = (j: number): number => mediumAtCenter[j] === -2
+                ? (mediumAtCenter[j] = routeSurface.medium(j % FW + .5, Math.floor(j / FW) + .5)) : mediumAtCenter[j];
             const cWet = (j: any) => centerMedium(j) !== 0;
             const edgeSeen = new Uint8Array(FN), edgeOpen = new Uint8Array(FN);
-            function clearEdge(i: any, j: any, d: any, medium: any) {
+            function clearEdge(i: number, j: number, d: number, medium: number): boolean {
                 if (centerMedium(i) !== medium || centerMedium(j) !== medium) return false;
                 const bit = 1 << d;
                 if (!(edgeSeen[i] & bit)) {
-                    const a = fullCenter(i), b = fullCenter(j), back = 1 << (7 - d);
+                    const back = 1 << (7 - d);
                     // 未判定的边只标记首次访问的方向。延后检测仍从原端点逐点取样，
                     // 避免跨日界线和对角线反向取样时产生不同的浮点舍入。
-                    const ok = edgeOpen[j] & back ? routeSurface.segment(...b, ...a, medium) : routeSurface.segment(...a, ...b, medium);
+                    const reverse = edgeOpen[j] & back, a = reverse ? j : i, b = reverse ? i : j;
+                    const ok = routeSurface.segment(a % FW + .5, Math.floor(a / FW) + .5,
+                        b % FW + .5, Math.floor(b / FW) + .5, medium);
                     edgeSeen[i] |= bit;
                     edgeSeen[j] |= back;
                     if (ok) {
@@ -136,6 +158,9 @@
                 return Float32Array.from(a);
             };
             const refineStats: any = { fine: 0, wide: 0, unreachable: 0, merged: 0, ms: 0 }, tRoad0 = Date.now();
+            // Only actual terminals are reused. Their nearest reachable centre
+            // depends on exact coordinates and medium, never on the growing network.
+            const terminals = [new Map<string, number>(), new Map<string, number>(), new Map<string, number>()];
             // Re-run at full resolution in progressively wider corridors without changing transport mode.
             // toNet：支路——碰到已修好的道路即止（真正接在路上，不靠事后找最近点）
             function refine(cells: any, pa: any, pb: any, imp: any, water: any, toNet?: any) {
@@ -148,8 +173,8 @@
                 const ground = main ? mainGround : ffr;
                 const medium = water ? (water === 'lake' ? 2 : 1) : 0;
                 const passable: any = water ? ((j: any) => centerMedium(j) === medium && Cl.snow[j] !== 4) : null;
-                const clear: any = water ? (ax: any, ay: any, bx: any, by: any) => {
-                    if (!routeSurface.segment(ax, ay, bx, by, medium)) return false;
+                const clear = water ? (ax: number, ay: number, bx: number, by: number) => {
+                    if (!segment(ax, ay, bx, by, medium)) return false;
                     const dx = bx - ax - Math.round((bx - ax) / FW) * FW, dy = by - ay;
                     const steps = Math.max(1, Math.ceil(Math.max(Math.abs(dx), Math.abs(dy)) * 2));
                     for (let k = 0; k <= steps; k++) {
@@ -163,8 +188,12 @@
                     pts.unshift(pa);
                 if (pb)
                     pts.push(pb);
-                function endpoint(point: any, terminal: any) {
+                function endpoint(point: [number, number], terminal: unknown): number {
                     const base = cellAtF(point), cx = base % FW, cy = Math.floor(base / FW);
+                    // Berth checks are pure. Test eligible water cells nearest
+                    // first, retaining scan order for ties. Land keeps the old
+                    // order because ffr's first computation fills a Float32 cache.
+                    const berths: { j: number; x: number; y: number; d: number }[] = [];
                     let best = -1, distance = Infinity;
                     for (let dy = -3; dy <= 3; dy++)
                         for (let dx = -3; dx <= 3; dx++) {
@@ -175,14 +204,32 @@
                             const x = cx + dx + .5, y = yy + .5, d = (x - point[0]) ** 2 + (y - point[1]) ** 2;
                             if (d >= distance || (water ? !passable(j) : ffr(j) === Infinity))
                                 continue;
-                            if (terminal && !(water ? routeSurface.berth(...point, x, y, medium) : clear(...point, x, y)))
+                            if (terminal && water) {
+                                berths.push({ j, x, y, d });
+                                continue;
+                            }
+                            if (terminal && !clear(...point, x, y))
                                 continue;
                             distance = d;
                             best = j;
                         }
+                    if (berths.length) {
+                        berths.sort((a, b) => a.d - b.d);
+                        for (const b of berths)
+                            if (routeSurface.berth(...point, b.x, b.y, medium)) return b.j;
+                    }
                     return best;
                 }
-                const start = endpoint(pts[0], pa), goal = endpoint(pts[pts.length - 1], pb);
+                function terminalCell(point: [number, number], terminal: unknown): number {
+                    if (!terminal) return endpoint(point, false);
+                    const key = point[0] + ',' + point[1], cache = terminals[medium];
+                    const hit = cache.get(key);
+                    if (hit !== undefined) return hit;
+                    const cell = endpoint(point, true);
+                    cache.set(key, cell);
+                    return cell;
+                }
+                const start = terminalCell(pts[0], pa), goal = terminalCell(pts[pts.length - 1], pb);
                 if (start < 0 || goal < 0)
                     return null;
                 const allClear = (shape: any) => {
@@ -263,7 +310,7 @@
                             else if (xx >= FW)
                                 xx -= FW;
                             const j = yy * FW + xx;
-                            if (stamp[j] !== routeId)
+                            if (stamp[j] !== routeId || (water && Cl.snow[j] === 4))
                                 continue;
                             // 已有路径更短时，无须为这条边再做逐点岸线检测。尚未写入
                             // 地表代价缓存的陆格仍沿用原检查顺序，保留首次取值的精度。

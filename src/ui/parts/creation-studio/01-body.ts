@@ -57,7 +57,7 @@
         return bytes; const s = new Blob([bytes]).stream().pipeThrough(new CompressionStream('gzip')); return new Uint8Array(await new Response(s).arrayBuffer()); }
     function gzipDraft(doc: { [key: string]: unknown }): Promise<{ bytes: Uint8Array<ArrayBuffer>; land: number }> {
         return new Promise((resolve, reject) => {
-            const worker = new Worker('app/creation-save-worker.js?build=1711r86');
+            const worker = new Worker('app/creation-save-worker.js?build=1711r87');
             const done = <T>(fn: (v: T) => void, value: T) => { worker.terminate(); fn(value); };
             worker.onmessage = e => e.data?.error ? done(reject, new Error(e.data.error)) : done(resolve, { bytes: new Uint8Array(e.data.bytes), land: e.data.land });
             worker.onerror = e => done(reject, new Error(e.message || '草稿压缩失败'));
@@ -84,7 +84,7 @@
         return [];
     } };
     const storeList = (a: unknown) => localStorage.setItem(LIST_KEY, JSON.stringify(a));
-    async function saveDraft(doc: any, thumb: string | null | undefined) {
+    async function saveDraft(doc: { id: string; name: string; W: number; countries: unknown[]; cities: unknown[]; [key: string]: unknown }, thumb: string | null | undefined) {
         const id = doc.id, name = doc.name, W = doc.W;
         const countries = doc.countries.length, cities = doc.cities.length;
         const { bytes, land } = await gzipDraft(doc);
@@ -117,7 +117,7 @@
     }
     // 世界存档里引用的底稿包（WorldAssets，按内容摘要）→ 交给推演引擎的人文输入
     async function docFromAsset(asset: { hash: string }) { const blob = await G.WorldAssets.get(asset.hash); return C.validate(C.unpack(await gunzip(new Uint8Array(await blob.arrayBuffer())))); }
-    function engineInputFor(doc: any, opt: any = {}) {
+    function engineInputFor(doc: { currentElevation?: Float32Array }, opt: { current?: boolean; [key: string]: unknown } = {}) {
         C.ensureHuman(doc);
         const input = C.engineInput(doc, opt);
         if (opt.current && doc.currentElevation)
@@ -145,7 +145,7 @@
     const brushKey = () => GEO_STEPS.includes(S.step) ? S.step : 'label';
     const brush = () => S.brushes[brushKey()];
     // 无精确海陆图层与全零图层等价（旧底稿可能没有此字段）。
-    function terrainDiffers(d: any, terrain: any, baseline: any, tolerance = 0) {
+    function terrainDiffers(d: any, terrain: ArrayLike<number> | null | undefined, baseline: any, tolerance = 0) {
         if (baseline && riverKey(d) !== riverKey(baseline))
             return true;
         if (d.generatedLakes !== baseline?.generatedLakes && (d.generatedLakes || baseline?.generatedLakes))
@@ -168,7 +168,7 @@
     const STEP_ICON = { outline: 'M4 17c3-1 4-6 8-6s5 4 8 3M4 7c2 0 3 2 5 2', terrain: 'M3 19l6-10 4 6 3-4 5 8z', water: 'M12 3c3 4 6 7 6 11a6 6 0 0 1-12 0c0-4 3-7 6-11z', country: 'M4 5l5-2 6 2 5-2v16l-5 2-6-2-5 2zM9 3v16M15 5v16', province: 'M4 4h16v16H4zM4 12h16M12 4v16', people: 'M8 9a3 3 0 1 0 0-.1M16 9a3 3 0 1 0 0-.1M3 19c1-3 3-5 5-5s4 2 5 5M11 19c1-3 3-5 5-5s4 2 5 5', roads: 'M5 21L10 3M14 3l5 18M12 6v2M12 11v2M12 16v2', check: 'M5 12l4 4 10-10', history: 'M6 3h12M6 21h12M7 3c0 5 5 6 5 9s-5 4-5 9M17 3c0 5-5 6-5 9s5 4 5 9' };
     const PEOPLE_ICON = { culture: STEP_ICON.people, language: 'M4 5h16v10H10l-5 4v-4H4z', religion: 'M12 4c2.2 2.6 2.2 5.4 0 8-2.2-2.6-2.2-5.4 0-8zM12 12c3.2-1.6 6-1 8 1.6-3 1.8-5.8 1.2-8-1.6zM12 12c-3.2-1.6-6-1-8 1.6 3 1.8 5.8 1.2 8-1.6zM12 12v8M8 20h8' };
     // 右侧图层条：每一项对应地图上的一张专题图，切到哪张就改哪张
-    const STRIP: any = [
+    const STRIP = [
         { id: 'terrain', t: '地形', d: '海陆轮廓、地势起伏、湖泊（地形与水系图）', icon: STEP_ICON.terrain },
         { id: 'culture', t: '文明', d: '文明影响范围图', icon: PEOPLE_ICON.culture },
         { id: 'language', t: '语言', d: '语言影响范围图', icon: PEOPLE_ICON.language },
@@ -183,20 +183,20 @@
     const GEO_STEPS = ['outline', 'terrain', 'water'], PEOPLE = ['culture', 'language', 'religion'];
     // ---------- 手绘河流（1.6.3）：笔迹存成全图比例坐标；改动总是换一个新数组，按数组身份缓存比较键 ----------
     const CUT_SIZE = [['1', '窄'], ['2', '中'], ['3', '宽']];
-    function riverWidthField(kind: any, metres: any, automatic: any, segment?: any) {
+    function riverWidthField(kind: string, metres: number, automatic: boolean, segment = 0) {
         const label = kind === 'source' ? '新河起点宽度' : '第 ' + (segment + 1) + ' 段河宽';
         return `<label class="st-num"><span>${label}（米）</span><input type="number" inputmode="decimal" min="0.1" max="50000" step="any" data-river-width="${kind}" aria-label="${label}（米）" value="${metres || ''}" placeholder="自动"></label>${automatic ? '<button class="btn ghost" data-seg-size="0">随流量自动</button>' : ''}`;
     }
-    const riverKeys = new WeakMap(), NO_RIVERS: any = [];
-    const riverKey = (d: any) => { const list = d?.rivers || NO_RIVERS; let k = riverKeys.get(list); if (k === undefined) {
+    const riverKeys = new WeakMap(), NO_RIVERS: readonly never[] = [];
+    const riverKey = (d: { rivers?: readonly unknown[]; terrainRev?: number } | null | undefined) => { const list = d?.rivers || NO_RIVERS; let k = riverKeys.get(list); if (k === undefined) {
         k = JSON.stringify(list);
         riverKeys.set(list, k);
     } return k; };
     // 水系预览是否对应当前的地形与河流
-    const natFresh = (d: any) => !!(S.nat && S.natRev === d.terrainRev && S.natRivers === riverKey(d));
+    const natFresh = (d: { terrainRev?: number }) => !!(S.nat && S.natRev === d.terrainRev && S.natRivers === riverKey(d));
     const stripOf = () => S.ro ? null : GEO_STEPS.includes(S.step) ? 'terrain' : S.step === 'people' ? S.sub : S.step;
     // 地图专题图 → 编辑内容；没有对应的（人口、气候……）是推演结果，不能直接画
-    function stepForTopic(tab: any, topic: any) {
+    function stepForTopic(tab: string, topic: string): { step: string; sub?: string } | null {
         if (tab === 'geo')
             return { step: GEO_STEPS.includes(S && S.step) ? S.step : (S && S.geoStep) || 'terrain' };
         if (tab !== 'human')
@@ -209,8 +209,8 @@
             return { step: 'people', sub: topic };
         return null;
     }
-    const MAP_OF: any = { outline: ['geo', 'terrain'], terrain: ['geo', 'terrain'], water: ['geo', 'terrain'], country: ['human', 'country'], province: ['human', 'province'], roads: ['geo', 'terrain'] };
-    const MAP_KEEP: any = { country: ['country', 'govern', 'system', 'dejure'] }; // 这几张图都画国界，不必强行换图
+    const MAP_OF: Record<string, [string, string]> = { outline: ['geo', 'terrain'], terrain: ['geo', 'terrain'], water: ['geo', 'terrain'], country: ['human', 'country'], province: ['human', 'province'], roads: ['geo', 'terrain'] };
+    const MAP_KEEP: Record<string, string[]> = { country: ['country', 'govern', 'system', 'dejure'] }; // 这几张图都画国界，不必强行换图
     function syncMap() {
         if (!follow() || !app.setTopic)
             return;
@@ -227,7 +227,7 @@
             S.syncing = false;
         }
     }
-    function onMapTopic(tab: any, topic: any) {
+    function onMapTopic(tab: string, topic: string) {
         if (!on || !S || S.syncing || !S.follow)
             return;
         if (tab === 'geo' && (topic !== 'terrain' || S.follow && app.isBuiltinEarth())) {
@@ -254,7 +254,7 @@
         S.ro = null;
         setStep(r.step, true);
     }
-    function requestStep(id: any, sub?: any) {
+    function requestStep(id: string, sub?: string): void {
         const commit = () => { if (sub)
             S.sub = sub; setStep(id); };
         // 手工划界只需本次高程的陆地掩膜。气候、河流和农业由预览或生成步骤按需计算。
@@ -265,7 +265,7 @@
         }
         commit();
     }
-    function goStrip(id: any) {
+    function goStrip(id: string) {
         if (id === 'terrain')
             requestStep(GEO_STEPS.includes(S.step) ? S.step : S.geoStep || 'terrain');
         else if (PEOPLE.includes(id))
@@ -273,7 +273,7 @@
         else
             requestStep(id);
     }
-    function deferMapTopic(tab: any, topic: any, commit: any) {
+    function deferMapTopic(tab: string, topic: string, commit: () => void) {
         if (!on || !S.follow || S.syncing)
             return false;
         if (S.terrainTransition)
@@ -290,7 +290,7 @@
         const rev = st.doc.terrainRev;
         if (st.terrainJob?.rev === rev)
             return st.terrainJob.promise;
-        const job: any = { rev };
+        const job: { rev: number; promise?: ReturnType<typeof rebuildTerrainRevision> } = { rev };
         st.terrainJob = job;
         job.promise = rebuildTerrainRevision(st).finally(() => { if (st.terrainJob === job)
             st.terrainJob = null; });
@@ -311,11 +311,11 @@
         const rev = st.doc.terrainRev;
         if (st.blankSurface?.rev === rev)
             return st.blankSurface.job;
-        const entry: any = st.blankSurface = { rev };
+        const entry: { rev: number; job?: Promise<unknown>; raster?: unknown } = st.blankSurface = { rev };
         entry.job = terrainRequest(st, false, 'creationLakePreview').then((result: any) => {
             entry.raster = result.raster;
             return result;
-        }, (error: any) => {
+        }, (error: unknown) => {
             if (st.blankSurface === entry) st.blankSurface = null;
             throw error;
         });
@@ -375,7 +375,7 @@
     function stillLake(full: any, i: number, z: number) {
         return z <= 0 || !!(full?.lakes?.[i] && full.full[i] > 0 && G.TerrainImport.retainsLake(full.full[i], z, true, full.display?.[i] ?? full.full[i]));
     }
-    function lakeSampler(water: any, W: any, H: any, raw: any) {
+    function lakeSampler(water: any, W: number, H: number, raw: (x: number, y: number) => number) {
         const live = S.liveLakeCells, original = terrainBase();
         if (!water && !live && !original?.lakes)
             return null;
@@ -383,7 +383,7 @@
         const tileWidth = Math.ceil(W / 16), lakeTiles = new Map();
         // The shore sampler searches four cells past each of the four patch corners.
         // A tile with no possible lake in that halo has no lake colour or bank shading.
-        function tileHasLake(x: any, y: any, key: any) {
+        function tileHasLake(x: number, y: number, key: number) {
             if (lakeTiles.has(key))
                 return lakeTiles.get(key);
             const left = (x & ~15) - 4, right = Math.min(W, (x & ~15) + 16) + 5;
@@ -410,14 +410,14 @@
             return water ? (water.lake[i] ? water.depth[i] : -1) : original?.lakes?.[i] ? 0 : -1;
         }
         const generated = doc().generatedLakes;
-        const signedBed = (x: any, y: any) => {
+        const signedBed = (x: number, y: number): number => {
             const height = raw(x, y);
             return cellDepth(y * W + x, height) >= 0 ? Math.min(-0.01, height) : height;
         };
         // Natural lake beds can sit above sea level, so both old and newly
         // painted lake cells must carry the same sign in the shoreline spline.
         const shoreAt = G.Noise.drawnShoreSampler(W, H, signedBed,
-            (x: any, y: any) => cellDepth(y * W + x, raw(x, y)) >= 0);
+            (x: number, y: number) => cellDepth(y * W + x, raw(x, y)) >= 0);
         let lastX = -1, lastY = -1, possible = false, marine = false;
         const sample: any = (x: any, y: any, tx: any, ty: any) => {
             sample.shore = 1;
@@ -742,7 +742,7 @@
     }
     function mapLabel() { if (!app || !app.data)
         return '地图'; const r = stepForTopic(app.tab, app.topic()); if (app.tab === 'geo' && app.topic() !== 'terrain')
-        return '地形'; return !r ? '地图' : r.step === 'people' ? C.LAYER_NAME[r.sub] : r.step === 'country' ? '国家' : r.step === 'province' ? '省份' : '地形'; }
+        return '地形'; return !r ? '地图' : r.step === 'people' && r.sub ? C.LAYER_NAME[r.sub] : r.step === 'country' ? '国家' : r.step === 'province' ? '省份' : '地形'; }
     function syncToggle() {
         if (!ui)
             return;
@@ -777,7 +777,7 @@
         resize();
         if (!S.follow)
             fitView();
-        if (S.doc.terrain.some((z: any) => z > 0) && (!S.follow || S.pending))
+        if (S.doc.terrain.some((z: number) => z > 0) && (!S.follow || S.pending))
             scheduleLakePreview(S);
         renderAll();
         saveBadge();
@@ -897,7 +897,7 @@
     }
     function renderSteps() {
         const cur = stripOf();
-        ui.strip.innerHTML = STRIP.filter((it: any) => !(S.follow && app.isBuiltinEarth() && it.id === 'terrain')).map((it: any) => {
+        ui.strip.innerHTML = STRIP.filter(it => !(S.follow && app.isBuiltinEarth() && it.id === 'terrain')).map((it: any) => {
             if (it.sep)
                 return '<i class="ed-sep"></i>';
             const st = PEOPLE.includes(it.id) ? doc().modes[it.id] : stepState(it.id), ch = CHIP[st] || CHIP['empty'];
@@ -961,7 +961,7 @@
         if (id === 'water' && !natFresh(doc()) && doc().modes.terrain !== 'empty')
             hint(S.nat && S.natRev === doc().terrainRev ? '河流有改动：点右侧“预览水系与气候”，看新河道汇入哪里、两岸的土壤和农业怎样变化。' : '地形有改动：点右侧“预览水系与气候”，按当前地形推出河流、气温、降水与生态。');
     }
-    function showDrawingMap(showCities: any) {
+    function showDrawingMap(showCities: boolean): void {
         if (showCities)
             S.ov.cities = true;
         if (matchMedia('(max-width: 980px)').matches) {
@@ -1067,7 +1067,7 @@
       <button class="btn ghost ed-done" data-act="exit" title="离开编辑；改动保留在草稿里">退出</button>`;
     }
     function eraserHelp() { return '把经过处的陆地擦回海洋。可撤销、重做。'; }
-    function hint(t: any) { if (!ui)
+    function hint(t: string): void { if (!ui)
         return; ui.hint.textContent = t ? t + (matchMedia('(pointer: coarse)').matches ? '　·　双指拖动平移、捏合缩放' : '　·　右键或空格拖动平移，滚轮缩放') : ''; ui.hint.hidden = !t || !on; }
     // ---------- 视图：跟随世界地图的镜头；没有可跟随的世界时用自己的镜头 ----------
     const follow = () => S.follow && app.map && app.map.d && app.map.W === doc().W * 2;
@@ -1113,7 +1113,7 @@
         S.view = { scale: s, ox: wx - px / s, oy: wy - py / s };
         clampView();
     } draw(); }
-    function centerOn(x: any, y: any) { if (follow()) {
+    function centerOn(x: number, y: number) { if (follow()) {
         const v = app.map.view;
         v.x = S.vw / 2 - x * 2 * v.s;
         v.y = S.vh / 2 - y * 2 * v.s;
@@ -1161,14 +1161,14 @@
             draw(true);
         } });
         cv.addEventListener('wheel', onWheel, { passive: false });
-        cv.addEventListener('contextmenu', (e: any) => e.preventDefault());
+        cv.addEventListener('contextmenu', (e: Event) => e.preventDefault());
     }
     function terrainBase() { return C.generatedBase(doc()) || S.full || C.oceanBase(doc()); }
     // Live edits share the same smooth B-spline sampling in both standalone and map-following views.
     function liveLabelSampler(h: any, layer: any, stroke: any) {
         const W = h.W, H = h.H, L = h.layers[layer], ids = new Int32Array(16), weights = new Float64Array(16), wx = new Float64Array(4), wy = new Float64Array(4);
-        const spline = (t: any, a: any) => { const u = 1 - t; a[0] = u * u * u / 6; a[1] = (3 * t * t * t - 6 * t * t + 4) / 6; a[2] = (-3 * t * t * t + 3 * t * t + 3 * t + 1) / 6; a[3] = t * t * t / 6; };
-        return (x: any, y: any) => { const fx = x * 2 - .5, fy = y * 2 - .5, ix = Math.floor(fx), iy = Math.floor(fy); spline(fx - ix, wx); spline(fy - iy, wy); let changed = false; for (let dy = 0; dy < 4; dy++)
+        const spline = (t: number, a: Float64Array) => { const u = 1 - t; a[0] = u * u * u / 6; a[1] = (3 * t * t * t - 6 * t * t + 4) / 6; a[2] = (-3 * t * t * t + 3 * t * t + 3 * t + 1) / 6; a[3] = t * t * t / 6; };
+        return (x: number, y: number) => { const fx = x * 2 - .5, fy = y * 2 - .5, ix = Math.floor(fx), iy = Math.floor(fy); spline(fx - ix, wx); spline(fy - iy, wy); let changed = false; for (let dy = 0; dy < 4; dy++)
             for (let dx = 0; dx < 4; dx++) {
                 const xx = ((ix + dx - 1) % W + W) % W, yy = clampStudio(iy + dy - 1, 0, H - 1), f = yy * W + xx, n = dy * 4 + dx;
                 ids[n] = h.land[f] ? L[f] : -2;
@@ -1474,7 +1474,7 @@
         if (layer?.field && S.ov.rivers) {
             const lakesFirst = !follow() && paintNatLakes();
             if (lakesFirst)
-                drawCopies((_sc: any) => { const sm = ctx.imageSmoothingEnabled; ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high'; ctx.drawImage(lakesFirst, 0, 0, W, H); ctx.imageSmoothingEnabled = sm; });
+                drawCopies((_sc: number) => { const sm = ctx.imageSmoothingEnabled; ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high'; ctx.drawImage(lakesFirst, 0, 0, W, H); ctx.imageSmoothingEnabled = sm; });
             if (S.step === 'water') drawRiverOverlay(p, true);
             drawRiverLayer(layer, p, s, k0, k1, W, !!(panning || pinch));
         } else if (S.step === 'water') {
@@ -1549,7 +1549,7 @@
         const pad = C.coastReach + 3;
         return [x0 - pad, y0 - pad, x1 + pad, y1 + pad];
     }
-    function screenBox(box: any, p: any, rq: any, w: any, h: any, W: any) {
+    function screenBox(box: any, p: any, rq: number, w: number, h: number, W: number) {
         const Y0 = Math.max(0, Math.floor((box[1] * p.s + p.y0) * rq) - 3), Y1 = Math.min(h, Math.ceil((box[3] * p.s + p.y0) * rq) + 3);
         const period = W * p.s * rq, left = (box[0] * p.s + p.x0) * rq, right = (box[2] * p.s + p.x0) * rq;
         const k0 = Math.ceil((-3 - right) / period), k1 = Math.floor((w + 3 - left) / period);

@@ -7,13 +7,13 @@ const vm = require('node:vm');
 
 const CORE = path.join(__dirname, '../site/engine/core');
 
-function loadContext() {
+function loadContext(extra = []) {
     const G = {};
     const ctx = { console };
     ctx.self = G;
     ctx.globalThis = G;
     vm.createContext(ctx);
-    for (const f of ['noise-core.js', 'noise.js', 'climate.js', 'soil.js', 'hydro.js', 'render.js']) {
+    for (const f of ['noise-core.js', 'noise.js', 'climate.js', 'soil.js', 'hydro.js', ...extra, 'render.js']) {
         vm.runInContext(fs.readFileSync(path.join(CORE, f), 'utf8'), ctx);
     }
     return G;
@@ -84,6 +84,52 @@ function pxRgb(rgba, w, x, y) {
 function luma(rgb) {
     return 0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2];
 }
+
+function closeSlope(elevation, snowClass) {
+    const G = loadContext(['geomorph-fields.js']);
+    // Use the close-range lighting passes on a controlled slope without erosion or river cuts.
+    G.MesoTerrain = { createCache: () => ({}), sampleMeso: (_cache, _x, _y, out) => out };
+    const world = makeWorld(64, 32, 375);
+    for (let y = 0; y < 32; y++) {
+        world.P.elev.fill(Math.max(250, Math.min(5800, elevation(y))), y * 64, (y + 1) * 64);
+        world.Cl.snow.fill(snowClass(y), y * 64, (y + 1) * 64);
+    }
+    world.Hy.lakeRel.set(world.P.elev);
+    const renderer = G.Render.create(world);
+    return (s, h, snow) =>
+        renderer.render({ x0: 28, y0: 15.35, s, w: 1, h, topic: 'terrain', aux: { coast: false, relief: 1.45, snow } });
+}
+
+test('thin snow fades continuously across the 1% contour on a bright hillside', () => {
+    const render = closeSlope(
+        (y) => 1170 + 500 * (y - 16),
+        (y) => (y >= 16 ? 1 : 0)
+    );
+    const bare = render(1 / 128, 32, false);
+    const snow = render(1 / 128, 32, true);
+    assert.ok(bare[0] > 245, 'the slope must be bright enough to trigger highlight compression');
+    // Subtract the bare slope so the check only measures the contribution of snow.
+    const tint = (i) => snow[i] - bare[i];
+    for (let i = 4; i < snow.length; i++) {
+        if (i % 4 === 3) continue;
+        const change = tint(i) - tint(i - 4);
+        assert.ok(Math.abs(change) <= 2, `snow introduced a ${change}-level seam at offset ${i}`);
+    }
+    assert.ok(tint(snow.length - 2) > 0, 'thin snow should still tint the slope');
+});
+
+test('close-up deep snow preserves highlight headroom, slope contrast and cool shadows', () => {
+    const render = closeSlope(
+        (y) => 5050 - 1550 * Math.abs(y - 16),
+        () => 2
+    );
+    const img = render(1 / 80, 150, true);
+    const lit = pxRgb(img, 1, 0, 30);
+    const shade = pxRgb(img, 1, 0, 130);
+    assert.ok(lit[0] > 230 && lit[0] < 244, `expected compressed snow highlights, got ${lit}`);
+    assert.ok(luma(lit) - luma(shade) > 45, `lost snow contrast: ${lit} vs ${shade}`);
+    assert.ok(shade[2] > shade[0] && lit[0] > lit[2], `lost warm/cool tint: ${lit} vs ${shade}`);
+});
 
 test('dry 5600 m terrain renders as alpine rock color (not white) when snow is absent', () => {
     const G = loadContext();

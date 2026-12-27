@@ -25,7 +25,7 @@
             catch {
                 return 'country';
             } })(), humA: (() => { try {
-                const v = parseFloat(localStorage.getItem('planet-compo-huma') as any);
+                const v = parseFloat(localStorage.getItem('planet-compo-huma') ?? '');
                 return isFinite(v) ? Math.max(0, Math.min(1, v)) : 0;
             }
             catch {
@@ -50,18 +50,22 @@
     const hexInk = (h: string, k: number = 0.5) => { const n = parseInt(h.slice(1), 16); return `rgb(${Math.round((n >> 16 & 255) * k)},${Math.round((n >> 8 & 255) * k)},${Math.round((n & 255) * k)})`; };
     const palInk = (arr: ArrayLike<number> | null | undefined, i: number, k: number = 0.5) => arr && arr.length >= i * 3 + 3 ? `rgb(${Math.round(arr[i * 3] * k)},${Math.round(arr[i * 3 + 1] * k)},${Math.round(arr[i * 3 + 2] * k)})` : null;
     const fmtDensity = (n: number) => n === 0 ? '0' : n < 0.001 ? n.toPrecision(2) : String(Number(n.toPrecision(3)));
-    const populationRange = (category: any, stats: any) => {
+    const populationRange = (category: number, stats: { populationDensityUniform: boolean; populationDensityMean: number; populationDensityBreaks: number[] }) => {
         if (stats.populationDensityUniform)
             return `约 ${fmtDensity(stats.populationDensityMean)} 人/km²`;
         const limits = stats.populationDensityBreaks.map(fmtDensity);
         return (category === 0 ? `≤ ${limits[0]}` : category === 4 ? `≥ ${limits[3]}` : `${limits[category - 1]}–${limits[category]}`) + ' 人/km²';
     };
-    const cultureOwnerMain = (d: any, c: any) => d.species.find((s: any) => s.id === c.species)?.label || '未指定种族';
+    const cultureOwnerMain = (d: { species: { id: string; label: string }[] }, c: { species: string }) =>
+        d.species.find((s) => s.id === c.species)?.label || '未指定种族';
     const topicKinds: Record<string, string> = { country: '国家', province: '省份', culture: '文明', language: '语言', religion: '宗教', species: '种族' };
     const topicKind = (topic: string) => topic === 'govern' || topic === 'system' ? 'country' : topic;
-    const topicItems = (d: any, kind: any) => kind === 'species' ? d.species : (d.mapTables[NAME_SRC[kind]] || d[NAME_SRC[kind]]);
+    const topicItems = (d: any, kind: string) => kind === 'species' ? d.species : (d.mapTables[NAME_SRC[kind]] || d[NAME_SRC[kind]]);
     // 法定身份取自国家本身，地图上的地方分布（含独立重摇）与历史人口构成分别展示。
-    function countryFacts(d: any, k: any) {
+    function countryFacts(d: any, k: {
+        civ: number; culture: number; liege: number; capital: number; language: number; religion: number;
+        name: string; short?: string; regimeOverride?: string; formLabel?: string;
+    }) {
         const culture = d.cultures[k.civ] || d.cultures[k.culture], liege = d.countries[k.liege];
         const regime = k.regimeOverride ? G.AdminSys.regimeName(k.regimeOverride) : k.formLabel;
         return {
@@ -71,16 +75,16 @@
             polity: [['政体', regime || '未指定'], ['宗主关系', liege ? '宗主国 · ' + liege.name : '独立']]
         };
     }
-    const factsList = (rows: any) => `<dl class="kv">${rows.map(([k,v]: any) => `<dt>${escMain(k)}</dt><dd>${escMain(v)}</dd>`).join('')}</dl>`;
-    function countryProfile(d: any, k: any) {
+    const factsList = (rows: readonly (readonly unknown[])[]) => `<dl class="kv">${rows.map(([k,v]) => `<dt>${escMain(k)}</dt><dd>${escMain(v)}</dd>`).join('')}</dl>`;
+    function countryProfile(d: any, k: Parameters<typeof countryFacts>[1]) {
         const {identity, polity} = countryFacts(d, k);
         const facts = [...identity, ...polity, ['行政制度', G.AdminSys.NAME[G.AdminSys.mapClass(k)]]];
         const subjects = d.countries.filter((c: { liege: number }) => d.countries[c.liege] === k);
-        if (subjects.length) facts.push(['附庸国', subjects.map((c: any) => c.name).join('、')]);
+        if (subjects.length) facts.push(['附庸国', subjects.map((c: { name: string }) => c.name).join('、')]);
         return factsList(facts);
     }
-    appMain.dejureName = (o: any) => appMain.noPrefix && o.aliasBare ? o.aliasBare : appMain.noPrefix && o.bare ? o.bare + o.suffix : o.name; // 直属头衔（分治后旧帝国的余部称“西×”）
-    appMain.dejureRootName = (o: any) => appMain.noPrefix && o.bare ? o.bare + o.suffix : o.rootName || o.name; // 按法统看：本名
+    appMain.dejureName = (o: { aliasBare?: string; bare?: string; suffix: string; name: string }) => appMain.noPrefix && o.aliasBare ? o.aliasBare : appMain.noPrefix && o.bare ? o.bare + o.suffix : o.name; // 直属头衔（分治后旧帝国的余部称“西×”）
+    appMain.dejureRootName = (o: { bare?: string; suffix: string; rootName?: string; name: string }) => appMain.noPrefix && o.bare ? o.bare + o.suffix : o.rootName || o.name; // 按法统看：本名
     appMain.zoneText = (t: any, z: any) => {
         const d = appMain.data, pal = d.pal, c = z.c;
         if (t === 'species') {
@@ -105,7 +109,7 @@
         }
         if (t === 'system' && G.AdminSys) {
             const k: any = G.AdminSys.ORDER[c], col = G.AdminSys.COL[k];
-            return k ? [G.AdminSys.NAME[k], '', col ? `rgb(${col.map((v: any) => Math.round(v * 0.55)).join(',')})` : null] : [];
+            return k ? [G.AdminSys.NAME[k], '', col ? `rgb(${col.map((v: number) => Math.round(v * 0.55)).join(',')})` : null] : [];
         }
         if (t === 'koppen') {
             const k: any = d.koppenTypes[c];
@@ -130,7 +134,7 @@
     };
     // ---------- 辅助图层按专题记忆：地形图默认全开，国家专题默认显示城市，其余专题默认关闭这些辅助项，打开后各专题分别记住 ----------
     const TOPIC_AUX = ['cities', 'roads', 'names', 'borders', 'landform', 'snow', 'rivers', 'works', 'wonders', 'naturals'];
-    const auxDefault = (t: any) => {
+    const auxDefault = (t: string) => {
       const physical = t === 'terrain' || t === 'compo';
       const analytic = G.Render.analyticalTopics.has(t);
       const isPoi = t === 'poi' || t === 'heritage';
@@ -140,12 +144,12 @@
         wonders: t === 'compo' || t === 'country' || isPoi,
         naturals: t === 'terrain' || t === 'compo' || isPoi };
     };
-    appMain.auxForTopic = (t: any) => t === appMain._auxTopic ? appMain.aux : appMain.auxMem[t] || auxDefault(t);
+    appMain.auxForTopic = (t: string) => t === appMain._auxTopic ? appMain.aux : appMain.auxMem[t] || auxDefault(t);
     const weatherTopics = new Set(['sprecip', 'stemp', 'smonsoon', 'scurrent']);
     const weatherSettings = new Map();
     const usesWeatherOverlays = (t: string) => weatherTopics.has(t);
     const allowsWeatherOverlay = (topic: string, key: string) => weatherTopics.has(topic) && (topic === 'scurrent' ? key === 'currents' : key !== 'currents');
-    appMain.weatherForTopic = (t: any) => t === appMain._auxTopic ? appMain.sx : weatherSettings.get(t) || {
+    appMain.weatherForTopic = (t: string) => t === appMain._auxTopic ? appMain.sx : weatherSettings.get(t) || {
       wind: t === 'smonsoon', currents: t === 'scurrent', pressure: false, srivers: t === 'sprecip' || t === 'stemp'
     };
     appMain.auxMem = {};
@@ -169,19 +173,19 @@
     appMain.people = [];
     appMain.savePeople = async () => { const rec = await saveWorld(); if (!rec || !appMain._lastSaveSucceeded)
         throw new Error('人物未写入本机存档，请导出世界文件保存'); return rec; };
-    const NAME_SRC: any = { country: 'countries', province: 'provinces', city: 'cities', label: 'labels', river: 'riverNames', tribe: 'tribes', jimi: 'jimis', plate: 'plates', culture: 'cultures', language: 'languages', religion: 'religions', heritage: 'heritage' };
+    const NAME_SRC: Record<string, string> = { country: 'countries', province: 'provinces', city: 'cities', label: 'labels', river: 'riverNames', tribe: 'tribes', jimi: 'jimis', plate: 'plates', culture: 'cultures', language: 'languages', religion: 'religions', heritage: 'heritage' };
     const isDirectNameKey = (id: unknown) => /^(?:deep:(?:cave|seabed|sea):\d+|ward:\d+)$/.test(String(id || ''));
-    function objOf(id: any) {
+    function objOf(id: string) {
         const idx = id.indexOf(':');
         if (idx < 0 || !appMain.data) return null;
         const k: any = id.slice(0, idx), v = id.slice(idx + 1);
-        if (k === 'wonder') return (appMain.data.wonders || []).find((x: any) => x.id === v) || null;
-        if (k === 'work') return (appMain.data.works || []).find((x: any) => x.id === v) || null;
+        if (k === 'wonder') return (appMain.data.wonders || []).find((x: { id: string | number }) => x.id === v) || null;
+        if (k === 'work') return (appMain.data.works || []).find((x: { id: string | number }) => x.id === v) || null;
         if (k === 'natural') return (appMain.data.naturals || []).find((x: any) => x.id === v) || null;
-        if (k === 'fort') return (appMain.data.forts || []).find((x: any) => String(x.id) === v) || null;
+        if (k === 'fort') return (appMain.data.forts || []).find((x: { id: number | string }) => String(x.id) === v) || null;
         if (k === 'heritage') {
             const list = appMain.data.heritage || [];
-            return list[+v] || list.find((x: any) => String(x.id) === v) || null;
+            return list[+v] || list.find((x: { id: number | string }) => String(x.id) === v) || null;
         }
         const arr = appMain.data[NAME_SRC[k]];
         return arr ? arr[+v] : null;
@@ -229,7 +233,7 @@
         try {
             localStorage.setItem('planet-no-prefix', appMain.noPrefix ? '1' : '0');
         }
-        catch (e: any) { /* */ }
+        catch { /* */ }
         applyPrefix();
         if (!appMain.data)
             return;
@@ -244,8 +248,8 @@
             G.Timeline.prefixChanged();
         toastMain(appMain.noPrefix ? '已关闭国号前缀：后唐帝国显示为唐帝国' : '已恢复国号前缀', 2200);
     };
-    const fixedEarthName = (id: any) => appMain.isBuiltinEarth() && /^(plate|river|label|lake):/.test(id);
-    function setName(id: any, value: any) {
+    const fixedEarthName = (id: string) => appMain.isBuiltinEarth() && /^(plate|river|label|lake):/.test(id);
+    function setName(id: string, value: string): void {
         if (fixedEarthName(id)) return;
         value = (value || '').trim();
         if (id === 'world') {
@@ -365,7 +369,7 @@
             toastMain(error.message, 9000);
     }
     function startWorker() {
-        worker = new Worker('core/worker.js?build=1711r86');
+        worker = new Worker('core/worker.js?build=1711r87');
         worker.onmessage = (e: MessageEvent) => onMsg(e.data);
         worker.onerror = (e: ErrorEvent) => failWorkerPending(new Error('推演线程失败：' + (e.message || '未知错误')));
         worker.onmessageerror = () => failWorkerPending(new Error('推演线程消息反序列化失败'));
@@ -383,6 +387,19 @@
         return Object.assign(promise, { requestId: id });
     }
     appMain.call = call;
+    // 对外的 history 请求仍在全部分片到齐后完成。时间线可单独等首包。
+    appMain.timelineRequest = (onBatch: (field: string, count: number) => void) => {
+        const complete = call('history', {});
+        const mapReady = new Promise<unknown>((resolve, reject) => {
+            const request = pending.get(complete.requestId);
+            if (request) {
+                request.onMap = resolve;
+                request.onBatch = onBatch;
+            }
+            complete.then(resolve, reject);
+        });
+        return { requestId: complete.requestId, mapReady, complete };
+    };
     appMain.cancelHistory = (id: number) => {
         const request = pending.get(id);
         if (!request || request.type !== 'history')
@@ -446,19 +463,24 @@
             if (!request || request.type !== 'history')
                 return;
             try {
-                if (m.type === 'historyStart')
+                if (m.type === 'historyStart') {
                     request.history = m.data;
-                else
-                    for (const item of m.data)
-                        request.history.military[m.key].push(item);
+                    // 首屏使用独立身份和空数组，避免 WeakMap 缓存到只收了一半的军队、围城、战役索引。
+                    if (request.onMap)
+                        request.onMap({ ...m, data: { ...m.data, military: { ...m.data.military, campaigns: [], armies: [] } } });
+                } else {
+                    const list = request.history.military[m.key];
+                    for (const item of m.data) list.push(item);
+                    request.onBatch?.(m.key, list.length);
+                }
                 postMain({ type: 'historyNext', id: m.id });
             }
-            catch (error: any) {
+            catch (error: unknown) {
                 pending.delete(m.id);
                 try {
                     postMain({ type: 'historyCancel', id: m.id });
                 }
-                catch (_: any) { /* Worker 已不可用 */ }
+                catch { /* Worker 已不可用 */ }
                 request.reject(error);
             }
             return;
@@ -548,7 +570,7 @@
         const p = new Promise((resolve: any, reject: any) => {
             pending.set(id, { resolve, reject, onPixels, type: 'render' });
             try { postMain({ type: 'render', id, req }); }
-            catch (error: any) { pending.delete(id); reject(error); }
+            catch (error: unknown) { pending.delete(id); reject(error); }
         });
         const out: any = onPixels ? p : p.then(async (m: any) => {
             const toRgbaBytes = (raw: ArrayBufferView | ArrayBuffer): Uint8ClampedArray<ArrayBuffer> => {
@@ -562,7 +584,7 @@
             };
             const img = new ImageData(toRgbaBytes(m.buf as ArrayBufferView | ArrayBuffer), req.w, req.h);
             let result: any;
-            if ((window.createImageBitmap as any) && !req.surfaceMask)
+            if (typeof window.createImageBitmap === 'function' && !req.surfaceMask)
                 result = await createImageBitmap(img);
             else {
                 result = document.createElement('canvas');
@@ -604,7 +626,7 @@
     ];
     let funKey = '';
     let genCfg: any = null, pendingGeneration: any = null, spinT: any = 0, progMax: any = 0;
-    function generationFailed(error: any, restartWorker: any = false) {
+    function generationFailed(error: any, restartWorker: boolean = false) {
         const failed = pendingGeneration;
         if (!failed)
             return;
@@ -653,7 +675,7 @@
             const before = libraries.map(([, snapshot]: any) => { try {
                 return JSON.stringify(snapshot());
             }
-            catch (_: any) {
+            catch (_: unknown) {
                 return null;
             } });
             G.Wizard.open(failed.state, (st: any) => {
@@ -675,7 +697,7 @@
             try {
                 cb.onFail && cb.onFail(error);
             }
-            catch (_: any) { /* 回调失败不影响错误界面 */ }
+            catch (_: unknown) { /* 回调失败不影响错误界面 */ }
             note.textContent += '　创作底稿已保存，没有受到影响。';
             add('返回编辑修改', () => { mainDollar('progress').hidden = true; if (restartWorker) {
                 worker.terminate();
@@ -706,7 +728,7 @@
                 G.City.close();
             map.cancelTiles();
             if (!st.libs)
-                st.libs = G.Home.snapshot();
+                st.libs = G.Home.snapshot(st.hv < 10);
             if (!st.rlibs && G.RelLib)
                 st.rlibs = G.RelLib.snapshot();
             if (!st.slibs)
@@ -804,7 +826,7 @@
         c.fill();
         c.strokeStyle = 'rgba(26,115,232,.55)';
         c.lineWidth = 1.2;
-        for (let k: any = 0; k < 6; k++) {
+        for (let k = 0; k < 6; k++) {
             const a = ((t * 0.6 + k / 6) % 1) * Math.PI;
             const rx = Math.abs(Math.cos(a)) * 46;
             c.beginPath();
@@ -1213,7 +1235,7 @@
         return out;
     };
     // 「只重置本图」：只换这张图自己的随机，其余专题图、国家、城市与标注原样保留
-    const SOLO_DESC: any = {
+    const SOLO_DESC: Record<string, string> = {
         plates: '在现在的地形上重新划分板块与板块边界；地形、气候、人文与历史都不变。',
         koppen: '换一种大气环流下的气候分区；生物群系、季节图与人文、历史都不变。',
         biome: '换一种气候格局下的群系分布；柯本气候、季节图与人文、历史都不变。',
@@ -1234,7 +1256,8 @@
         poi: '国家疆域、城市、重大工程与自然胜景保持不变，用独立种子仅重新推演世界奇观与奇观城。'
     };
     // 不能单独重摇的图：换掉它，别的图就会和它对不上
-    const SOLO_NO: any = {
+    const SOLO_NO: Record<string, string> = {
+        province: '省界、治所和沿革来自同一段历史。要重新划省，请重摇列国历史。',
         terrain: '地形是整颗星球的底座：河流、气候、城市与国家都建在它上面，单独换掉会让山河与城市错位。',
         basin: '河流与流域决定了农田、城市、道路与桥梁的位置，单独换掉会让城市和桥梁落在没有河的地方。',
         country: '国家疆域是整部列国历史推演出的结果，省份、治理、制度、法理与遗迹都出自同一段历史，单独换掉会和历史时间线对不上。',
@@ -1282,7 +1305,8 @@
         spinGlobe(pendingGeneration);
         postMain({ type: 'soloReroll', topic, count, cfg });
     }
-    appMain.rerollTopic = (topic: any, delta: any = 1, scope: any = 'related') => {
+    appMain.rerollTopic = (topic: string, delta: number = 1, scope: string = 'related') => {
+        if (scope === 'only' && G.Config.historyTopic(appMain.state, topic)) return;
         if (!appMain.state || !appMain.data)
             return;
         const g = appMain.rollGroupOf(topic);
@@ -1342,7 +1366,7 @@
         // 编辑过的世界：重摇只换没编辑过的图；所有重摇都退回到 0 时，回到原来那张图
         const ref = st.humanEdit || st.creation;
         if (ref && g !== 't') {
-            if (scope === 'upgrade-climate' || ['c', 'm', 's', 'h'].some((k: any) => r[k]))
+            if (scope === 'upgrade-climate' || ['c', 'm', 's', 'h'].some(k => r[k]))
                 ref.partial = true;
             else
                 delete ref.partial;
@@ -1365,9 +1389,11 @@
             kept.unshift('地形');
         const editNote = editRefOf(appMain.state) ? `<p class="roll-same">这颗星球编辑过：${kept.length ? '你画过、改过的' + kept.map(escMain).join('、') + '保留不动，' : ''}其余没编辑过的专题图按新的随机重新推演。</p>` : '';
         const singleSpecies = topic === 'species' && (appMain.data?.species?.length || 0) <= 1;
-        const soloOk = G.Config.SOLO_ROLL_TOPICS.includes(topic) && !singleSpecies;
+        const historical = G.Config.historyTopic(appMain.state, topic);
+        const soloOk = G.Config.SOLO_ROLL_TOPICS.includes(topic) && !singleSpecies && !historical;
         const soloDesc = singleSpecies
             ? '这个世界只启用了 1 个种族，在「文化与物种库」里开启多个种族后，才能单独重摇种族分布。'
+            : historical ? '这张图来自历史推演。相关图一起重摇后，历史视图和当代地图会同步更新。'
             : soloOk ? SOLO_DESC[topic] : (SOLO_NO[topic] || '这张图和其他图连在一起，只能连同相关图一起重摇。');
         let box: any = mainDollar('rollDialog');
         if (!box) {

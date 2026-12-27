@@ -1,7 +1,7 @@
 declare const renderBody: any;
         // 双线性采样：行不变量（y0/ty/r0/r1）按行预计算一次，逐像素只算经向插值
         // 人口专题：有人居住的格（陆地、非冰盖、密度 > 0）为 1；水面格沿用岸上邻格（湖岸、海岸由逐像素的水陆判断决定，不会在岸边留出一格一格的空白）
-        let POP_OCC: any = null, POP_DEN: any = null;
+        let POP_OCC: Float32Array | null = null, POP_DEN: Float32Array | null = null;
         const popPrep = () => {
             if (POP_OCC)
                 return;
@@ -227,12 +227,13 @@ declare const renderBody: any;
         // 1.4.6 显示湖岸：相对湖面高度场（与海岸同一套连续地表），湖岸 = 湖面高度的等高线
         const terrainChannels = faithful ? null : G.Hydro.riverTerrain(HyRen);
         const valleys = faithful ? null : valleyKit(PRen, marineElev, (gx, gy) => baseElevAt(gx, gy), terrainChannels);
-        const LREL = HyRen.lakeRel || null, LLV = HyRen.lakeLv || null, LNR = HyRen.lakeNear || null, lakeRels: any = {};
+        const LREL = HyRen.lakeRel || null, LLV = HyRen.lakeLv || null, LNR = HyRen.lakeNear || null, lakeRels: Record<number, Float32Array> = {};
         G.Noise.setLakeNear(LREL, LNR);
         // 填平洼地遮罩：推演填平的成块平地（海边 0–2.5 m 的洼地、湖边填到湖面或溢口高度的平台）及其外一圈。
         // 这些平地四周是山，按格网画出来边缘笔直、成方框；显示时让边缘随扭曲场轻度弯曲。离河道一格内不弯，河线始终落在自己的河谷里
-        if (!faithful) {
-            const FM = new Float32Array(WRen * HRen), lake = HyRen.lake;
+        const flatMaskRen = faithful ? null : new Float32Array(WRen * HRen);
+        if (flatMaskRen) {
+            const FM = flatMaskRen, lake = HyRen.lake;
             for (let y = 1; y < HRen - 1; y++)
                 for (let x = 0; x < WRen; x++) {
                     const i = y * WRen + x, z = elevDRen[i];
@@ -302,10 +303,14 @@ declare const renderBody: any;
         const drawnSampler = (raw: any, wet: any, outline: any) => G.Noise.drawnShoreSampler(WRen, HRen, (x: number, y: number) => { const i = y * WRen + x; return outline?.[i] && wet[i] ? -1 : raw[i]; }, (x: number, y: number) => wet[y * WRen + x]);
         const baseDrawnShore = liftedBeds || PRen.outlineLakes && HyRen.lakeRel ? drawnSampler(elevRen, HyRen.lake, PRen.outlineLakes) : null;
         const lakeOut = [100, 0, 0, 1, 0]; // 末项为 1 时使用手绘水陆格心重建的连续岸坡。 [湖岸值（≤0 为湖面，量级同 coastSurface）, 该点湖面高度, 是否在湖边, 湖边收口的淡出权重（离湖 2–4 格由 1 渐变到 0）]
-        function lakePlane(LR: any, xi: number, xj: number, r0: number, r1: number, tx: number, ty: number) {
+        // Hydro initializes cells outside the lake neighbourhood to 300. Test the interpolated
+        // value, not its corners: rounding can matter, and tanh(12) is still less than one.
+        const defaultLakePlane = 100 * Math.tanh(300 / 25);
+        function lakePlane(LR: ArrayLike<number>, xi: number, xj: number, r0: number, r1: number, tx: number, ty: number): number {
             const a = LR[r0 + xi] * (1 - tx) + LR[r0 + xj] * tx;
             const b = LR[r1 + xi] * (1 - tx) + LR[r1 + xj] * tx;
-            return 100 * Math.tanh((a * (1 - ty) + b * ty) / 25);
+            const relative = a * (1 - ty) + b * ty;
+            return relative === 300 ? defaultLakePlane : 100 * Math.tanh(relative / 25);
         }
         function lakeAt(LR: any, gx: number, gy: number, full: boolean, near: any = LNR, level: any = LLV, raw: any = authoredLakes ? elevRen : null, wet: any = HyRen.lake, shore: any = baseDrawnShore, outline: any = PRen.outlineLakes) {
             lakeOut[0] = 100;
@@ -365,7 +370,7 @@ declare const renderBody: any;
                         (pins.get(k) || pins.set(k, []).get(k)).push(c.x, c.y);
                     }
             }
-        function pinLake(v: number, gx: number, gy: number, near: any) {
+        function pinLake(v: number, gx: number, gy: number, near: ArrayLike<number>): number {
             if (!pins.size)
                 return v;
             const L = pins.get(pinKey(((Math.floor(gx) % WRen) + WRen) % WRen, Math.floor(gy)));
@@ -447,7 +452,63 @@ declare const renderBody: any;
             }
             return e;
         }
-        let firstFrameTerrain: any;
-        function render(req: any, edit: any) {
-            return G.Noise.withCoastContext(coastCtx, () => renderBody(req, edit));
+        let firstFrameTerrain: { key: string; bands: Map<string, SurfaceTileEntry>; bytes: number } | undefined;
+        type SurfaceInteriorRen = { left: number; right: number; top: number; bottom: number };
+        // 仅从已完成的相邻瓦片复制地表。逐列或逐行核实实际采样坐标，
+        // 禁止用近似相等或经度环绕后的坐标复用噪声与岸线。
+        function reuseSurfaceEdges(
+            key: string, x: number, y: number, step: number, pad: number, dst: Omit<SurfaceTileEntry, 'bytes'>
+        ): SurfaceInteriorRen {
+            const side = 256, overlap = 2 * pad, width = side + overlap;
+            const bounds = { left: 0, top: 0, right: width, bottom: width };
+            const suffix = key.slice(key.indexOf('/', key.indexOf('/') + 1));
+            const copy = (horizontal: boolean, before: boolean): void => {
+                const origin = horizontal ? x : y;
+                const adjacent = origin + (before ? -side : side) * step;
+                const src = surfaceTileCache.get((horizontal ? adjacent + '/' + y : x + '/' + adjacent) + suffix);
+                if (!src || !!src.physicalLakes !== !!dst.physicalLakes) return;
+                const from = before ? side : 0, to = before ? 0 : side;
+                for (let i = 0; i < overlap; i++)
+                    if (adjacent + (from + i + 0.5) * step !== origin + (to + i + 0.5) * step) return;
+                const rows = horizontal ? width : overlap, cols = horizontal ? overlap : width;
+                for (let row = 0; row < rows; row++) {
+                    let a = row * width + (horizontal ? from : from * width);
+                    let b = row * width + (horizontal ? to : to * width);
+                    for (let i = 0; i < cols; i++, a++, b++) {
+                        dst.er[b] = src.er[a];
+                        dst.cs[b] = src.cs[a];
+                        dst.lb[b] = src.lb[a];
+                        if (dst.physicalLakes && src.physicalLakes) dst.physicalLakes[b] = src.physicalLakes[a];
+                    }
+                }
+                if (horizontal) {
+                    if (before) bounds.left = overlap;
+                    else bounds.right = side;
+                } else if (before) bounds.top = overlap;
+                else bounds.bottom = side;
+            };
+            copy(true, true);
+            copy(true, false);
+            copy(false, true);
+            copy(false, false);
+            return bounds;
+        }
+        interface SurfaceWorkRen {
+            deadline: number;
+            partial?: {
+                key: string; next: number; gy: Float32Array; bounds: SurfaceInteriorRen;
+                data: Omit<SurfaceTileEntry, 'bytes'>;
+                request: object; resume: () => boolean;
+            } | undefined;
+        }
+        function render(req: unknown, edit?: unknown, work?: SurfaceWorkRen) {
+            return G.Noise.withCoastContext(coastCtx, () => {
+                // Re-enter the original sampler without reconstructing its column tables,
+                // interpolation ring or lighting setup at every erosion checkpoint.
+                if (work?.partial) {
+                    if (work.partial.request !== req || edit) work.partial = undefined;
+                    else if (!work.partial.resume()) return null;
+                }
+                return renderBody(req, edit, work);
+            });
         }

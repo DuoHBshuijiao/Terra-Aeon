@@ -704,9 +704,10 @@
     // 由隐藏变为显示时 CSS 动画自动播放；已经开着、换了对象时在这里重播
     function sheetIn(el: any, key: any) { const k = String(key), same = el.dataset.sheet === k; el.dataset.sheet = k; if (el.hidden || same)
         return; el.style.animation = 'none'; void el.offsetWidth; el.style.animation = ''; }
-    const fmtPop = (p: any) => p >= 1e6 ? Number((p / 1e6).toFixed(p >= 1e7 ? 0 : 2)) + ' 百万' : p >= 1e4 ? (p / 1e4).toFixed(p >= 1e5 ? 0 : 1).replace(/\.0$/, '') + ' 万' : Math.round(p).toLocaleString();
+    const fmtPop = (p: number) => p >= 1e6 ? Number((p / 1e6).toFixed(p >= 1e7 ? 0 : 2)) + ' 百万' : p >= 1e4 ? (p / 1e4).toFixed(p >= 1e5 ? 0 : 1).replace(/\.0$/, '') + ' 万' : Math.round(p).toLocaleString();
     type NameRecordTl = [number, string, string, number];
     interface CityOriginTl {
+        dedication?: NameHistoryCity['dedication'];
         origin?: [string, string, number?];
         legacy?: [number, number, number];
         names?: NameRecordTl[];
@@ -728,6 +729,13 @@
             case '借词': reason = '借邻区「' + source + '」的首字，配本地通名「' + suffix + '」'; break;
             case '流域': reason = '沿用本流域词根「' + source + '」，配通名「' + suffix + '」'; break;
             case '本地': reason = '本地词根「' + source + '」与通名「' + suffix + '」组合'; break;
+            case '家族': case '君主': case '执政者': case '开拓者': {
+                const owner = city.dedication?.polity;
+                const country = owner != null && H.polities[owner] ? nameWhen(owner, first[0]) : '';
+                reason = rule === '开拓者' ? '以推定的开拓者「' + source + '」命名' :
+                    '以建城时' + country + '的' + (rule === '家族' ? '统治家族' : rule) + '「' + source + '」命名';
+                break;
+            }
             case '复建': case '迁建': reason = source + (ended == null ? '' : '于' + dateLabel(ended)) + '荒废后' + (rule === '复建' ? '在原址复建，沿用旧称' : '在附近迁建，冠以「新」'); break;
             case '词库': reason = '建城时取自当地词库'; break;
             case '新设': reason = '新设聚落，取自当地词库'; break;
@@ -771,6 +779,7 @@
             return ''; const p = ownerAt(c.r, year); if (p < 0)
             return '<div><dt>归属</dt><dd>部族地带</dd></div>'; const country = countryOf(p, year), n = countAt(country, year); const cp = capAt(country, year); return `<div><dt>归属</dt><dd><a class="tl-link" data-focus="${country}" title="单独看这个国家">${escTl(polName(country, year, n))}</a>${isRebel(p, year) ? ' · ' + escTl(polName(p, year, 1)) + '控制' : cp && cp[1] === i ? ' · 都城' : ''}</dd></div>`; })()}<div><dt>建城</dt><dd>${dateLabel(c.founded)}${fc ? ' · ' + escTl(fc.name) : ''}</dd></div>
       ${(() => {
+            if (militaryStatus !== 'ready') return '<div><dt>驻军</dt><dd>' + (militaryStatus === 'loading' ? '正在读取军史…' : '请重试加载战事') + '</dd></div>';
             if (!c.r || !alive(c, year) || !G.MilitaryUI || !H.military)
                 return '';
             const p = ownerAt(c.r, year);
@@ -788,9 +797,9 @@
       ${c.names ? `<h4 class="tl-sub">名称沿革<small>${new Set(c.names.map((x: NameRecordTl) => x[1])).size} 个名字</small></h4>${namesHtml(c.names, c.ruined || H.E)}` : ''}
       ${evs.length ? `<h4 class="tl-sub">城中大事<small>${evs.length} 件</small></h4><ul>${evs.map((e: any) => `<li><b>${shortDate(e.time)}</b>${escTl(unpre(e.text))}</li>`).join('')}</ul>` : ''}
       ${(() => {
-            if (!G.MilitaryUI)
+            if (!G.MilitaryUI || militaryStatus !== 'ready')
                 return '';
-            const L = G.MilitaryUI.siegesOf(H, i).filter((x: any) => x.startTime <= year + 1 / 12);
+            const L = G.MilitaryUI.siegesOf(H, i).filter((x: { startTime: number }) => x.startTime <= year + 1 / 12);
             if (!L.length)
                 return '';
             const MU = G.MilitaryUI;
@@ -1094,13 +1103,14 @@
         // 帝号：法理上的最高名分，称帝以后国势再衰也还在，亡国或称臣才废
         const EL = q.emp || [], empTxt = EL.length ? Array.from({ length: EL.length / 2 }, (_: any, k: any) => { const a = EL[2 * k], b = EL[2 * k + 1]; return `${dateLabel(a)}称帝 — ${b === null || b === undefined ? (q.died === null || q.died === undefined ? '至今' : dateLabel(end)) : dateLabel(b)}`; }).join('；') : '';
         // 历代辖省
-        const pv: any = [];
-        H.provinces.forEach((X: any, v: any) => { const hh = X.hist; for (let i: any = 0; i < hh.length; i += 3)
+        const pv: [number, number, string, string, boolean, boolean][] = [];
+        H.provinces.forEach((X: { hist: (number | string)[]; abolished: number | null }, v: number) => { const hh = X.hist; for (let i = 0; i < hh.length; i += 3)
             if (hh[i + 1] === p) {
-                const a = hh[i], b = i + 3 < hh.length ? hh[i + 3] : (X.abolished !== null && X.abolished !== undefined ? Math.min(X.abolished, end) : end);
-                pv.push([a, b, provName(v, a), PV_KIND[hh[i + 2]] || '', X.abolished !== null && X.abolished !== undefined && X.abolished <= b + 1]);
+                const a = Number(hh[i]), ongoing = i + 3 >= hh.length && X.abolished == null && q.died == null;
+                const b = i + 3 < hh.length ? Number(hh[i + 3]) : (X.abolished != null ? Math.min(X.abolished, end) : end);
+                pv.push([a, b, provName(v, a), PV_KIND[hh[i + 2]] || '', X.abolished !== null && X.abolished !== undefined && X.abolished <= b + 1, ongoing]);
             } });
-        pv.sort((a: any, b: any) => a[0] - b[0]);
+        pv.sort((a, b) => a[0] - b[0]);
         const revs = H.events.filter((e: any) => e.kind === 'revolt' && e.q === p), OUT: any = { suppress: '被镇压', dissolve: '自行瓦解', state: '割据成国', overthrow: '推翻王朝' };
         const evAll = H.events.filter((e: any) => e.kind !== 'revolt' && e.kind !== 'suppress' && (diplomacy.concerns(e, p) || e.p === p || e.q === p || e.paths?.some((t: any)=>t.country===p) || (e.kids && e.kids.includes(p))));
         // 从兴起到衰亡都要看得到：事件多时先略去改隶、析置之类的琐事，再多就只保留开头、结尾各 30 件与中间的大事
@@ -1181,15 +1191,17 @@
         const rulersHtml = R.length ? sec('历代君主', `${HS.length} 朝 · ${R.length} 位${enchanted.size?` · 法师 ${enchanted.size} 位`:''}`, `<div class="tf-reign-now" id="tlReignNow"></div><div class="tf-life" id="tlRulerLife" hidden></div>
       <div class="tf-dyn-strip">${HS.map((x: any, k: any) => `<i data-year="${x[0]}" data-end="${houseEnd(k)}" title="${escTl(x[1])} · ${shortDate(x[0])} 起" style="left:${(x[0] - q.born) / span0 * 100}%;width:${Math.max(.6, (houseEnd(k) - x[0]) / span0 * 100)}%;background:${HC[k % HC.length]}"></i>`).join('')}<u id="tlReignMark"></u></div>
       <div class="tf-dyns">${HS.map((x: any, k: any) => {
+            const origin: HouseOrigin | undefined = q.houseOrigins?.[k];
             const list = manyHouses ? rulersOf(k) : rulersOf(0), yrs = Math.max(0, houseEnd(k) - x[0]);
             return `<details class="tf-dyn" data-dy="${x[0]}" data-de="${houseEnd(k)}"><summary><i style="background:${HC[k % HC.length]}"></i><span><b>${escTl(x[1])}</b><small>${shortDate(x[0])} — ${k + 1 < HS.length ? shortDate(HS[k + 1][0]) : (rulerChanged ? '终局调整前' : alive0 ? '至今' : shortDate(end))} · ${Math.round(yrs)} 年 · ${list.length} 位${k && x[2] ? ' · 政变夺位' : ''}</small></span></summary>
+        ${origin ? `<p class="tf-sub">家名取自${escTl(shortDate(origin.year))}的${escTl(origin.kind)}「${escTl(origin.source)}」${origin.polity === p ? '' : '，复国后沿用'}</p>` : ''}
         <ol class="tf-reigns">${list.slice(0, 120).map(([r, i]: any) => { const last = i + 1 >= R.length; return `<li data-year="${r[0]}" data-end="${last ? end + 1 : R[i + 1][0]}" title="${escTl((G.RulerLife.ACC[G.RulerLife.accession(H, p, i)] || '') + (r[8] && G.RulerLife.FATE[r[8]] ? ' · ' + G.RulerLife.FATE[r[8]] : ''))}"><em>${i + 1}</em><span>${rName(r[1])}<small>${enchanted.has(i)?'法师 · ':''}${escTl(r[2])}</small></span><b>${shortDate(r[0])}</b><s>${last ? (rulerChanged ? '终局调整前' : alive0 ? '在位' : '末代') : G.HistoryDate.duration(r[0], rEnd(i), true)}</s><button class="tf-life-btn" data-life="${i}" title="生成这位君主的一生">生平</button></li>`; }).join('')}${list.length > 120 ? `<li class="none">……另有 ${list.length - 120} 位</li>` : ''}</ol></details>`;
         }).join('')}</div>`, 'tf-rulersec') : '';
         // 历代都城：迁都链
         const capName = (c: any) => c[1] >= 0 && H.cities[c[1]] ? escTl(cityName(c[1], c[0])) : nomadQ(q) && !(q.settled != null && c[0] >= q.settled) ? '王庭<small>逐水草而居</small>' : stageAt(c[2], c[0]) <= 2 ? '部落中心' : '<small>尚无城邑</small>';
         const capsHtml = sec('都城', q.caps.length > 1 ? `迁都 ${q.caps.length - 1} 次` : '始终未迁', `<ol class="tf-chain">${q.caps.map((c: any, i: any) => `<li data-year="${c[0]}" data-end="${i + 1 < q.caps.length ? q.caps[i + 1][0] : end + 1}"><b>${shortDate(c[0])}</b><span>${capName(c)}</span>${q.settled != null && c[0] === q.settled && q.settled > q.born ? '<em>入主定居</em>' : ''}</li>`).join('')}</ol>`);
         // 历代辖省：行省格子
-        const pvHtml = sec('行省', pv.length ? `${pv.length} 省` : '', pv.length ? `<ul class="tf-grid tf-fade">${pv.slice(0, 40).map((x: any) => `<li data-year="${x[0]}" data-end="${x[1]}"><span>${escTl(x[2])}</span><b>${shortDate(x[0])}–${shortDate(x[1])}</b>${x[3] || x[4] ? `<small>${x[3]}${x[4] ? (x[3] ? ' · ' : '') + '后撤销' : ''}</small>` : ''}</li>`).join('')}</ul>` : '<p class="tf-none">未设行省（城邦或王国时代以都城直辖）</p>');
+        const pvHtml = sec('行省', pv.length ? `${pv.length} 省` : '', pv.length ? `<ul class="tf-grid tf-fade">${pv.slice(0, 40).map(x => `<li data-year="${x[0]}" data-end="${x[1]}"><span>${escTl(x[2])}</span><b>${shortDate(x[0])}–${x[5] ? '今' : shortDate(x[1])}</b>${x[3] || x[4] ? `<small>${x[3]}${x[4] ? (x[3] ? ' · ' : '') + '后撤销' : ''}</small>` : ''}</li>`).join('')}</ul>` : '<p class="tf-none">未设行省（城邦或王国时代以都城直辖）</p>');
         // 起义与民变：结局徽记
         const revHtml = sec('民变', revs.length ? `${revs.length} 起` : '', revs.length ? `<ul class="tf-revs tf-fade">${revs.map((e: any) => { const o = P[e.p].outcome; return `<li data-year="${e.time}"><b>${shortDate(e.time)}</b><span>${escTl(P[e.p].rebelName || '起义')}</span>${OUT[o] ? `<em class="o-${o}">${OUT[o]}</em>` : ''}</li>`; }).join('')}</ul>` : '<p class="tf-none">境内未发生起义</p>');
         // 大事：编年竖轴
@@ -1266,7 +1278,8 @@
         if (tlDollar('tlMilitary') && G.MilitaryUI) {
             const box = tlDollar('tlMilitary'), open = !box.closest('details') || box.closest('details').open;
             if (open)
-                box.innerHTML = G.MilitaryUI.render(H, { polityId: p, year });
+                box.innerHTML = militaryStatus === 'ready' ? G.MilitaryUI.render(H, { polityId: p, year })
+                    : militaryStatus === 'loading' ? '正在读取军史…' : '请重试加载战事';
             else
                 box.dataset.stale = '1';
             const hint = tlDollar('tlGrpArmyHint');

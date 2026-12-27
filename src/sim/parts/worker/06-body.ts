@@ -1,4 +1,4 @@
-    function handle(m: any, post: any) {
+    function handle(m: any, post: StripRenderJob['post']) {
         let prevCoastVersion: number | undefined;
         try {
             if (m.natureKey != null && (!boundNature || boundNature.key !== m.natureKey || boundNature.world !== world ||
@@ -181,6 +181,8 @@
                     throw new Error('地形预览已更新');
                 if (m.req.overview || (m.req.strips && m.req.s > 0 && m.req.s < 0.9)) {
                     STRIP_JOBS.set(m.id, { id: m.id, req: m.req, renderer, post, previewed: m.req.overview ? !m.req.firstFrame : !!m.req.nativeBands, row: 0 });
+                    if (STRIP_JOBS.size === 2 && m.req.nativeBands && m.req.topic === 'terrain')
+                        GWor.Noise?.offerCoastTile?.();
                     scheduleStrips();
                 }
                 else {
@@ -200,6 +202,9 @@
                 if (j) {
                     j.cancelled = true;
                     STRIP_JOBS.delete(m.id);
+                    // The queue can be asleep on this exact surface. Detach
+                    // its timeout and wake the next visible job immediately.
+                    if (j.work) GWor.MesoTerrain?.cancelWait?.(j.work);
                 }
             }
             else if (m.type === 'compoFields') {
@@ -254,35 +259,17 @@
             }
             else if (m.type === 'fortSite')
                 post({ type: 'fortSite', id: m.id, data: world ? GWor.CitySite.fortPayload(world, m.fortId, m.year) : null });
-            else if (m.type === 'history') { // 历史时间线：按需推演一次，结果缓存在本世界上
-                const source = world?.historySource || world;
-                const pending = GWor.EarthCache?.history(source?.Hc?.Pol?.military);
-                if (pending) {
-                    waitingHistory.add(m.id);
-                    pending.then(() => {
-                        if (!waitingHistory.delete(m.id)) return;
-                        if ((world?.historySource || world) === source) handle(m, post);
-                        else post({ type: 'aborted', requestType: 'history', id: m.id });
-                    }, (error: any) => {
-                        if (waitingHistory.delete(m.id))
-                            post({ type: 'error', requestType: 'history', id: m.id, message: String(error && error.message || error) });
-                    });
-                    return;
-                }
+            else if (m.type === 'history') {
+                // 首包只需要已生成的历史地图。快照中独立压缩的军史在首次拉取批次时还原。
                 if (!world?.Hc)
                     post({ type: 'history', id: m.id, data: null });
                 else {
-                    if (!world.history) {
-                        const past = source.historyCv ? { ...source, Cv: source.historyCv } : source;
-                        world.history = GWor.History.run(past, (stage: any, f: any) => post({ type: 'histProgress', stage, f }), world.Cv);
-                    }
-                    if (world.historySource)
-                        world.historySource.history = world.history;
+                    prepareTimelineWor((stage, f) => post({ type: 'histProgress', stage, f }));
                     const military = world.history.military;
                     if (!historyIds.has(world.history)) historyIds.set(world.history, m.id);
                     historyJobs.set(m.id, { military, fields: ['campaigns', 'armies'], field: 0, offset: 0 });
                     const historyWorld = world.historySource || world, lanes = world.history.lanes;
-                    const views = riverLaneViews(historyWorld.Hy, lanes.filter((l: any) => l.kind === 'river').flatMap((l: any) => l.lines));
+                    const views = riverLaneViews(historyWorld.Hy, lanes.filter((l: { kind: string }) => l.kind === 'river').flatMap((l: any) => l.lines));
                     const visibleLanes = views.size ? lanes.map((l: any) => l.kind === 'river' ? { ...l, lines: l.lines.map((line: any) => views.get(line) || line) } : l) : lanes;
                     post({ type: 'historyStart', id: m.id, data: { ...world.history, lanes: visibleLanes, military: { ...military, historyId: historyIds.get(world.history), campaigns: [], effects: undefined, armies: [] } } });
                 }
@@ -295,8 +282,30 @@
                 if (!report || report.id !== m.campaignId) throw Error('未找到这场战役。');
                 post({ type: 'historyCampaign', id: m.id, data: report });
             }
-            else if (m.type === 'historyNext')
-                sendHistoryBatch(m.id, post);
+            else if (m.type === 'historyNext') {
+                const job = historyJobs.get(m.id);
+                if (!job) return;
+                const pending: Promise<void> | null = !job.field && !job.offset && GWor.EarthCache
+                    ? GWor.EarthCache.history(job.military) : null;
+                if (!pending) sendHistoryBatch(m.id, post);
+                else {
+                    // 每个 id 只在一个集合里，取消及切换世界都只回执一次。
+                    historyJobs.delete(m.id);
+                    waitingHistory.add(m.id);
+                    pending.then(() => {
+                        if (!waitingHistory.delete(m.id)) return;
+                        if (world?.history?.military !== job.military) {
+                            post({ type: 'aborted', requestType: 'history', id: m.id });
+                            return;
+                        }
+                        historyJobs.set(m.id, job);
+                        handle(m, post);
+                    }, (error: unknown) => {
+                        if (waitingHistory.delete(m.id))
+                            post({ type: 'error', requestType: 'history', id: m.id, message: error instanceof Error ? error.message : String(error) });
+                    });
+                }
+            }
             else if (m.type === 'historyCancel') {
                 waitingHistory.delete(m.id);
                 historyJobs.delete(m.id);
@@ -436,7 +445,19 @@
             else if (m.type === 'personGenerate') {
                 if (!world || !world.history)
                     throw Error('请先载入该世界已有历史。');
-                const person = GWor.Life.generate(world.history, world.cfg, m.request, GWor.Navigation.historyRouter(world.historySource || world));
+                // 人物经历可能引用战役，不能读取快照中尚未展开的空占位。
+                const source = world.history;
+                const archived: Promise<void> | null = GWor.EarthCache?.history(source.military);
+                if (archived) {
+                    archived.then(() => {
+                        if (world?.history === source) handle(m, post);
+                        else post({ type: 'aborted', requestType: m.type, id: m.id });
+                    }, (error: unknown) => post({ type: 'error', requestType: m.type, id: m.id,
+                        message: error instanceof Error ? error.message : String(error) }));
+                    return;
+                }
+                const environment = world.historySource || world;
+                const person = GWor.Life.generate(world.history, world.cfg, m.request, GWor.Navigation.historyRouter(environment), environment);
                 GWor.Life.validateRecord(person, m.request.worldKey);
                 post({ type: 'personGenerate', id: m.id, data: person });
             }
@@ -449,9 +470,9 @@
                 GWor.Noise.setCoastVersion(prevCoastVersion);
             if (m.type === 'history' || m.type === 'historyNext')
                 historyJobs.delete(m.id);
-            const failure: any = { type: 'error', id: m.id, requestType: m.type === 'historyNext' ? 'history' : m.type, message: err instanceof Error ? err.message : String(err && (err as { message?: unknown }).message || err), stack: err instanceof Error ? String(err.stack || err.message) : String(err && (err as { stack?: unknown }).stack || err) };
+            const failure: Record<string, unknown> = { type: 'error', id: m.id, requestType: m.type === 'historyNext' ? 'history' : m.type, message: err instanceof Error ? err.message : String(err && (err as { message?: unknown }).message || err), stack: err instanceof Error ? String(err.stack || err.message) : String(err && (err as { stack?: unknown }).stack || err) };
             if (typeof err === 'object' && err && 'provinceSeat' in err && err.provinceSeat)
-                failure.provinceSeat = err.provinceSeat;
+                failure['provinceSeat'] = err.provinceSeat;
             post(failure);
         }
     }

@@ -9,11 +9,30 @@
             if (!res || typeof res.arrayBuffer !== 'function') throw new Error('WASM 响应不可读');
             return await WebAssembly.instantiate(await res.arrayBuffer());
         };
+        if (coastHelperWor) {
+            GWor.Noise.serveCoastTiles(self);
+            return;
+        }
+        if (mesoHelperWor) {
+            GWor.MesoTerrain.serveChunks(self, loadWasm, GWor.Render.restoreValleys);
+            return;
+        }
+        let nativeModule;
+        if (typeof Worker === 'function' && GWor.MesoTerrain?.enableParallel) {
+            const url = new URL('worker.js?build=' + RESOURCE_BUILD + '&mesoHelper=1', self.location.href);
+            GWor.MesoTerrain.enableParallel(() => new Worker(url), mesoQueueWor, self.navigator?.hardwareConcurrency || 1,
+                scheduleStrips, () => nativeModule);
+            if (self.navigator?.hardwareConcurrency >= 12) {
+                const coastUrl = new URL('worker.js?build=' + RESOURCE_BUILD + '&mesoHelper=coast', self.location.href);
+                GWor.Noise?.enableCoastTiles?.(() => new Worker(coastUrl), mesoQueueWor);
+            }
+        }
         let nativeReady;
         self.onmessage = async ({ data }) => {
             try {
                 nativeReady ??= loadWasm()
-                    .then(({ instance }) => {
+                    .then(({ instance, module }) => {
+                        nativeModule = module;
                         const tryBind = (mod, fn, fb) => {
                             if (!mod || typeof mod[fn] !== 'function') return;
                             try {
@@ -89,5 +108,5 @@
         };
     }
     else
-        GWor.TerrainWorkerShim = { handle, _world: () => world, _populationDensityScale: populationDensityScale };
+        GWor.TerrainWorkerShim = { handle, _world: () => world ?? null, _populationDensityScale: populationDensityScale };
 })();

@@ -2,8 +2,13 @@
  * Navigation owns transport speeds and world-day conversion; this module only
  * supplies terrain/gradient measurements and minimizes that shared day cost.
  */
+type OverlandSignProbe = (cell: number, x: number, y: number) => number;
 interface OverlandNoiseApi {
-    coastClearance(field: ArrayLike<number>, W: number, H: number, x: number, y: number): number;
+    coastVersionOf(): number;
+    coastClearance: {
+        (field: ArrayLike<number>, W: number, H: number, x: number, y: number, signOnly?: boolean): number;
+        signProbe?(field: ArrayLike<number>, W: number, H: number): OverlandSignProbe | null;
+    };
     surfaceRaw(field: ArrayLike<number>, W: number, H: number, x: number, y: number): number;
 }
 interface OverlandHeap {
@@ -62,10 +67,45 @@ interface OverlandRouteOptions {
     // temperate rainforest, scrub, cool/hot desert, savanna, seasonal/rain forest, alpine.
     const GROUND = [3, 1.6, 1.8, 1, 1.6, 2, 1.35, 1.5, 1.65, 1.15, 1.8, 2.2, 1.8];
     const DX = [1, 1, 0, -1, -1, -1, 0, 1], DY = [0, 1, 1, 1, 0, -1, -1, -1];
+    const KOF = [5, 6, 7, 4, -1, 0, 3, 2, 1];
+    // One synchronous human simulation owns the immutable terrain and coast context.
+    // Never retain the bitmaps on world objects or in a long-lived route planner.
+    interface GenerationEdges {
+        P: OverlandPlanet;
+        Hy: OverlandHydro;
+        version: number;
+        seen: Uint8Array;
+        open: Uint8Array;
+        signs?: OverlandSignProbe | null;
+        lakeSigns?: OverlandSignProbe | null;
+    }
+    let generation: GenerationEdges | undefined;
+    function withGeneration<T>(P: OverlandPlanet, Hy: OverlandHydro, run: () => T): T {
+        const previous = generation;
+        const size = P.W * P.H;
+        generation = { P, Hy, version: G.Noise.coastVersionOf(), seen: new Uint8Array(size), open: new Uint8Array(size) };
+        try {
+            return run();
+        } finally {
+            generation = previous;
+        }
+    }
     // Require agreement across the physical cell, interpolated elevation and
     // the detailed bank's clearance. The displayed shore lies in that envelope.
     function surface(P: OverlandPlanet, Hy: OverlandHydro, landAllowed?: (i: number) => boolean) {
         const { W, H, elev } = P, lake = Hy.lake, lv = Hy.lakeView || Hy.lakeSoft || lake, rel = Hy.lakeRel;
+        const active = generation?.P === P && generation.Hy === Hy ? generation : undefined;
+        // Lazily create the two bounded sign grids within one generation only.
+        function detail(field: ArrayLike<number>, i: number, x: number, y: number): number {
+            if (active && active === generation && active.version === G.Noise.coastVersionOf()) {
+                const key = field === elev ? 'signs' : 'lakeSigns';
+                if (active[key] === undefined)
+                    active[key] = G.Noise.coastClearance.signProbe?.(field, W, H) ?? null;
+                const sign = active[key]?.(i, x, y);
+                if (sign) return sign;
+            }
+            return G.Noise.coastClearance(field, W, H, x, y, true);
+        }
         const wrap = (x: number) => ((x % W) + W) % W;
         const index = (x: number, y: number) => Math.floor(y) * W + (x >= 0 && x < W ? Math.floor(x) : wrap(Math.floor(x)));
         const physical = (i: number) => lake[i] ? 2 : elev[i] > 0 ? (landAllowed && !landAllowed(i) ? 3 : 0) : 1;
@@ -129,13 +169,41 @@ interface OverlandRouteOptions {
                 if ((ev > 0 ? 0 : 1) !== m) return -1;
             }
             if (checkLake) {
-                const detailLake = rel ? G.Noise.coastClearance(rel, W, H, x, y) < 0 : G.Noise.surfaceRaw(lv, W, H, x, y) > .5;
+                const detailLake = rel ? detail(rel, i, x, y) < 0 : G.Noise.surfaceRaw(lv, W, H, x, y) > .5;
                 if (detailLake || m === 2) return detailLake && m === 2 ? 2 : -1;
             }
-            return (G.Noise.coastClearance(elev, W, H, x, y) > 0 ? 0 : 1) === m ? m : -1;
+            return (detail(elev, i, x, y) > 0 ? 0 : 1) === m ? m : -1;
         }
         const delta = (x: number) => x - Math.round(x / W) * W;
-        function segment(ax: number, ay: number, bx: number, by: number, m: number) {
+        // Exact, directed centre-to-centre tests only. Reversing even a diagonal
+        // can change rounding. Do not canonicalize wrapped longitudes or arbitrary
+        // city endpoints, or reuse a test with a culture-specific land mask.
+        function segment(ax: number, ay: number, bx: number, by: number, m: number): boolean {
+            return directed(ax, ay, bx, by, m, false);
+        }
+        function bothLand(ax: number, ay: number, bx: number, by: number): boolean {
+            return directed(ax, ay, bx, by, 0, false) && directed(bx, by, ax, ay, 0, true);
+        }
+        function directed(ax: number, ay: number, bx: number, by: number, m: number, reverse: boolean): boolean {
+            const cache = generation;
+            if (!cache || landAllowed || m !== 0 || cache.P !== P || cache.Hy !== Hy ||
+                ax < 0 || ax >= W || ay < 0 || ay >= H || by < 0 || by >= H ||
+                ax !== (ax | 0) + .5 || ay !== (ay | 0) + .5 ||
+                cache.version !== G.Noise.coastVersionOf())
+                return checkSegment(ax, ay, bx, by, m, reverse);
+            const dx = bx - ax, dy = by - ay;
+            if (Math.abs(dx) > 1 || Math.abs(dy) > 1 || !Number.isInteger(dx) || !Number.isInteger(dy) ||
+                (!dx && !dy) || bx !== ax + dx || by !== ay + dy)
+                return checkSegment(ax, ay, bx, by, m, reverse);
+            const i = (ay | 0) * W + (ax | 0);
+            const bit = 1 << KOF[(dy + 1) * 3 + dx + 1];
+            if (cache.seen[i] & bit) return !!(cache.open[i] & bit);
+            const ok = checkSegment(ax, ay, bx, by, m, reverse);
+            cache.seen[i] |= bit;
+            if (ok) cache.open[i] |= bit;
+            return ok;
+        }
+        function checkSegment(ax: number, ay: number, bx: number, by: number, m: number, reverse: boolean): boolean {
             if (medium(ax, ay) !== m || medium(bx, by) !== m)
                 return false;
             const dx = delta(bx - ax), dy = by - ay, length = Math.hypot(dx, dy), n = Math.max(1, Math.ceil(length * 32));
@@ -187,12 +255,21 @@ interface OverlandRouteOptions {
             if (uniform[index(endX, endY)] >= 2 && (medium(endX + nx, endY + ny) !== m || medium(endX - nx, endY - ny) !== m))
                 return false;
             if (n > 1) {
+                // Only reuse samples from a completed forward pass. A uniform
+                // start can bypass sampling entirely. Exclude wrapped chords
+                // and half-world ties, and compare actual positions because
+                // opposite interpolation orders can round differently.
+                const reuse = reverse && !landAllowed && uniform[index(bx, by)] >= 2 &&
+                    Math.abs(bx - ax) < W / 2 && ax + dx === bx && ay + dy === by &&
+                    bx - dx === ax && by - dy === ay;
                 let step = 1;
                 while ((step << 1) < n) step <<= 1;
                 for (let s = step; s >= 1; s >>= 1) {
                     const stride = s << 1;
                     for (let k = s; k < n; k += stride) {
                         const px = ax + dx * k / n, py = ay + dy * k / n;
+                        if (reuse && px === bx - dx * (n - k) / n && py === by - dy * (n - k) / n)
+                            continue; // the two flank offsets also swap exactly
                         if (medium(px, py) !== m)
                             return false;
                     }
@@ -201,6 +278,8 @@ interface OverlandRouteOptions {
                     const stride = s << 1;
                     for (let k = s; k < n; k += stride) {
                         const px = ax + dx * k / n, py = ay + dy * k / n;
+                        if (reuse && px === bx - dx * (n - k) / n && py === by - dy * (n - k) / n)
+                            continue;
                         if (uniform[index(px, py)] >= 2 && (medium(px + nx, py + ny) !== m || medium(px - nx, py - ny) !== m))
                             return false;
                     }
@@ -225,7 +304,7 @@ interface OverlandRouteOptions {
             }
             return true;
         }
-        return { medium, segment, berth };
+        return { medium, segment, bothLand, berth };
     }
     function create(world: OverlandWorld) {
         const { P, Cl, Hy, cfg } = world;
@@ -261,6 +340,10 @@ interface OverlandRouteOptions {
             const a = point(from), b = point(to);
             return !!a && !!b && dry(a.i) && dry(b.i) && terrain.segment(a.x, a.y, b.x, b.y, 0);
         }
+        function dryLineBoth(from: OverlandPoint, to: OverlandPoint): boolean {
+            const a = point(from), b = point(to);
+            return !!a && !!b && dry(a.i) && dry(b.i) && terrain.bothLand(a.x, a.y, b.x, b.y);
+        }
         function clearEdge(i: number, k: number, j: number) {
             const bit = 1 << k;
             if (!(edgeKnown![i] & bit)) {
@@ -278,7 +361,6 @@ interface OverlandRouteOptions {
         // direction). Pure in the immutable fields, so memoizing it per cell edge
         // returns exactly what the two dryLine calls would.
         let pairKnown: Uint8Array | undefined, pairDry: Uint8Array | undefined;
-        const KOF = [5, 6, 7, 4, -1, 0, 3, 2, 1];
         function clearStep(i: number, dx: number, dy: number, j: number) {
             if (!pairKnown) {
                 pairKnown = new Uint8Array(N);
@@ -286,7 +368,7 @@ interface OverlandRouteOptions {
             }
             const k = KOF[(dy + 1) * 3 + dx + 1], bit = 1 << k;
             if (!(pairKnown[i] & bit)) {
-                const a = center(i), b = center(j), ok = dryLine(a, b) && dryLine(b, a), back = 1 << ((k + 4) % 8);
+                const ok = dryLineBoth(center(i), center(j)), back = 1 << ((k + 4) % 8);
                 pairKnown[i] |= bit;
                 pairKnown[j] |= back;
                 if (ok) {
@@ -427,7 +509,7 @@ interface OverlandRouteOptions {
                 return null;
             return { pts: Float32Array.from(pts), pointDays: Float64Array.from(pointDays), km, days, cost };
         }
-        return { route, dryLine, clearStep };
+        return { route, dryLine, dryLineBoth, clearStep };
     }
-    G.NavigationOverland = { create, surface };
+    G.NavigationOverland = { create, surface, withGeneration };
 })(typeof self !== 'undefined' ? self : globalThis);

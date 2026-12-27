@@ -1,11 +1,35 @@
 /* 普通图片先自动转换为高度图；原图和推演输入分别保存。 */
+interface ImportedHeightGrid {
+    width: number;
+    height: number;
+    source?: { asset: { hash: string; name: string; mime: string } };
+    processing: { method: string };
+    bitDepth: number;
+    seaGray: number;
+    minElevation: number;
+    maxElevation: number;
+    invert: boolean;
+    intervention: number;
+    protectCoast: boolean;
+    protectIslands: boolean;
+    protectLakes: boolean;
+    regions: readonly unknown[];
+}
 interface MapImportScope {
-    WorldAssets: any;
-    TerrainImport: any;
-    PngDecoder: any;
-    Config: any;
-    MapImport: any;
-    [key: string]: any;
+    WorldAssets: { put(file: File): Promise<unknown>; get(hash: string): Promise<Blob> };
+    TerrainImport: {
+        validateInput(value: unknown): ImportedHeightGrid & { asset: { hash: string; byteLength: number } };
+        inspectPNG(bytes: Uint8Array): { width: number; height: number; bitDepth: number };
+        decodePixels(data: Uint8Array | Uint16Array, input: ImportedHeightGrid): {
+            width: number; height: number; gray: Uint8Array | Uint16Array;
+        };
+        grayElevation(value: number, input: ImportedHeightGrid): number;
+        inlandLakes(mask: Uint8Array, width: number, height: number): Uint8Array;
+        components(mask: Uint8Array, width: number, height: number, land: boolean, visit: (cells: Int32Array) => void): void;
+    };
+    PngDecoder: { rgba(bytes: Uint8Array): { width: number; height: number; bitDepth: number; data: Uint8Array | Uint16Array } };
+    Config: { gridOf(state: object): { W: number; H: number } };
+    MapImport: { html(state: { terrainInput?: unknown }): string; [method: string]: unknown };
 }
 
 (function (G: MapImportScope) {
@@ -49,7 +73,7 @@ interface MapImportScope {
             return '强化自然过程：明显重塑山脉、盆地，加入侵蚀。';
         return '深度重塑山脉与盆地，消除岸线的像素台阶；保留大陆轮廓、小岛与水道，也可形成新湖。';
     }
-    function html(st: any) {
+    function html(st: { terrainInput?: unknown }): string {
         const d = state(st), m = d.input, accept = 'image/png,image/jpeg,image/webp,image/bmp,.png,.jpg,.jpeg,.webp,.bmp';
         const slider = (key: string, label: string, min: number, max: number, step: number, value: number | string, out: string | number, note: string, outAttr: string) => `<div class="mi-slider"><label><span>${label}</span><input data-map-key="${key}" type="range" min="${min}" max="${max}" step="${step}" value="${value}"><b ${outAttr}>${out}</b></label><small${key === 'intervention' ? ' data-map-level' : ''}>${note}</small></div>`;
         return `<div class="q mi-wrap" data-map-import aria-busy="${d.pending}">
@@ -74,14 +98,15 @@ interface MapImportScope {
         <p class="mi-foot">彩色图的高程由画面估算。原图完整保留，非宽幅图片会保持比例补齐海域。</p>
         <button class="btn ghost mi-alt" data-map-remove type="button">不用图纸，改为程序生成</button></div>` : `<button class="btn ghost mi-alt" data-map-remove type="button">不用图纸，改为程序生成</button>`}</div>`;
     }
-    function processFile(file: unknown, grid: { W: number; H: number }, { signal, method = 'auto', onProgress = () => { } }: { signal?: AbortSignal; method?: string; onProgress?: (msg: string) => void } = {}) {
+    function processFile(file: unknown, grid: { W: number; H: number }, { signal, method = 'auto', onProgress = () => { } }: { signal?: AbortSignal; method?: string | undefined; onProgress?: (msg: string) => void } = {}) {
         if (!(file instanceof Blob) || !file.size || file.size > 128 * 1024 * 1024)
             return Promise.reject(new Error('请选择 128 MB 以内的图片。'));
-        return new Promise<any>((resolve, reject) => {
-            const worker = new Worker('app/image-import-worker.js?build=1711r86');
+        type ProcessedHeightmap = { input: ImportedHeightGrid; gray: Uint16Array; landFraction: number };
+        return new Promise<ProcessedHeightmap>((resolve, reject) => {
+            const worker = new Worker('app/image-import-worker.js?build=1711r87');
             let finished = false;
-            const done = (error?: unknown, value?: unknown) => { if (finished)
-                return; finished = true; worker.terminate(); signal?.removeEventListener('abort', abort); error ? reject(error) : resolve(value); };
+            const done = (error?: unknown, value?: ProcessedHeightmap) => { if (finished)
+                return; finished = true; worker.terminate(); signal?.removeEventListener('abort', abort); error ? reject(error) : resolve(value!); };
             const abort = () => done(new DOMException('图片处理已取消', 'AbortError'));
             signal?.addEventListener('abort', abort, { once: true });
             if (signal?.aborted) {
@@ -103,7 +128,7 @@ interface MapImportScope {
                     return;
                 try {
                     onProgress('正在保存原图与高度图…');
-                    const original = new File([file], (file as any).name || '世界地图', { type: data.mime });
+                    const original = new File([file], file instanceof File && file.name || '世界地图', { type: data.mime });
                     const heightmap = new File([data.bytes], '自动高度图.png', { type: 'image/png' });
                     const [sourceAsset, asset] = await Promise.all([G.WorldAssets.put(original), G.WorldAssets.put(heightmap)]);
                     if (finished)
@@ -138,7 +163,7 @@ interface MapImportScope {
             throw new Error('高度图样本与清单不一致。');
         return G.TerrainImport.decodePixels(decoded.data, m);
     }
-    async function paint(st: any, root: any) {
+    async function paint(st: { terrainInput?: unknown }, root: Element) {
         const d = state(st), m = d.input;
         if (!m)
             return;
@@ -149,13 +174,16 @@ interface MapImportScope {
             d.gray = gray;
             const land = landCount(d, m);
             for (const selector of ['[data-map-preview]', '[data-map-gray-preview]']) {
-                const canvas = root.querySelector(selector);
+                const canvas = root.querySelector<HTMLCanvasElement>(selector);
                 if (!canvas)
                     continue;
                 if (selector === '[data-map-gray-preview]' && d.grayCanvas === canvas && d.grayPainted === gray)
                     continue;
-                const ctx = canvas.getContext('2d'), image = ctx.createImageData(canvas.width, canvas.height);
-                const mask: any = selector === '[data-map-preview]' ? new Uint8Array(canvas.width * canvas.height) : null;
+                const ctx = canvas.getContext('2d');
+                if (!ctx)
+                    continue;
+                const image = ctx.createImageData(canvas.width, canvas.height);
+                const mask = selector === '[data-map-preview]' ? new Uint8Array(canvas.width * canvas.height) : null;
                 for (let y = 0; y < canvas.height; y++)
                     for (let x = 0; x < canvas.width; x++) {
                         const i = Math.min(m.height - 1, Math.floor((y + .5) * m.height / canvas.height)) * m.width + Math.min(m.width - 1, Math.floor((x + .5) * m.width / canvas.width)), k = (y * canvas.width + x) * 4;
@@ -170,7 +198,7 @@ interface MapImportScope {
                                 image.data[k + 2] = 201 - 45 * depth;
                             }
                             else {
-                                mask[k >> 2] = 1;
+                                if (mask) mask[k >> 2] = 1;
                                 const t = Math.min(1, h / 6000);
                                 image.data[k] = 133 + 108 * t;
                                 image.data[k + 1] = 167 + 69 * t;
@@ -185,7 +213,7 @@ interface MapImportScope {
                     const color = (i: number, r: number, g: number, b: number) => { image.data[i*4]=r; image.data[i*4+1]=g; image.data[i*4+2]=b; };
                     for (let i = 0; i < lakes.length; i++)
                         if (lakes[i]) color(i, 48, 211, 222);
-                    G.TerrainImport.components(mask, W, H, true, (cells: any) => {
+                    G.TerrainImport.components(mask, W, H, true, (cells) => {
                         if (cells.length <= Math.max(8, mask.length * .0012))
                             for (const i of cells) color(i, 255, 202, 83);
                     });
@@ -209,21 +237,21 @@ interface MapImportScope {
             }
         }
     }
-    function schedulePaint(st: any, root: any) {
+    function schedulePaint(st: { terrainInput?: unknown }, root: HTMLElement): void {
         const d = state(st);
         if (d.frame)
             return;
         d.frame = requestAnimationFrame(() => { d.frame = null; if (root.isConnected)
             paint(st, root); });
     }
-    function message(st: any, text: string) {
+    function message(st: { terrainInput?: unknown }, text: string) {
         const d = state(st);
         d.message = text;
         const el = d.container?.querySelector('[data-map-message]');
         if (el)
             el.textContent = text;
     }
-    function redraw(st: any) {
+    function redraw(st: { terrainInput?: ImportedHeightGrid }): void {
         const d = state(st), root = d.container?.querySelector('[data-map-import]');
         if (!root)
             return;
@@ -253,14 +281,15 @@ interface MapImportScope {
             }
         }
     }
-    function bind(container: any, st: any) {
-        const root = container.querySelector('[data-map-import]');
+    function bind(container: HTMLElement, st: { terrainInput?: ImportedHeightGrid; [key: string]: unknown }) {
+        const root = container.querySelector<HTMLElement>('[data-map-import]');
         if (!root)
             return;
         const d = state(st);
         d.container = container;
-        root.addEventListener('change', async (event: any) => {
+        root.addEventListener('change', async (event: Event) => {
             const t = event.target;
+            if (!(t instanceof HTMLInputElement || t instanceof HTMLSelectElement)) return;
             if (t.matches('[data-map-method]')) {
                 t.disabled = true;
                 try {
@@ -277,7 +306,7 @@ interface MapImportScope {
                 }
                 return;
             }
-            if (!t.matches('[data-map-file]'))
+            if (!(t instanceof HTMLInputElement) || !t.matches('[data-map-file]'))
                 return;
             const file = t.files?.[0];
             if (!file)
@@ -293,7 +322,7 @@ interface MapImportScope {
             d.message = '正在读取图片…';
             redraw(st);
             try {
-                const result = await processFile(file, G.Config.gridOf(st), { signal: controller.signal, onProgress: (text: any) => { if (serial === d.serial)
+                const result = await processFile(file, G.Config.gridOf(st), { signal: controller.signal, onProgress: (text: string) => { if (serial === d.serial)
                         message(st, text); } });
                 if (serial !== d.serial)
                     return;
@@ -303,12 +332,12 @@ interface MapImportScope {
                 d.message = '已处理：海陆与高度图已生成，可以继续设置世界。';
                 redraw(st);
             }
-            catch (error: any) {
+            catch (error: unknown) {
                 if (serial !== d.serial)
                     return;
                 d.pending = false;
                 d.failed = true;
-                d.message = error.message;
+                d.message = error instanceof Error ? error.message : String(error);
                 redraw(st);
             }
             finally {
@@ -316,19 +345,21 @@ interface MapImportScope {
                     d.controller = null;
             }
         });
-        root.addEventListener('input', (event: any) => {
-            const t = event.target, key = t.dataset.mapKey, value = Number(t.value);
+        root.addEventListener('input', (event: Event) => {
+            const t = event.target;
+            if (!(t instanceof HTMLInputElement || t instanceof HTMLSelectElement)) return;
+            const key = t.dataset['mapKey'], value = Number(t.value);
             if (!d.input || !Number.isFinite(value))
                 return;
             if (key === 'intervention') {
                 d.input.intervention = clamp(value, 0, 100);
-                root.querySelector('[data-map-value]').textContent = d.input.intervention;
-                root.querySelector('[data-map-level]').textContent = level(d.input.intervention);
+                root.querySelector('[data-map-value]')!.textContent = d.input.intervention;
+                root.querySelector('[data-map-level]')!.textContent = level(d.input.intervention);
             }
             else if (key === 'seaGray') {
                 const maximum = 2 ** d.input.bitDepth - 1;
                 d.input.seaGray = clamp(Math.round(value * maximum / 100), 1, maximum - 1);
-                root.querySelector('[data-map-sea-value]').textContent = `${seaPercent(d.input).toFixed(1)}%`;
+                root.querySelector('[data-map-sea-value]')!.textContent = `${seaPercent(d.input).toFixed(1)}%`;
                 const land = landCount(d, d.input);
                 if (land !== null)
                     message(st, land === 0 ? '当前海平面使地图全部成为水域，请调低海平面。' : land === d.gray.length ? '当前海平面使地图全部成为陆地，请调高海平面。' : '已处理：海陆与高程已按当前设置更新。');
@@ -338,15 +369,15 @@ interface MapImportScope {
                 const height = clamp(value, 500, 12000);
                 d.input.minElevation = clamp(d.input.minElevation * height / d.input.maxElevation, -30000, -0.01);
                 d.input.maxElevation = height;
-                root.querySelector('[data-map-height-value]').textContent = meters(height);
+                root.querySelector('[data-map-height-value]')!.textContent = meters(height);
                 schedulePaint(st, root);
             }
             else
                 return;
             st.terrainInput = d.input;
         });
-        root.addEventListener('click', (event: any) => {
-            if (!event.target.closest('[data-map-remove]'))
+        root.addEventListener('click', (event: Event) => {
+            if (!(event.target instanceof Element) || !event.target.closest('[data-map-remove]'))
                 return;
             cancel(st);
             delete st.terrainInput;
@@ -358,7 +389,7 @@ interface MapImportScope {
         });
         paint(st, root);
     }
-    async function ensureGrid(st: any, method = st.terrainInput?.processing?.method) {
+    async function ensureGrid(st: { terrainInput?: ImportedHeightGrid }, method = st.terrainInput?.processing?.method): Promise<void> {
         const m = st.terrainInput, grid = G.Config.gridOf(st);
         if (!m?.source || (m.width === grid.W && m.height === grid.H && method === m.processing.method))
             return;
@@ -414,4 +445,4 @@ interface MapImportScope {
         return false;
     }
     G.MapImport = { html, bind, processFile, prepare, ensureGrid, cancel, validateForGenerate };
-})(window as unknown as MapImportScope);
+})(window as typeof window & MapImportScope);

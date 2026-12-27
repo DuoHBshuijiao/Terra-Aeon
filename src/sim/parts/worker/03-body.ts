@@ -353,13 +353,20 @@
     // 只开放给能单独成立的图：板块、气候类各图、人口/种族/文明/语言/宗教分布、省份划分。
     // 地形与水系是整颗星球的底座；国家疆域、实际治理、行政制度、法理疆域与遗迹是同一部列国历史的结果——它们只能连同相关图一起重摇。
     const SOLO_ORDER = ['plates', 'koppen', 'biome', 'veg', 'soil', 'agri', 'habit', 'sprecip', 'stemp', 'smonsoon', 'scurrent', 'pop', 'species', 'culture', 'language', 'religion', 'province', 'poi'];
-    function soloSeedFor(seed: number, topic: string, count: number) {
+    function soloSeedFor(seed: number, topic: string, count: number): number {
         let h = ((seed | 0) ^ Math.imul(count | 0, 0x9e3779b1) ^ 0x517cc1b7) | 0;
         for (let i = 0; i < topic.length; i++)
             h = Math.imul(h ^ topic.charCodeAt(i), 0x27d4eb2d) | 0;
         return (h ^ (h >>> 15)) | 0;
     }
-    function soloFields(w: any, topic: string): [Record<string, unknown>, string[]][] {
+    interface SoloMapWorld extends Record<string, unknown> {
+        P: Record<string, unknown>;
+        K: Record<string, unknown>;
+        Cl: Record<string, unknown>;
+        Cv: Record<string, unknown> & { stats: Record<string, unknown> };
+        _soloBackup?: Record<string, unknown[][]>;
+    }
+    function soloFields(w: SoloMapWorld, topic: string): [Record<string, unknown>, string[]][] {
         const { P, K, Cl, Cv } = w;
         switch (topic) {
             case 'plates': return [[P, ['plate', 'crust', 'plates', 'bSegs', 'bMarks']], [Cv, ['plates']]];
@@ -385,17 +392,19 @@
         throw Error('「' + topic + '」不能单独重摇');
     }
     // 第一次单独重摇某张图时记下原图（推演出的初始版），之后每一版都从原图出发，回到初始版就是放回原图
-    function saveSoloBackup(w: any, topic: string) {
+    function saveSoloBackup(w: SoloMapWorld, topic: string): void {
         const backup = w._soloBackup || (w._soloBackup = {});
         if (!backup[topic])
             backup[topic] = soloFields(w, topic).map(([o, keys]: [Record<string, unknown>, string[]]) => keys.map((k: string) => o[k]));
     }
-    function restoreSoloBackup(w: any, topic: string) {
-        const b = w._soloBackup && w._soloBackup[topic];
+    function restoreSoloBackup(w: SoloMapWorld, topic: string): void {
+        const b: unknown[][] | undefined = w._soloBackup?.[topic];
         if (b)
             soloFields(w, topic).forEach(([o, keys]: [Record<string, unknown>, string[]], i: number) => keys.forEach((k: string, j: number) => { o[k] = b[i][j]; }));
     }
     function applySoloTopic(w: any, topic: string, count: number, progress: ((stage: string, f: number) => void) | null) {
+        // 历史规则升级时可能带入旧分享键的单图重摇计数，不能让它覆盖推演结果。
+        if (topic === 'province' && w.cfg.histV >= 6) return;
         if (w.cfg.earthReference && topic === 'plates') throw Error('地球板块来自固定的实测底图');
         saveSoloBackup(w, topic);
         restoreSoloBackup(w, topic);
@@ -420,7 +429,7 @@
             P.bSegs = tec.bSegs;
             P.bMarks = tec.bMarks;
             const libs = GWor.NameGen ? GWor.NameGen.libraries(cfg) : (GWor.CULTURE_LIBRARIES || []);
-            const used = new Set();
+            const used = new Set<string>();
             const drawName = GWor.NameGen?.drawer ? GWor.NameGen.drawer(used, rnd) : null;
             Cv.plates = tec.plates.map((p: { id: number; lon: number; lat: number; ve: number; vn: number; speed: number; continental: boolean; area: number }) => {
                 const x = (p.lon + 180) / 360 * P.W, y = (90 - p.lat) / 180 * P.H;
@@ -561,8 +570,10 @@
         if (topic === 'province') {
             // 1.6.5.2：只重划省份也按各国的政体来（封建一城一堡一封、行政统筹犬牙交错……）
             if ((cfg.histV | 0) >= 3 && GWor.RegimeProvinces && Cv.hist && !(Cv.creation && Cv.creation.provinceCells)) {
-                const h = Cv.hist, state = Cv.country;
-                const rp = GWor.RegimeProvinces.partition({ h, state, countryF: Cv.countryF, countries: Cv.countries, pop: GWor.RegimeProvinces.cellPopulation({ ...Cv, popDensity: w._soloBackup.pop?.[0][0] || Cv.popDensity }, h), cities: Cv.cities,
+                const h = Cv.hist;
+                const history = cfg.histV >= 5 && !Cv.creation?.countryCells ? w.Hc : undefined;
+                const { state, countryF } = GWor.HistoryApply.administrativeDomain(Cv.country, Cv.countryF, history);
+                const rp = GWor.RegimeProvinces.partition({ h, state, countryF, countries: Cv.countries, pop: GWor.RegimeProvinces.cellPopulation({ ...Cv, popDensity: w._soloBackup.pop?.[0][0] || Cv.popDensity }, h), cities: Cv.cities,
                     capital: Cv.countries.map((c: { capital?: unknown }) => Number.isInteger(c.capital) ? Number(c.capital) : -1), seed: sSeed, classOf: GWor.AdminSys && GWor.AdminSys.classOfCountry });
                 if (rp) {
                     Cv.province = rp.province;
@@ -571,7 +582,7 @@
                     const budget = (w.Hc && w.Hc.Pol && w.Hc.Pol.end && w.Hc.Pol.end.adminBudget) || 80;
                     Cv.govDays = Float32Array.from(rp.days);
                     Cv.gov = Uint8Array.from(rp.days, (d: number) => GWor.HistoryAdministration.control(d, budget));
-                    Cv.provinceF = GWor.Borders.provinceBoundaries(P, Hy, Cv.countryF, rp.province, rp.provinces,
+                    Cv.provinceF = GWor.Borders.provinceBoundaries(P, Hy, countryF, rp.province, rp.provinces,
                         Cv.cities, sSeed, new Int16Array(Cv.countryF.length));
                     Cv.cities = Cv.cities.map((c: Record<string, unknown>) => {
                         const cx = ((Math.floor(Number(c['x'])) % P.W) + P.W) % P.W;
@@ -822,10 +833,12 @@
         return cv;
     }
     // 专题定位取该类别最长连续行段的内部格，细小手绘区域也能搜到。经度两侧都以实际着色的像素为准。
-    function topicAnchors(Cv: any) {
+    type AnchorTopicWor = 'species' | 'culture' | 'language' | 'religion' | 'province';
+    function topicAnchors(Cv: { W: number } & Record<AnchorTopicWor, ArrayLike<number>> &
+        Partial<Record<`${AnchorTopicWor}F`, ArrayLike<number>>>) {
         const anchors: Record<string, { x: number; y: number }[]> = {};
-        for (const key of ['species', 'culture', 'language', 'religion', 'province']) {
-            const fine = Cv[key + 'F'], raster = fine || Cv[key], width = fine ? 2 * Cv.W : Cv.W;
+        for (const key of ['species', 'culture', 'language', 'religion', 'province'] as const) {
+            const fine = Cv[`${key}F`], raster = fine || Cv[key], width = fine ? 2 * Cv.W : Cv.W;
             const scale = fine ? 1 : 2, points: { x: number; y: number }[] = anchors[key] = [], lengths: number[] = [];
             for (let row = 0; row < raster.length; row += width) {
                 for (let x = 0; x < width;) {
@@ -839,7 +852,7 @@
         }
         return anchors;
     }
-    function publishWorld(nextWorld: any, post: any, type: string, id?: unknown, renderer?: any, reuseGeography: boolean = false,
+    function publishWorld(nextWorld: any, post: (message: Record<string, unknown>) => void, type: string, id?: unknown, renderer?: WorkerMapRenderer, reuseGeography: boolean = false,
         prepared?: { display: object; layers: ReadyLayers }) {
         const { P, K, Cl, Hy, cfg } = nextWorld, Cv = mapSociety(nextWorld);
         const nextRenderer = renderer || GWor.Render.create({ ...nextWorld, Cv });
@@ -1073,7 +1086,7 @@
         D.borders = {};
         // 国界、边疆线、省界：取自政区填色同一组界线曲线（edges.js，与历史时间线同一套算法），线与填色严丝合缝
         OVERLAY_TASKS.push(() => {
-            const POL = RWor.political && RWor.political();
+            const POL = RWor?.political?.();
             if (!POL) {
                 D.borders.country = boundaryLines(cF, P.W, P.H, (a: number, b: number) => a !== b && a >= 0 && b >= 0, 1, true);
                 D.borders.frontier = boundaryLines(cF, P.W, P.H, (a: number, b: number, i: number, j: number) => a !== b && (a >= 0) !== (b >= 0) && a > -2 && b > -2 && !iceAt(i) && !iceAt(j), 1, true);

@@ -1,16 +1,21 @@
   // 星球推演 · 城市生成器源码/src/site.js
 // 圈内待转片段提供的全局，拼装时清理
   var Site = class {
-    input: any;
+    input: {
+      climate: { snowLineM: number };
+      freshLake?: ArrayLike<number>;
+      hydro?: { creeks?: { length: number } };
+      city: { population: number; refuge?: { capacity: number; heat: number } };
+    };
     n: number;
     cell: number;
     half: number;
     elev: Float32Array;
-    land: any;
-    kind: any;
+    land: Uint8Array;
+    kind: Uint8Array;
     /** 河道段：ax,ay,bx,by,wa,wb */
     rseg: Float64Array;
-    rgrid: any;
+    rgrid: InstanceType<typeof Grid<number>>;
     rstamp: Int32Array;
     rmark: number = 1;
     slope: Float32Array;
@@ -18,14 +23,27 @@
     riverD: Float32Array;
     maxRiverW: number = 0;
     /** 城图用河道（世界河段 + 格下河曲），x,y,w */
-    rivers: any[] = [];
+    rivers: Float64Array[] = [];
     /** 精细地形与水面（先地形后城市）：dem 地面、wd 离水距离（水中为负）、rd 离河距离 */
-    fine: any = null;
+    fine: {
+      nf: number; cf: number; dem: Float32Array; rd: Float32Array; wd: Float32Array;
+      kind: Uint8Array; cd?: Float32Array | null; realm?: unknown;
+      deep?: { ridge: ArrayLike<number>; sealed?: boolean; reserve: ArrayLike<number> };
+      ancient?: { forest: boolean; ridge: ArrayLike<number> };
+    } | null = null;
     declare hasSnow: boolean;
     declare freshD: Float32Array;
-    declare landscape: any;
-    declare hearth: any;
-    constructor(input: any) {
+    declare landscape: ReturnType<typeof cityLandscape>;
+    declare hearth: readonly [number, number] | null;
+    constructor(input: {
+      frame: { n: number; cell: number; half: number };
+      elevation: Float32Array; land: Uint8Array; waterKind: Uint8Array; fine?: InstanceType<typeof Site>['fine'];
+      city: { population: number; refuge?: { capacity: number; heat: number } };
+      freshLake?: ArrayLike<number>;
+      hydro?: { creeks?: { length: number } };
+      climate: { snowLineM: number }; key: { worldSeed: number; cityIndex: number };
+      rivers: { shaped?: boolean; pts: ArrayLike<number> }[];
+    }) {
       this.input = input;
       const f = input.frame;
       this.n = f.n;
@@ -177,7 +195,9 @@
       return this.bil(this.slope, x, y);
     }
     fbil(F: ArrayLike<number>, x: number, y: number) {
-      const fz = this.fine, nf = fz.nf, c = fz.cf, h = this.half;
+      const fz = this.fine;
+      if (!fz) throw new Error("缺少精细地形采样网格");
+      const nf = fz.nf, c = fz.cf, h = this.half;
       let fx = (x + h) / c, fy = (y + h) / c;
       fx = fx < 0 ? 0 : fx > nf - 1.0001 ? nf - 1.0001 : fx;
       fy = fy < 0 ? 0 : fy > nf - 1.0001 ? nf - 1.0001 : fy;
@@ -285,7 +305,7 @@
       return true;
     }
     /** 多边形（含边上加密点）全在陆上 */
-    polyDry(p: any[], buffer: number = 0, step: number = 3) {
+    polyDry(p: number[], buffer: number = 0, step: number = 3) {
       if(this.fine?.ancient?.forest && !this.rootFree(p))return false;
       const n = p.length;
       if (this.fine && this.fine.cd) {
@@ -336,12 +356,19 @@
     }
     fb();
   }
-  let pathKernel: any;
+  type PathKernelTown = WebAssembly.Exports & {
+    memory: WebAssembly.Memory;
+    path_prepare(n: number, sources: number): number;
+    path_buffer(slot: number): number;
+    path_astar(n: number, start: number, goal: number, scale: number, limit: number): number;
+    path_dijkstra(n: number, sources: number): void;
+  };
+  let pathKernel: PathKernelTown | null = null;
   function bindTownPaths(instance: WebAssembly.Instance | null | undefined) {
     const expathKernel = instance && instance.exports;
     // 模块加载成功但导出版本不对齐时走该内核的 JS 兜底（各内核兜底语义不同，统一调 Fallback）。
     if (!expathKernel || !expathKernel['memory'] || ['path_astar','path_buffer','path_dijkstra','path_prepare'].some(n => typeof expathKernel[n] !== 'function')) { bindTownPathsFallback(); return; }
-    pathKernel = expathKernel;
+    pathKernel = expathKernel as PathKernelTown;
     registerWasmTrapTown(expathKernel, () => { if (pathKernel === expathKernel) bindTownPathsFallback(); });
     }
   function bindTownPathsFallback() {
@@ -351,7 +378,7 @@
   function ensureTownPathKernel() {
     townPathReady ??= (async () => {
       try {
-        const wasmUrl = new URL('../app/terrain-analysis.wasm?build=1711r86', self.location.href);
+        const wasmUrl = new URL('../app/terrain-analysis.wasm?build=1711r87', self.location.href);
         const res = await fetch(wasmUrl);
         if (!res.ok) throw new Error('WASM HTTP ' + res.status);
         let loaded: WebAssembly.WebAssemblyInstantiatedSource | undefined;
@@ -415,8 +442,8 @@
     }
     return dijkstraJs(n, cost, sources);
   }
-  if (typeof self !== 'undefined') (self as any).TownPathKernel = { astar, dijkstra, buildCost, terrainPrep, bindTerrainPrep, bindTerrainPrepFallback, bindTownPaths, bindTownPathsFallback, bindCostKernel, bindCostKernelFallback, ensureTownPathKernel };
-  function astarJs(n: number, cost: any, start: number, goal: number, hScale: number, maxExpand: number = 4e5, canTraverse?: any) {
+  if (typeof self !== 'undefined') Object.assign(self, { TownPathKernel: { astar, dijkstra, buildCost, terrainPrep, bindTerrainPrep, bindTerrainPrepFallback, bindTownPaths, bindTownPathsFallback, bindCostKernel, bindCostKernelFallback, ensureTownPathKernel } });
+  function astarJs(n: number, cost: ArrayLike<number>, start: number, goal: number, hScale: number, maxExpand: number = 4e5, canTraverse?: ((from: number, to: number) => unknown) | null) {
     const N = n * n, g = new Float32Array(N).fill(Infinity), from = new Int32Array(N).fill(-1), closed = new Uint8Array(N);
     const heap: number[] = [], hf: number[] = [];
     const gi = goal % n, gj = goal / n | 0;
@@ -553,18 +580,24 @@
   }
   // 代价场内核（Rust cost.rs）：fbil 采样与逐格算术在 Rust 按原式复刻；
   // snowMask/realmBad/attract 三项纯判定在 JS 预计算整表（attract 含 Math.exp 留 JS 保证逐位一致）。
-  let costKernel: any;
-  function bindCostKernel(instance: any) {
+  type TownCostExports = WebAssembly.Exports & {
+    memory: WebAssembly.Memory;
+    cost_prepare: (...values: number[]) => number;
+    cost_buffer: (slot: number) => number;
+    cost_run: (...values: number[]) => void;
+  };
+  let costKernel: TownCostExports | null;
+  function bindCostKernel(instance: WebAssembly.Instance | null | undefined): void {
     const excostKernel = instance && instance.exports;
     // 模块加载成功但导出版本不对齐时走该内核的 JS 兜底（各内核兜底语义不同，统一调 Fallback）。
-    if (!excostKernel || !excostKernel.memory || ['cost_buffer','cost_prepare','cost_run'].some(n => typeof excostKernel[n] !== 'function')) { bindCostKernelFallback(); return; }
-    costKernel = excostKernel;
+    if (!excostKernel || !excostKernel['memory'] || ['cost_buffer','cost_prepare','cost_run'].some(n => typeof excostKernel[n] !== 'function')) { bindCostKernelFallback(); return; }
+    costKernel = excostKernel as TownCostExports;
     registerWasmTrapTown(excostKernel, () => { if (costKernel === excostKernel) bindCostKernelFallback(); });
     }
   function bindCostKernelFallback() {
     costKernel = null;
   }
-  function buildCost(site: any, p: any, forBuild: boolean) {
+  function buildCost(site: InstanceType<typeof Site>, p: Parameters<typeof buildCostJs>[1], forBuild: boolean) {
     if (costKernel && typeof costKernel.cost_prepare === 'function') {
       const n = site.n, N = n * n, fine = site.fine;
       const isU8 = (a: unknown) => ArrayBuffer.isView(a) && (a as { BYTES_PER_ELEMENT?: unknown }).BYTES_PER_ELEMENT === 1;
@@ -588,7 +621,7 @@
         && (!deep || deep.ridge.length === fine.nf * fine.nf)
         && (!sealed || deep.reserve.length === fine.nf * fine.nf)
         && (!ancient || ancient.ridge.length === fine.nf * fine.nf)
-        && (!creekOn || fine.cd.length === fine.nf * fine.nf)) {
+        && (!creekOn || fine.cd?.length === fine.nf * fine.nf)) {
         const hasSnow = !!(forBuild && site.hasSnow);
         const hasRealm = !!fine.realm;
         const attractOn = !!(forBuild && p.waterAttract > 0);
@@ -620,7 +653,7 @@
           if (deep) new Uint8Array(buffer, cost_buffer(9) >>> 0, fine.nf * fine.nf).set(deep.ridge);
           if (sealed) new Uint8Array(buffer, cost_buffer(10) >>> 0, fine.nf * fine.nf).set(deep.reserve);
           if (ancient) new Uint8Array(buffer, cost_buffer(11) >>> 0, fine.nf * fine.nf).set(ancient.ridge);
-          if (creekOn) new Float32Array(buffer, cost_buffer(12) >>> 0, fine.nf * fine.nf).set(fine.cd);
+          if (creekOn && fine.cd) new Float32Array(buffer, cost_buffer(12) >>> 0, fine.nf * fine.nf).set(fine.cd);
           cost_run(n, fine.nf, fine.cf, site.half, site.cell, Number(!!forBuild),
             p.slopeCost, p.maxSlope, p.floodBand, site.cell * 0.65 + p.wArterial / 2,
             Number(hasSnow), Number(hasRealm), Number(attractOn), Number(!!deep), Number(sealed),
@@ -633,10 +666,10 @@
     }
     return buildCostJs(site, p, Boolean(forBuild));
   }
-  function buildCostJs(site: any, p: { slopeCost: number; maxSlope: number; floodBand: number; wArterial: number; waterAttract: number }, forBuild: boolean) {
+  function buildCostJs(site: InstanceType<typeof Site>, p: { slopeCost: number; maxSlope: number; floodBand: number; wArterial: number; waterAttract: number }, forBuild: boolean) {
     const n = site.n, N = n * n, cost = new Float32Array(N);
     const s0 = 0.08;
-    const creek = !forBuild && site.input?.hydro?.creeks?.length ? site.fine.cd : null;
+    const creek = !forBuild && site.input?.hydro?.creeks?.length ? site.fine?.cd : null;
     const creekBand2 = site.cell * 0.65 + p.wArterial / 2;
     for (let k = 0; k < N; k++) {
       if (site.land[k] <= 0 || site.kind[k] === 4 || forBuild && site.snowAt(site.X(k % n), site.Y(k / n | 0))) {

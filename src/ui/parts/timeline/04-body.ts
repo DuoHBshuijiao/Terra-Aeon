@@ -1,4 +1,4 @@
-    let evHi: any = null, evRaf: any = 0;
+    let evHi: any = null, evRaf = 0;
     function focusEvent(e: any) {
         setPlaying(false);
         setYear(e.time);
@@ -1150,7 +1150,7 @@
     // 悬浮信息：该处在当年的情况，按条目分组（国家与宗藩、省份、法理、人口构成……）；
     // 显示哪几组由「悬浮信息」面板按历史图层决定，默认只显示与当前图层相关的几项
     const HUMAN_KEY: any = { 最早居民:'speciesMix', 族群政策:'speciesMix', 灾变记录:'pop', 人口记录: 'pop', 人口步进: 'pop', 种族: 'speciesMix', 文化构成: 'cultureMix', 信仰构成: 'religionMix', 词条日期: 'traits', 种族天赋: 'traits', 文化理念: 'traits', 宗教信条: 'traits', 文化交流: 'exchange', 迁徙记录: 'exchange', 迁徙条件: 'exchange', 终局粮食估计: 'food', 粮食来源: 'food', 供粮成本估计: 'food', 要塞供养: 'food', 推演条件: 'food' };
-    function tip(g: any) {
+    function tip(g: ArrayLike<number>) {
         if (!H)
             return null;
         const r = regionAtPoint(g[0], g[1]);
@@ -1260,7 +1260,7 @@
             if (nk >= 0 && nt < 1e8)
                 put('ideas', '下一思潮', `${H.ideas[nk].name} · ${dateLabel(nt)}传到`);
         }
-        if (civ) {
+        if (civ && cu !== null) {
             put('culture', '文明', civ.name + ' · ' + civ.typeLabel + (cu <= -2 ? ' · 古文明' : ''));
             put('culture', '所属种族', cultureOwner(civ));
             put('culture', '地区文化库', civ.lib);
@@ -1278,7 +1278,10 @@
         {
             const pp = regPopAt(r, y), ar = H.area[r];
             if (pp >= 1 && ar > 0) {
-                const d = pp / ar, b = Math.min(4, Math.floor(popPos(d))), now = regPopAt(r, H.E);
+                const i = (Math.floor(g[1]) >> 1) * H.W + ((Math.floor(g[0]) % H.FW + H.FW) % H.FW >> 1);
+                const d = H.populationAtlas && layer === 'pop'
+                    ? Math.fround(H.populationAtlas.factors[i] * regPopAt(H.regionOf[i], y)) : pp / ar;
+                const b = Math.min(4, Math.floor(popPos(d))), now = regPopAt(r, H.E);
                 put('density', '人口', `约 ${fmtPop(pp)} · ${POP_BIN[b]}`);
                 put('density', '密度', `${fmtDen(d)} 人/km²${y < H.E && now > 0 ? ' · 现在的 ' + pct(pp, now) : ''}`);
                 {

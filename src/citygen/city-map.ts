@@ -3,7 +3,7 @@ declare const WorldAtlasCities: any;
 declare const WorldAtlasCityStyle: any;
 declare const WorldAtlasInteraction: any;
 interface Window {
-    WorldAtlasCityMap: any;
+    WorldAtlasCityMap: { create(options: CityMapCreateOptions): object };
     WorldAtlasCitySite?: any;
     WorldAtlasCityStyle?: any;
 }
@@ -74,7 +74,7 @@ interface CityMapCreateOptions {
         if (!workerFailed && typeof Worker === 'function') {
             try {
                 if (!worker) {
-                    worker = new Worker(new URL('assets/city-worker.js?build=1711r86', document.baseURI));
+                    worker = new Worker(new URL('assets/city-worker.js?build=1711r87', document.baseURI));
                     worker.onmessage = event => {
                         if (!event.data || typeof event.data !== 'object') return;
                         workerCrashCount = 0;
@@ -233,34 +233,34 @@ interface CityMapCreateOptions {
             const metric = recipe.urban.gridCellKilometres;
             const terrainDetail = Math.max(0, Math.min(1, (recipe.localSite.radiusKm * 2 * scale / (recipe.localSite.surface.rows - 1) - 3) / 8));
             for (const node of container.querySelectorAll<SVGElement>('.city-tree-shadows,.city-tree-canopies,.city-tree-highlights'))
-                (node.style as any).opacity = Math.max(.3, Math.min(1, scale / 120));
+                node.style.opacity = String(Math.max(.3, Math.min(1, scale / 120)));
             for (const node of container.querySelectorAll<SVGElement>('.city-local-rocks'))
                 node.style.display = scale >= 120 ? '' : 'none';
             // Roof construction becomes legible once a typical home spans several pixels.
             const roofDetail = Math.max(0, Math.min(1, (scale * .008 - 2) / 4));
             for (const node of container.querySelectorAll<SVGElement>('.city-roof-faces,.city-country-roof-faces,.city-country-doorways'))
-                (node.style as any).opacity = roofDetail;
+                node.style.opacity = String(roofDetail);
             for (const node of container.querySelectorAll<SVGElement>('.city-building-shadows'))
-                (node.style as any).opacity = .20 * roofDetail;
+                node.style.opacity = String(.20 * roofDetail);
             for (const node of container.querySelectorAll<SVGElement>('.city-roof-ridges'))
-                (node.style as any).opacity = .48 * roofDetail;
+                node.style.opacity = String(.48 * roofDetail);
             for (const node of container.querySelectorAll<SVGElement>('.city-roof-material,.city-building-wall-texture,.city-landmark-wall-texture,.city-country-wall-texture,.city-wall-material-joints'))
-                (node.style as any).opacity = Math.max(0, Math.min(1, (scale - 650) / 750));
+                node.style.opacity = String(Math.max(0, Math.min(1, (scale - 650) / 750)));
             for (const node of container.querySelectorAll<SVGElement>('.city-field-texture'))
-                (node.style as any).opacity = Math.max(0, Math.min(1, (scale - 100) / 380));
+                node.style.opacity = String(Math.max(0, Math.min(1, (scale - 100) / 380)));
             for (const node of container.querySelectorAll<SVGElement>('.atlas-balks,.atlas-burgage-fences,.atlas-merlons'))
-                (node.style as any).opacity = Math.max(0, Math.min(1, (scale - 180) / 400));
+                node.style.opacity = String(Math.max(0, Math.min(1, (scale - 180) / 400)));
             for (const node of container.querySelectorAll<SVGElement>('.atlas-water-lines'))
-                (node.style as any).opacity = Math.max(0, Math.min(1, (scale - 60) / 200));
+                node.style.opacity = String(Math.max(0, Math.min(1, (scale - 60) / 200)));
             for (const node of container.querySelectorAll<SVGElement>('.atlas-hedge-trees,.atlas-garden-trees'))
-                (node.style as any).opacity = Math.max(.35, Math.min(1, (scale - 40) / 160));
+                node.style.opacity = String(Math.max(.35, Math.min(1, (scale - 40) / 160)));
             for (const node of container.querySelectorAll<SVGElement>('.city-harbor-fine-detail'))
-                (node.style as any).opacity = Math.max(0, Math.min(1, (scale * .006 - 1.5) / 4));
+                node.style.opacity = String(Math.max(0, Math.min(1, (scale * .006 - 1.5) / 4)));
             for (const line of container.querySelectorAll<SVGElement>('.city-local-contours path'))
-                (line as any).setAttribute('stroke-opacity', line.dataset['major'] === 'true' ? .18 + terrainDetail * .13 : .035 + terrainDetail * .115);
+                line.setAttribute('stroke-opacity', String(line.dataset['major'] === 'true' ? .18 + terrainDetail * .13 : .035 + terrainDetail * .115));
             for (const road of container.querySelectorAll<SVGElement>('.city-external-roads path'))
-                (road as any).setAttribute('stroke-width', Math.max(Number(road.dataset['width']), Number(road.dataset['minimumPixels']) / scale));
-            const diameter = recipe.urban.radiusKm * 2 * scale, occupied: any[] = [], names: Set<any> = new Set();
+                road.setAttribute('stroke-width', String(Math.max(Number(road.dataset['width']), Number(road.dataset['minimumPixels']) / scale)));
+            const diameter = recipe.urban.radiusKm * 2 * scale, occupied: { left: number; right: number; top: number; bottom: number }[] = [], names = new Set<string | null>();
             const labels = Array.from(container.querySelectorAll<SVGElement>('[data-city-screen-label]')).sort((a, b) => (Number(a.dataset['priority']) + (diameter > 640 && a.dataset['featureKind'] === 'square' ? 4 : 0))
                 - (Number(b.dataset['priority']) + (diameter > 640 && b.dataset['featureKind'] === 'square' ? 4 : 0)));
             for (const node of labels) {
@@ -271,7 +271,7 @@ interface CityMapCreateOptions {
                 node.setAttribute('stroke-width', String(3 / (scale * metric.row)));
                 node.setAttribute('transform', `translate(${column - recipe.location.column} ${row - recipe.location.row}) scale(${metric.row / metric.column} 1) rotate(${angle})`);
                 node.setAttribute('font-weight', road ? '400' : '500');
-                const textWidth = Array.from(node.textContent as any).reduce((sum: number, c: any) => sum + (c.charCodeAt(0) > 255 ? 1 : .58), 0) * font + 12;
+                const textWidth = Array.from(node.textContent ?? '').reduce((sum: number, c: string) => sum + (c.charCodeAt(0) > 255 ? 1 : .58), 0) * font + 12;
                 const radians = angle * Math.PI / 180, w = Math.abs(Math.cos(radians)) * textWidth + Math.abs(Math.sin(radians)) * font + 8, h = Math.abs(Math.sin(radians)) * textWidth + Math.abs(Math.cos(radians)) * font + 8;
                 const box = { left: x - w / 2, right: x + w / 2, top: y - h / 2, bottom: y + h / 2 };
                 const visible = (natural || diameter >= [100, 250, 610][Number(node.dataset['detailLevel'])])
@@ -345,7 +345,7 @@ interface CityMapCreateOptions {
             notify('');
             refreshUpdateButton();
         }
-        function joinHarborRoadLayers(city: SVGElement, harbor: SVGElement, cityPlan: any) {
+        function joinHarborRoadLayers(city: SVGElement, harbor: SVGElement, cityPlan: { gridCellKilometres: number }) {
             const ground = harbor.querySelector('.city-harbor-ground');
             if (!ground)
                 return;
@@ -414,23 +414,23 @@ interface CityMapCreateOptions {
             if (site.waterArea)
                 woodMask.append(svg('path', { d: sitePath(site.waterArea), fill: '#000', 'fill-rule': 'evenodd' })); // 星球推演：树林不进精细水面
             woodMask.append(svg('path', { d: [...site.farmland.map((field: { points: CityMapPt[] }) => localPath(field.points) + 'Z'),
-                    ...site.lakes.flatMap((lake: any) => lake.patches.map((points: any) => localPath(points) + 'Z')),
+                    ...site.lakes.flatMap((lake: { patches: CityMapPt[][] }) => lake.patches.map((points: CityMapPt[]) => localPath(points) + 'Z')),
                     ...site.channels.map((channel: any) => ribbon(channel, 1, .02))].join(' '), fill: '#000' }));
-            const occupied = [...cityPlan.buildings.map((building: any) => building.plotPoints || building.points),
-                ...cityPlan.countryside.map((home: any) => home.yard), ...cityPlan.plazas.map((plaza: any) => plaza.points),
-                ...cityPlan.landmarks.map((landmark: any) => landmark.points)];
+            const occupied = [...cityPlan.buildings.map((building: { plotPoints?: CityMapPt[]; points: CityMapPt[] }) => building.plotPoints || building.points),
+                ...cityPlan.countryside.map((home: { yard: CityMapPt[] }) => home.yard), ...cityPlan.plazas.map((plaza: { points: CityMapPt[] }) => plaza.points),
+                ...cityPlan.landmarks.map((landmark: { points: CityMapPt[] }) => landmark.points)];
             woodMask.append(svg('path', { class: 'city-occupied-woodland-clearance',
                 d: occupied.map(points => localPath(points) + 'Z').join(' '), fill: '#000' }));
             const roadClearance = svg('g', { transform: `scale(${1 / metric.column} ${1 / metric.row})`, fill: 'none',
                 stroke: '#000', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' });
-            for (const road of [...recipe.transport.corridors, ...site.ruralRoads, ...cityPlan.streets, ...cityPlan.countryLanes.map((points: any) => ({ kind: 'local', points }))]
+            for (const road of [...recipe.transport.corridors, ...site.ruralRoads, ...cityPlan.streets, ...cityPlan.countryLanes.map((points: CityMapPt[]) => ({ kind: 'local', points }))]
                 .filter(road => ['road', 'rail', 'arterial', 'collector', 'local'].includes(road.kind)))
-                roadClearance.append(svg('path', { d: path(road.points.map((p: any) => ({ column: (p.column - recipe.location.column) * metric.column, row: (p.row - recipe.location.row) * metric.row }))),
+                roadClearance.append(svg('path', { d: path(road.points.map((p: CityMapPt) => ({ column: (p.column - recipe.location.column) * metric.column, row: (p.row - recipe.location.row) * metric.row }))),
                     'stroke-width': WorldAtlasCitySite.woodlandRoadClearance(recipe, road) * 2 }));
             woodMask.append(roadClearance);
             definitions.append(woodMask);
             const woods = svg('g', { class: 'city-local-woodland', mask: 'url(#city-woodland-clearance)' });
-            woods.append(svg('path', { d: (site.woodland || []).map((points: any) => localPath(points) + 'Z').join(' '), fill: palette.woodland, opacity: .72 }));
+            woods.append(svg('path', { d: (site.woodland || []).map((points: CityMapPt[]) => localPath(points) + 'Z').join(' '), fill: palette.woodland, opacity: .72 }));
             const crowns = cityPlan.trees.map((tree: any, index: number) => {
                 const rx = tree.radiusMetres / 1000 / metric.column, ry = tree.radiusMetres / 1000 / metric.row, p = tree.point;
                 return Array.from({ length: 12 }, (_, i) => {
@@ -438,17 +438,17 @@ interface CityMapCreateOptions {
                     return { column: p.column + Math.cos(angle) * rx * radius, row: p.row + Math.sin(angle) * ry * radius };
                 });
             });
-            woods.append(svg('path', { d: crowns.map((points: any) => localPath(points) + 'Z').join(' '), class: 'city-tree-shadows', fill: palette.treeShadow, opacity: .13,
+            woods.append(svg('path', { d: crowns.map((points: CityMapPt[]) => localPath(points) + 'Z').join(' '), class: 'city-tree-shadows', fill: palette.treeShadow, opacity: .13,
                 transform: `translate(${.002 / metric.column} ${.003 / metric.row})` }));
             for (const [index, fill] of palette.trees.entries())
                 woods.append(svg('path', {
-                    d: crowns.filter((_: any, i: number) => i % 3 === index).map((points: any) => localPath(points) + 'Z').join(' '), class: 'city-tree-canopies', fill,
+                    d: crowns.filter((_: unknown, i: number) => i % 3 === index).map((points: CityMapPt[]) => localPath(points) + 'Z').join(' '), class: 'city-tree-canopies', fill,
                     stroke: palette.treeShadow, 'stroke-opacity': .28, 'stroke-width': .00035 / ((metric.row + metric.column) / 2), opacity: .9,
-                    'data-tree-count': crowns.filter((_: any, i: number) => i % 3 === index).length
+                    'data-tree-count': crowns.filter((_: unknown, i: number) => i % 3 === index).length
                 }));
-            woods.append(svg('path', { d: crowns.map((points: any) => localPath(points.slice(6, 11))).join(' '), class: 'city-tree-highlights',
+            woods.append(svg('path', { d: crowns.map((points: CityMapPt[]) => localPath(points.slice(6, 11))).join(' '), class: 'city-tree-highlights',
                 fill: 'none', stroke: palette.treeHighlight, 'stroke-width': .0007 / ((metric.row + metric.column) / 2), opacity: .58, 'stroke-linecap': 'round' }));
-            const rockPath = (site.rocks || []).map((p: any) => localPath([{ column: p.column - .015 / metric.column, row: p.row },
+            const rockPath = (site.rocks || []).map((p: { column: number; row: number }) => localPath([{ column: p.column - .015 / metric.column, row: p.row },
                 { column: p.column, row: p.row - .01 / metric.row }, { column: p.column + .018 / metric.column, row: p.row + .007 / metric.row }])).join(' ');
             woods.append(svg('path', { d: rockPath, class: 'city-local-rocks', fill: 'none', stroke: palette.rock, 'stroke-width': .6, 'vector-effect': 'non-scaling-stroke' }));
             group.append(woods, contours);
@@ -472,7 +472,7 @@ interface CityMapCreateOptions {
                             }
                         }
                     }
-                const riverWater = site.channels.map((channel: any) => ribbon(channel, 1)).concat(pools).join(' '), widths = site.channels.flatMap((channel: any) => channel.points.map((p: any) => p.widthMetres)), bankOutline = svg('mask', { id: 'city-river-outer-banks', maskUnits: 'userSpaceOnUse',
+                const riverWater = site.channels.map((channel: any) => ribbon(channel, 1)).concat(pools).join(' '), widths = site.channels.flatMap((channel: { points: { widthMetres: number }[] }) => channel.points.map(p => p.widthMetres)), bankOutline = svg('mask', { id: 'city-river-outer-banks', maskUnits: 'userSpaceOnUse',
                     x: b.west - recipe.location.column, y: b.north - recipe.location.row, width: b.east - b.west, height: b.south - b.north, 'mask-type': 'luminance' });
                 bankOutline.append(svg('path', { d: sitePath(site.dryArea), fill: '#fff' }));
                 bankOutline.append(svg('path', { d: riverWater, fill: '#000', 'fill-rule': 'nonzero' }));
@@ -492,7 +492,7 @@ interface CityMapCreateOptions {
             group.append(water);
             const lakes = svg('g', { class: 'city-local-lakes', 'data-lake-count': site.lakes.length });
             for (const lake of site.lakes)
-                lakes.append(svg('path', { d: lake.patches.map((p: any) => localPath(p) + 'Z').join(' '), fill: palette.water,
+                lakes.append(svg('path', { d: lake.patches.map((p: CityMapPt[]) => localPath(p) + 'Z').join(' '), fill: palette.water,
                     'data-water-level-m': lake.waterLevelMetres, 'data-area-km2': lake.areaKm2 }));
             group.append(lakes);
             const roadWidth = recipe.urban.streetWidthsMetres.arterial / 1000;
@@ -515,7 +515,7 @@ interface CityMapCreateOptions {
                 if (u < 0 || u > 1 || v < 0 || v > 1)
                     return false;
                 return WorldAtlasCitySite.isDry(field, point) && !site.channels.some((channel: any) => { const near = window.WorldAtlasCitySite.distanceToChannel(point, channel, metric); return near.distance < near.widthMetres / 2000 + .004; })
-                    || site.bridges.some((bridge: any) => nearLine(point, bridge.points) < .02);
+                    || site.bridges.some((bridge: { points: CityMapPt[] }) => nearLine(point, bridge.points) < .02);
             };
             for (const corridor of [...recipe.transport.corridors, ...site.ruralRoads].filter(c => c.kind === 'road' && !c.fieldTrack)) {
                 let run: CityMapPt[] = [];
@@ -731,7 +731,7 @@ interface CityMapCreateOptions {
                 const points = band(a, z, .0016);
                 return dryArea(points) && !blocked(points, false, landing) && WorldAtlasCities.streetSegmentGrade(a, z, recipe) <= .12;
             };
-            const line = (parent: any, points: CityMapPt[], color: string, width: number, extra: any = {}): void => parent.append(svg('path', { d: path(points), fill: 'none', stroke: color, 'stroke-width': width, ...extra }));
+            const line = (parent: Element, points: CityMapPt[], color: string, width: number, extra: Record<string, string | number> = {}): void => parent.append(svg('path', { d: path(points), fill: 'none', stroke: color, 'stroke-width': width, ...extra }));
             const bank = (x: number): number | null => {
                 let low = -.25 * harbor.berthLayout.scale, high = harbor.kind === 'river' ? harbor.channelWidthMetres / 2000 : .40 * harbor.berthLayout.scale;
                 if (!dry(at(x, low)) || !wet(at(x, high)))
@@ -903,7 +903,7 @@ interface CityMapCreateOptions {
                 for (const side of [-1, 1]) {
                     if (random(i * 19 + side + 340) < .32)
                         continue;
-                    const boatLength = Math.min(length * .60, small ? .008 + random(i * 17 + side + 341) * .009 : modern ? .022 + random(i * 17 + side + 341) * .038 : .014 + random(i * 17 + side + 341) * .023), boatWidth = boatLength * (.18 + random(i * 13 + side + 342) * .055), bx = side * (half + boatWidth * .60 + .0012), by = length * (.45 + random(i * 23 + side + 343) * .25), heading = (random(i * 11 + side + 344) - .5) * .13, cos = Math.cos(heading), sin = Math.sin(heading), boatAt = (u: number, v: number): CityMapPt => dockAt(bx + u * cos - v * sin, by + u * sin + v * cos), outline = [[0, -.5], [.30, -.43], [.48, -.24], [.50, .10], [.43, .40], [.22, .48], [-.22, .48], [-.43, .40], [-.50, .10], [-.48, -.24], [-.30, -.43]].map(([u, v]: any) => boatAt(u * boatWidth, v * boatLength));
+                    const boatLength = Math.min(length * .60, small ? .008 + random(i * 17 + side + 341) * .009 : modern ? .022 + random(i * 17 + side + 341) * .038 : .014 + random(i * 17 + side + 341) * .023), boatWidth = boatLength * (.18 + random(i * 13 + side + 342) * .055), bx = side * (half + boatWidth * .60 + .0012), by = length * (.45 + random(i * 23 + side + 343) * .25), heading = (random(i * 11 + side + 344) - .5) * .13, cos = Math.cos(heading), sin = Math.sin(heading), boatAt = (u: number, v: number): CityMapPt => dockAt(bx + u * cos - v * sin, by + u * sin + v * cos), outline = [[0, -.5], [.30, -.43], [.48, -.24], [.50, .10], [.43, .40], [.22, .48], [-.22, .48], [-.43, .40], [-.50, .10], [-.48, -.24], [-.30, -.43]].map(([u, v]) => boatAt(u * boatWidth, v * boatLength));
                     if (!safeArea(outline, wet) || blocked(outline, false) || berths.some(berth => overlap(outline, berth.pier)))
                         continue;
                     const ship = svg('g', { class: 'city-moored-craft' });

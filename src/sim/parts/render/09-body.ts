@@ -5,9 +5,12 @@
                         const o = py * w + px, a = o * 4 + 3;
                         if (!surfaceRen[a])
                             continue;
-                        const gx = (cs[o + 1] - cs[o - 1]) * .5, gy = (cs[o + w] - cs[o - w]) * .5, gm = Math.hypot(gx, gy);
                         const cross = cs[o + 1] <= 0 || cs[o - 1] <= 0 || cs[o + w] <= 0 || cs[o - w] <= 0 || cs[o + w + 1] <= 0 || cs[o - w - 1] <= 0;
-                        let coverage = cross && gm > 1e-6 ? Math.max(0, Math.min(1, cs[o] / gm - .3)) : 1;
+                        let coverage = 1;
+                        if (cross) {
+                            const gx = (cs[o + 1] - cs[o - 1]) * .5, gy = (cs[o + w] - cs[o - w]) * .5, gm = Math.hypot(gx, gy);
+                            if (gm > 1e-6) coverage = Math.max(0, Math.min(1, cs[o] / gm - .3));
+                        }
                         if (aux.lakes !== false && (lb[o + 1] > .5 || lb[o - 1] > .5 || lb[o + w] > .5 || lb[o - w] > .5)) {
                             const lx = (lb[o + 1] - lb[o - 1]) * .5, ly = (lb[o + w] - lb[o - w]) * .5, lm = Math.hypot(lx, ly);
                             if (lm > 1e-6)
@@ -268,7 +271,7 @@
             }
             if (!pad) {
                 if (surfaceRen)
-                    (outRen as any).surfaceMask = surfaceRen;
+                    outRen.surfaceMask = surfaceRen;
                 // @ts-ignore 段内 return 在拼装后回到函数内，单独成段时是顶层 return
                 return outRen;
             }
@@ -276,8 +279,8 @@
             for (let y = 0; y < req.h; y++) {
                 const from = ((y + pad) * w + pad) * 4, to = from + req.w * 4, at = y * req.w * 4;
                 crop.set(outRen.subarray(from, to), at);
-                if (mask)
-                    mask.set((surfaceRen as any).subarray(from, to), at);
+                if (mask && surfaceRen)
+                    mask.set(surfaceRen.subarray(from, to), at);
             }
             if (mask)
                 crop.surfaceMask = mask;

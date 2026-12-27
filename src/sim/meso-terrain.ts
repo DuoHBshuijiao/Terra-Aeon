@@ -1,6 +1,6 @@
 /* L2 中尺度分水岭侵蚀内核（FastScape 河流水力下切）+ 世界对齐分块 LRU 缓存。
  * 优先调用 Rust WASM meso_* 内核，缺失导出或运行时 trap 时自动降级到等价 JS 实现。 */
-(function (G: { WorldSnapshot?: { markMeso?(owner: object): void }; MesoTerrain?: unknown; console?: Console }) {
+(function (G: { WorldSnapshot?: { markMeso?(owner: object): void }; MesoTerrain?: unknown; console?: Console; MessageChannel?: typeof MessageChannel }) {
     'use strict';
 
     const CHUNK_CELLS = 16;
@@ -9,6 +9,11 @@
     const CORE_SIZE = CHUNK_CELLS * SUB; // 256
     const HALO_SUB = HALO_CELLS * SUB; // 64
     const PAD_SIZE = (CHUNK_CELLS + HALO_CELLS * 2) * SUB; // 384
+    // Neighbouring padded chunks overlap by 128 subcells. Exclude both
+    // outermost rows/columns, whose fixed boundary depends on the chunk.
+    const OVERLAP = 2 * HALO_SUB;
+    const SHARED = OVERLAP - 2;
+    const MAX_PATCHES = 24; // 24 × 126² × 17 bytes, under 6.2 MiB per renderer
     const DELTA_QUANT = 2; // 0.5 m per Int16 step
     const INV_DELTA_QUANT = 0.5;
     const DEFAULT_MAX_CHUNKS = 48;
@@ -35,6 +40,9 @@
         memory: WebAssembly.Memory;
         meso_prepare(w: number, h: number): number;
         meso_buffer(slot: number): number;
+        meso_incision: ((
+            w: number, h: number, kIncision: number, mExp: number, nExp: number, diffCoeff: number, maxDrop: number
+        ) => void) | undefined;
         meso_run(
             w: number,
             h: number,
@@ -107,6 +115,7 @@
     }
 
     interface MesoValleyKit {
+        snapshot?: () => object | null;
         bed?: (gx: number, gy: number, offset?: number[]) => boolean;
         near?: (gx: number, gy: number) => boolean;
         apply?: (gx: number, gy: number, elevation: number) => number;
@@ -122,13 +131,26 @@
     const STRIDE = 5 + 2 * 17;
     interface MesoChunk {
         lines: Float32Array;
-        bins: Map<number, number[]>;
+        beds?: { pages: Uint32Array; heads: Uint32Array; links: Uint32Array };
         cx: number;
         cy: number;
         deltaH: Int16Array;
         order: Uint8Array;
         step: Int16Array;
         channel: Uint8Array;
+    }
+
+    interface MesoInputs {
+        base: Float32Array;
+        initial: Float32Array;
+        runoff: Float32Array;
+        sink: Uint8Array;
+        discharge: Float32Array;
+    }
+
+    interface InputPatchLocation {
+        key: number;
+        start: number;
     }
 
     interface MesoCache {
@@ -147,7 +169,13 @@
         readonly erodeOpts: Required<MesoErodeOptions>;
         readonly baseElevAt: ((gx: number, gy: number) => number) | null;
         recent?: MesoChunk;
+        // One scratch pad per renderer. A synchronous export may take the pad
+        // between slices, invalidating only the interrupted, unpublished chunk.
+        padVersion: number;
+        slice?: { owner: object; deadline: number; neighbour?: MesoChunk | undefined; swapped?: boolean } | undefined;
         readonly chunks: Map<number, MesoChunk>;
+        readonly patches: Map<number, MesoInputs>;
+        readonly sparePatches: MesoInputs[];
         // Reusable padded scratch buffers to avoid per-chunk allocation churn
         readonly padBaseElev: Float32Array;
         readonly padInitElev: Float32Array;
@@ -164,6 +192,13 @@
     }
 
     interface MesoTerrainApi {
+        enableParallel: typeof enableParallel;
+        serveChunks: typeof serveChunks;
+        takeParallelStats: typeof takeParallelStats;
+        stopParallel(): void;
+        waitingForChunk(owner: object): boolean;
+        offerRegions(owner: object): void;
+        cancelWait(owner: object): void;
         readonly CHUNK_CELLS: number;
         readonly HALO_CELLS: number;
         readonly SUB: number;
@@ -188,6 +223,8 @@
         ): MesoCache;
         extractChannels: typeof extractChannels;
         streamMask: typeof streamMask;
+        sampleSlice: typeof sampleSlice;
+        prepareStreams: typeof prepareStreams;
         sampleMeso(cache: MesoCache, gx: number, gy: number, out?: MesoSample): MesoSample;
     }
 
@@ -205,6 +242,7 @@
         const meso_prepare = exp['meso_prepare'];
         const meso_buffer = exp['meso_buffer'];
         const meso_run = exp['meso_run'];
+        const incision = exp['meso_incision'];
         if (
             !(memory instanceof WebAssembly.Memory) ||
             typeof meso_prepare !== 'function' ||
@@ -217,6 +255,7 @@
             memory,
             meso_prepare: meso_prepare as (w: number, h: number) => number,
             meso_buffer: meso_buffer as (slot: number) => number,
+            meso_incision: typeof incision === 'function' ? incision as MesoErodeWasmExports['meso_incision'] : undefined,
             meso_run: meso_run as (
                 w: number,
                 h: number,
@@ -552,26 +591,50 @@
         options?: MesoErodeOptions,
         settle?: (z: Float32Array) => void
     ): MesoErodeResult {
+        const steps = erosionSteps(elev, runoff, sinkMask, w, h, options, settle);
+        let result = steps.next();
+        while (!result.done) result = steps.next();
+        return result.value;
+    }
+
+    function* erosionSteps(
+        elev: Float32Array,
+        runoff: Float32Array,
+        sinkMask: Uint8Array,
+        w: number,
+        h: number,
+        options?: MesoErodeOptions,
+        settle?: (z: Float32Array) => void
+    ): Generator<void, MesoErodeResult> {
         const opts = resolveErodeOptions(options);
         let z = elev;
         for (let i = 0; i < opts.iterations; i++) {
             z = erodePass(z, runoff, sinkMask, w, h, { ...opts, iterations: 1 }).outElev;
             if (opts.maxDrop > 0)
                 for (let p = 0; p < z.length; p++) z[p] = Math.max(z[p], sanitizeF32(elev[p]) - opts.maxDrop);
+            // Only JS-owned copies survive a yield, never a WASM memory view.
+            yield;
         }
         if (opts.iterations) settle?.(z);
         return erodePass(z, runoff, sinkMask, w, h, { ...opts, iterations: 0 });
     }
 
     function erodePass(
+        elev: Float32Array, runoff: Float32Array, sinkMask: Uint8Array, w: number, h: number,
+        options: Required<MesoErodeOptions> & { iterations: 0 }
+    ): MesoErodeResult;
+    function erodePass(
+        elev: Float32Array, runoff: Float32Array, sinkMask: Uint8Array, w: number, h: number,
+        options: Required<MesoErodeOptions> & { iterations: 1 }
+    ): Pick<MesoErodeResult, 'outElev'>;
+    function erodePass(
         elev: Float32Array,
         runoff: Float32Array,
         sinkMask: Uint8Array,
         w: number,
         h: number,
-        options?: MesoErodeOptions
-    ): MesoErodeResult {
-        const opts = resolveErodeOptions(options);
+        opts: Required<MesoErodeOptions>
+    ): MesoErodeResult | Pick<MesoErodeResult, 'outElev'> {
         const cells = w * h;
         if (w <= 0 || h <= 0 || cells <= 0 || elev.length < cells) {
             return {
@@ -602,26 +665,19 @@
                     new Float32Array(inBuf, pRunoff, cells).set(runoff.subarray(0, cells));
                     new Uint8Array(inBuf, pSink, cells).set(sinkMask.subarray(0, cells));
 
-                    wasm.meso_run(
-                        w,
-                        h,
-                        opts.iterations,
-                        opts.kIncision,
-                        opts.mExp,
-                        opts.nExp,
-                        opts.diffCoeff,
-                        opts.maxDrop
-                    );
+                    const { iterations, kIncision, mExp, nExp, diffCoeff, maxDrop } = opts;
+                    if (iterations === 1 && wasm.meso_incision)
+                        wasm.meso_incision(w, h, kIncision, mExp, nExp, diffCoeff, maxDrop);
+                    else wasm.meso_run(w, h, iterations, kIncision, mExp, nExp, diffCoeff, maxDrop);
 
                     // Re-read memory.buffer after meso_run in case WASM memory grew.
                     const outBuf = wasm.memory.buffer;
                     const pOutElev = wasm.meso_buffer(MesoErodeBuffer.OutElev);
+                    const outElev = new Float32Array(outBuf, pOutElev, cells).slice();
+                    if (iterations === 1) return { outElev };
                     const pOutOrder = wasm.meso_buffer(MesoErodeBuffer.OutOrder);
                     const receiver = new Int32Array(outBuf, pReceiver, cells).slice();
-                    const outElev = new Float32Array(cells);
-                    const outOrder = new Uint8Array(cells);
-                    outElev.set(new Float32Array(outBuf, pOutElev, cells));
-                    outOrder.set(new Uint8Array(outBuf, pOutOrder, cells));
+                    const outOrder = new Uint8Array(outBuf, pOutOrder, cells).slice();
                     return { outElev, outOrder, receiver };
                 }
             } catch {
@@ -636,6 +692,7 @@
     // ---- World-aligned Meso-Chunk LRU Cache ----
 
     function wrapCoord(v: number, period: number): number {
+        if (v >= 0 && v < period) return v;
         const r = v % period;
         return r < 0 ? r + period : r;
     }
@@ -644,17 +701,9 @@
         return y < 0 ? 0 : y > h - 1e-6 ? h - 1e-6 : y;
     }
 
-    function sampleGridBilinear(field: ArrayLike<number>, W: number, H: number, gx: number, gy: number): number {
-        const x = wrapCoord(gx - 0.5, W);
-        const y = Math.max(0, Math.min(H - 1, gy - 0.5));
-        const x0 = Math.floor(x);
-        const y0 = Math.floor(y);
-        const x1 = x0 + 1 >= W ? 0 : x0 + 1;
-        const y1 = y0 + 1 >= H ? H - 1 : y0 + 1;
-        const fx = x - x0;
-        const fy = y - y0;
-        const r0 = y0 * W;
-        const r1 = y1 * W;
+    function sampleGridBilinear(
+        field: ArrayLike<number>, x0: number, x1: number, r0: number, r1: number, fx: number, fy: number
+    ): number {
         const v00 = field[r0 + x0] ?? 0;
         const v10 = field[r0 + x1] ?? 0;
         const v01 = field[r1 + x0] ?? 0;
@@ -670,7 +719,23 @@
         return ((h ^ (h >>> 16)) >>> 0) * (1 / 4294967296);
     }
 
-    // Smooth value noise periodic in X with period = W (exact longitude wrap).
+    // The two unit-frequency offsets in buildChunk use the same horizontal
+    // samples for SUB consecutive rows. Keep the exact lattice interpolation
+    // order of periodicNoise2, including the wrapped final column.
+    function warpRow(columns: Float64Array, width: number, y: number, seed: number, out: Float64Array): void {
+        let last = -1, left = 0, right = 0;
+        for (let i = 0; i < columns.length; i++) {
+            const x = columns[i], ix = Math.floor(x);
+            if (ix !== last) {
+                left = hash2i(ix, y, seed);
+                right = hash2i(ix + 1 === width ? 0 : ix + 1, y, seed);
+                last = ix;
+            }
+            const f = x - ix;
+            out[i] = left + (right - left) * (f * f * (3 - 2 * f));
+        }
+    }
+
     function periodicNoise2(gx: number, gy: number, freq: number, W: number, seed: number): number {
         const periodX = Math.max(1, Math.round(W * freq));
         const sx = wrapCoord(gx * freq, periodX);
@@ -702,20 +767,18 @@
         return Math.max(Math.min(b, c), Math.min(Math.max(b, c), z));
     }
 
-    function baseCubic(world: MesoWorldInput, gx: number, gy: number): number {
+    // A subcell row shares four source rows with the next samples in the same grid cell.
+    // Keep the horizontal results in double precision before applying the original vertical cubic.
+    function baseRows(world: MesoWorldInput, columns: Float64Array, y: number, out: Float64Array): void {
         const { W, H, elev } = world;
-        const x = Math.floor(gx - 0.5),
-            y = Math.floor(gy - 0.5);
-        const u = gx - 0.5 - x;
-        const a = wrapCoord(x - 1, W),
-            b = wrapCoord(x, W),
-            c = wrapCoord(x + 1, W),
-            d = wrapCoord(x + 2, W);
-        function row(j: number): number {
-            const i = W * Math.max(0, Math.min(H - 1, j));
-            return cubic(elev[i + a], elev[i + b], elev[i + c], elev[i + d], u);
+        for (let sx = 0; sx < PAD_SIZE; sx++) {
+            const gx = columns[sx], x = Math.floor(gx - 0.5), u = gx - 0.5 - x;
+            const a = wrapCoord(x - 1, W), b = wrapCoord(x, W), c = wrapCoord(x + 1, W), d = wrapCoord(x + 2, W);
+            for (let j = 0; j < 4; j++) {
+                const i = W * Math.max(0, Math.min(H - 1, y - 1 + j));
+                out[sx * 4 + j] = cubic(elev[i + a], elev[i + b], elev[i + c], elev[i + d], u);
+            }
         }
-        return cubic(row(y - 1), row(y), row(y + 1), row(y + 2), gy - 0.5 - y);
     }
 
     // Intersect Hydro's centre-to-centre edges with the padded domain. Discharge
@@ -836,6 +899,9 @@
         discharge: Float32Array,
         ports: Float32Array
     ) {
+        // D8 links in the same row share their physical distances. Keep
+        // Math.hypot and the original units, including for non-D8 test inputs.
+        const diagonal = Float64Array.from(rowCos, (cos) => cellKm * Math.hypot(cos, 1));
         const n = z.length,
             area = new Float32Array(n),
             length = new Float32Array(n);
@@ -874,28 +940,28 @@
             const i = queue[k],
                 j = receiver[i];
             if (j < 0) continue;
-            const cos = rowCos[Math.floor(i / w)],
+            const row = Math.floor(i / w), cos = rowCos[row],
                 dy = Math.round((j - i) / w),
                 dx = j - i - dy * w;
-            const distance = cellKm * Math.hypot(dx * cos, dy);
+            const distance = Math.abs(dx) === 1 && Math.abs(dy) === 1 ? diagonal[row]
+                : cellKm * Math.hypot(dx * cos, dy);
             area[i] += cellKm * cellKm * cos;
             length[i] += distance;
             const q = (discharge[i] = Math.max(discharge[i], ports[i]));
-            const width = area[i] / length[i];
-            const offset = dx * w - dy;
-            const banks = i % w >= 2 && i % w < w - 2 && i >= 2 * w && i < n - 2 * w;
-            const depth = banks ? Math.min(z[i + 2 * offset], z[i - 2 * offset]) - z[i] : 0;
-            const convergence = width / ((cellKm * cellKm * cos) / distance);
-            const valley = depth > Math.max(0.6, cellKm) && convergence > 2.2;
-            const source =
-                !strahler[i] &&
-                area[i] >= 55 &&
-                q >= 0.4 &&
-                width >= 3 &&
-                (valley || convergence > 6) &&
-                supportedReach(i);
-            const crossing = ports[i] > 0 && depth > 0 && (convergence > 2 || supportedReach(i));
-            if (source || crossing || strahler[i]) {
+            // Only a candidate headwater or a boundary port needs a bank test.
+            let accepted = strahler[i] !== 0;
+            if (!accepted && ((area[i] >= 55 && q >= 0.4) || ports[i] > 0)) {
+                const width = area[i] / length[i];
+                const offset = dx * w - dy;
+                const banks = i % w >= 2 && i % w < w - 2 && i >= 2 * w && i < n - 2 * w;
+                const depth = banks ? Math.min(z[i + 2 * offset], z[i - 2 * offset]) - z[i] : 0;
+                const convergence = width / ((cellKm * cellKm * cos) / distance);
+                const valley = depth > Math.max(0.6, cellKm) && convergence > 2.2;
+                accepted = (area[i] >= 55 && q >= 0.4 && width >= 3 &&
+                    (valley || convergence > 6) && supportedReach(i)) ||
+                    (ports[i] > 0 && depth > 0 && (convergence > 2 || supportedReach(i)));
+            }
+            if (accepted) {
                 if (!strahler[i]) strahler[i] = 1;
                 else if (ties[i]) strahler[i]++;
                 const rank = Math.min(255, Math.round(38 + 22 * Math.log2(1 + q / 0.4) + 9 * (strahler[i] - 1)));
@@ -958,7 +1024,10 @@
             seed,
             erodeOpts: resolveErodeOptions(options),
             baseElevAt: options && typeof options.baseElevAt === 'function' ? options.baseElevAt : null,
+            padVersion: 0,
             chunks: new Map<number, MesoChunk>(),
+            patches: new Map<number, MesoInputs>(),
+            sparePatches: [],
             padBaseElev: new Float32Array(padCells),
             padInitElev: new Float32Array(padCells),
             padRunoff: new Float32Array(padCells),
@@ -995,7 +1064,83 @@
         }
     }
 
-    function buildChunk(cache: MesoCache, cx: number, cy: number): MesoChunk {
+    function copyInputs(src: MesoInputs, from: number, dst: MesoInputs, to: number): void {
+        for (let i = 0; i < SHARED; i++) {
+            dst.base[to + i] = src.base[from + i];
+            dst.initial[to + i] = src.initial[from + i];
+            dst.runoff[to + i] = src.runoff[from + i];
+            dst.sink[to + i] = src.sink[from + i];
+            dst.discharge[to + i] = src.discharge[from + i];
+        }
+    }
+
+    // Edge patches have one other possible consumer, corners have three.
+    // Once they are resident the buffer is more useful on the frontier.
+    function needsPatch(cache: MesoCache, cx: number, cy: number, dx: number, dy: number): boolean {
+        const { chunks, chunksX, chunksY } = cache;
+        const nx = wrapCoord(cx + dx, chunksX), ny = cy + dy;
+        if (dx && !chunks.has(cy * chunksX + nx)) return true;
+        if (!dy || ny < 0 || ny >= chunksY) return false;
+        return !chunks.has(ny * chunksX + cx) || (!!dx && !chunks.has(ny * chunksX + nx));
+    }
+
+    // The padded domain consists of 3 × 3 patches. Only the outside eight
+    // can recur. Keys use un-clamped latitude and periodic longitude; a
+    // partial final chunk must never alias an unaligned first chunk.
+    function sharedInputs(
+        cache: MesoCache, x0: number, y0: number, pad: MesoInputs
+    ): { skip: Uint8Array; missing: InputPatchLocation[] } {
+        const { patches, W } = cache;
+        const skip = new Uint8Array(PAD_SIZE * 3);
+        const missing: InputPatchLocation[] = [];
+        for (let py = 0; py < 3; py++) {
+            for (let px = 0; px < 3; px++) {
+                if (px === 1 && py === 1) continue;
+                const x = wrapCoord(x0 + px * OVERLAP / SUB, W);
+                const key = (y0 + py * OVERLAP / SUB) * W + x;
+                const y = py * OVERLAP + 1;
+                const start = y * PAD_SIZE + px * OVERLAP + 1;
+                const patch = patches.get(key);
+                const retain = needsPatch(cache, x0 / CHUNK_CELLS, y0 / CHUNK_CELLS, px - 1, py - 1);
+                if (!patch) {
+                    if (retain) missing.push({ key, start });
+                    continue;
+                }
+                patches.delete(key);
+                if (retain) patches.set(key, patch);
+                else cache.sparePatches.push(patch);
+                for (let j = 0; j < SHARED; j++) {
+                    copyInputs(patch, j * SHARED, pad, start + j * PAD_SIZE);
+                    skip[(y + j) * 3 + px] = 1;
+                }
+            }
+        }
+        return { skip, missing };
+    }
+
+    function rememberInputs(cache: MesoCache, pad: MesoInputs, missing: InputPatchLocation[]): void {
+        const { patches } = cache;
+        const n = SHARED * SHARED;
+        for (const { key, start } of missing) {
+            if (patches.has(key)) continue;
+            let patch = cache.sparePatches.pop();
+            if (patches.size >= MAX_PATCHES) {
+                const oldest = patches.keys().next();
+                if (!oldest.done) {
+                    patch = patches.get(oldest.value);
+                    patches.delete(oldest.value);
+                }
+            }
+            patch ??= {
+                base: new Float32Array(n), initial: new Float32Array(n), runoff: new Float32Array(n),
+                sink: new Uint8Array(n), discharge: new Float32Array(n)
+            };
+            for (let j = 0; j < SHARED; j++) copyInputs(pad, start + j * PAD_SIZE, patch, j * SHARED);
+            patches.set(key, patch);
+        }
+    }
+
+    function* buildChunk(cache: MesoCache, cx: number, cy: number): Generator<void, ChunkResult> {
         const { W, H, world, geomorphPack, valleyKit, seed, baseElevAt } = cache;
         const { padBaseElev, padInitElev, padRunoff, padSinkMask, padValleyNear } = cache;
         const x0 = cx * CHUNK_CELLS;
@@ -1033,21 +1178,52 @@
         const rowCos = new Float32Array(PAD_SIZE);
         const cellKm = (world.cellKm || 36) / SUB;
         const discharge = new Float32Array(PAD_SIZE * PAD_SIZE);
+        const pad = { base: padBaseElev, initial: padInitElev, runoff: padRunoff, sink: padSinkMask, discharge };
+        const { skip, missing } = sharedInputs(cache, x0, y0, pad);
         const ports = new Float32Array(discharge.length);
-        for (let sy = 0; sy < PAD_SIZE; sy++) {
+        const columns = new Float64Array(PAD_SIZE);
+        for (let sx = 0; sx < PAD_SIZE; sx++) columns[sx] = wrapCoord(x0 - HALO_CELLS + (sx + 0.5) / SUB, W);
+        const horizontal = new Float64Array(PAD_SIZE * 4);
+        let baseY = -2, warpY = -2;
+        const warpXRows = [new Float64Array(PAD_SIZE), new Float64Array(PAD_SIZE)];
+        const warpYRows = [new Float64Array(PAD_SIZE), new Float64Array(PAD_SIZE)];
+        // Keep the arithmetic-heavy inner loop outside the generator.
+        const fillRow = (sy: number): void => {
             const wy = (sy / SUB) | 0;
             const gy = clampY(y0 - HALO_CELLS + (sy + 0.5) / SUB, H);
             rowCos[sy] = Math.max(0.15, Math.cos(Math.PI * (0.5 - gy / H)));
+            const iyWarp = Math.floor(gy), fWarp = gy - iyWarp, uyWarp = fWarp * fWarp * (3 - 2 * fWarp);
+            if (warpY !== iyWarp) {
+                for (let j = warpY + 1 === iyWarp ? 1 : 0; j <= 1; j++) {
+                    const y = iyWarp + j;
+                    warpRow(columns, W, y, seed ^ 812, warpXRows[y & 1]);
+                    warpRow(columns, W, y, seed ^ 1901, warpYRows[y & 1]);
+                }
+                warpY = iyWarp;
+            }
+            const tx0 = warpXRows[iyWarp & 1], tx1 = warpXRows[1 - (iyWarp & 1)];
+            const ty0 = warpYRows[iyWarp & 1], ty1 = warpYRows[1 - (iyWarp & 1)];
             const row = sy * PAD_SIZE;
             const borderY = sy === 0 || sy + 1 === PAD_SIZE;
             const nearRow = wy * padWorldSpan;
+            const by = Math.floor(gy - 0.5), t = gy - 0.5 - by;
+            if (!baseElevAt && by !== baseY) {
+                baseRows(world, columns, by, horizontal);
+                baseY = by;
+            }
+            const y = Math.max(0, Math.min(H - 1, gy - 0.5)), iy = Math.floor(y), fy = y - iy;
+            const r0 = iy * W, r1 = Math.min(iy + 1, H - 1) * W;
 
             for (let sx = 0; sx < PAD_SIZE; sx++) {
+                if (sx % OVERLAP === 1 && skip[sy * 3 + Math.floor(sx / OVERLAP)]) {
+                    sx += SHARED - 1;
+                    continue;
+                }
                 const i = row + sx;
                 const wx = (sx / SUB) | 0;
-                const gx = wrapCoord(x0 - HALO_CELLS + (sx + 0.5) / SUB, W);
-
-                const rawBase = baseElevAt ? baseElevAt(gx, gy) : baseCubic(world, gx, gy);
+                const gx = columns[sx], h = sx * 4;
+                const rawBase = baseElevAt ? baseElevAt(gx, gy) :
+                    cubic(horizontal[h], horizontal[h + 1], horizontal[h + 2], horizontal[h + 3], t);
                 const cell = Math.floor(gy) * W + Math.floor(gx);
                 const lake = world.lake?.[cell];
                 let baseE = Number.isFinite(rawBase) ? rawBase : 0;
@@ -1071,34 +1247,37 @@
                     continue;
                 }
 
+                // All geomorph fields are sampled at the same subcell centre.
+                const x = wrapCoord(gx - 0.5, W), left = Math.floor(x), fx = x - left;
+                const right = left + 1 >= W ? 0 : left + 1;
                 const tect = tectField
-                    ? Math.max(0, Math.min(1, sampleGridBilinear(tectField, W, H, gx, gy) * tectScale))
+                    ? Math.max(0, Math.min(1, sampleGridBilinear(tectField, left, right, r0, r1, fx, fy) * tectScale))
                     : 0.5;
                 const locRun = runoffField
-                    ? Math.max(0, sampleGridBilinear(runoffField, W, H, gx, gy) * runoffScale)
+                    ? Math.max(0, sampleGridBilinear(runoffField, left, right, r0, r1, fx, fy) * runoffScale)
                     : 1.0;
-                const oroRaw = oroField ? sampleGridBilinear(oroField, W, H, gx, gy) * oroScale : 0.0;
+                const oroRaw = oroField ? sampleGridBilinear(oroField, left, right, r0, r1, fx, fy) * oroScale : 0.0;
                 const oro = Math.max(-0.5, Math.min(2, oroRaw));
                 const aggr = aggrField
-                    ? Math.max(0, Math.min(1, sampleGridBilinear(aggrField, W, H, gx, gy) * aggrScale))
+                    ? Math.max(0, Math.min(1, sampleGridBilinear(aggrField, left, right, r0, r1, fx, fy) * aggrScale))
                     : 0.0;
-                const fan = fanField ? Math.max(0, Math.min(1, sampleGridBilinear(fanField, W, H, gx, gy))) : 0.0;
+                const fan = fanField ? Math.max(0, Math.min(1, sampleGridBilinear(fanField, left, right, r0, r1, fx, fy))) : 0.0;
 
                 // Deterministic periodic micro-seed to break grid symmetry and seed realistic dendritic/trellis valleys.
-                const nx = gx + 0.22 * periodicNoise2(gx, gy, 1, W, seed ^ 812);
-                const ny = gy + 0.22 * periodicNoise2(gx, gy, 1, W, seed ^ 1901);
+                const nx = gx + 0.22 * ((tx0[sx] + (tx1[sx] - tx0[sx]) * uyWarp) * 2 - 1);
+                const ny = gy + 0.22 * ((ty0[sx] + (ty1[sx] - ty0[sx]) * uyWarp) * 2 - 1);
                 let n1: number;
                 let n2: number;
                 if (strikeField || (strikeCos2Field && strikeSin2Field)) {
                     let cs = 0;
                     let sn = 0;
                     if (strikeField) {
-                        const theta = sampleGridBilinear(strikeField, W, H, gx, gy);
+                        const theta = sampleGridBilinear(strikeField, left, right, r0, r1, fx, fy);
                         cs = Math.cos(theta) * 0.12;
                         sn = Math.sin(theta) * 0.12;
                     } else {
-                        const c2 = sampleGridBilinear(strikeCos2Field!, W, H, gx, gy) * (1 / 127);
-                        const s2 = sampleGridBilinear(strikeSin2Field!, W, H, gx, gy) * (1 / 127);
+                        const c2 = sampleGridBilinear(strikeCos2Field!, left, right, r0, r1, fx, fy) * (1 / 127);
+                        const s2 = sampleGridBilinear(strikeSin2Field!, left, right, r0, r1, fx, fy) * (1 / 127);
                         const conf = Math.min(1, Math.hypot(c2, s2));
                         if (conf > 1e-3) {
                             const theta = 0.5 * Math.atan2(s2, c2);
@@ -1115,7 +1294,7 @@
                     n2 = periodicNoise2(nx, ny, 5, W, seed ^ 0x2c1b3c);
                 }
 
-                const rock = world.erodibility ? sampleGridBilinear(world.erodibility, W, H, gx, gy) : 1;
+                const rock = world.erodibility ? sampleGridBilinear(world.erodibility, left, right, r0, r1, fx, fy) : 1;
                 const mountain = Math.min(1, baseE / 2400);
                 const reliefAmp =
                     (18 + mountain * (240 + 260 * tect + 195 * Math.min(1, Math.max(0, (baseE - 1800) / 2000)))) *
@@ -1133,8 +1312,14 @@
                     locRun * (1 + 0.5 * oro) * (1 + 0.35 * tect) * Math.max(0.15, 1 - 0.55 * aggr - 0.45 * fan);
                 padRunoff[i] = rowCos[sy] * Math.max(0, Math.min(4, effRunoff * rock));
             }
+        };
+        for (let sy = 0; sy < PAD_SIZE; sy++) {
+            fillRow(sy);
+            if ((sy & 63) === 63) yield;
         }
 
+        // Save before distance feathering, upstream inflow and erosion modify these fields.
+        rememberInputs(cache, pad, missing);
         // Three subcell transition around fixed shorelines and channel beds.
         const distance = new Uint8Array(padSinkMask.length).fill(4);
         for (let i = PAD_SIZE + 1; i < distance.length - PAD_SIZE - 1; i++)
@@ -1145,7 +1330,7 @@
             padInitElev[i] = padBaseElev[i] + (padInitElev[i] - padBaseElev[i]) * t * t * (3 - 2 * t);
         }
         boundaryFlow(cache, x0 - HALO_CELLS, y0 - HALO_CELLS, discharge);
-        const { outElev, outOrder, receiver } = runMesoErode(
+        const { outElev, outOrder, receiver } = yield* erosionSteps(
             padInitElev,
             padRunoff,
             padSinkMask,
@@ -1158,6 +1343,7 @@
             (z) => settleLowlands(cache, z)
         );
 
+        yield;
         reconcileFlow(cache, x0 - HALO_CELLS, y0 - HALO_CELLS, receiver, outOrder, outElev, ports);
         const network = extractChannels(outElev, receiver, PAD_SIZE, cellKm, rowCos, discharge, ports);
         const channel = new Uint8Array(CORE_SIZE * CORE_SIZE);
@@ -1186,16 +1372,9 @@
             }
         }
 
-        const chunk: MesoChunk = { cx, cy, deltaH, order, step, channel, lines: new Float32Array(), bins: new Map() };
+        const chunk: MesoChunk = { cx, cy, deltaH, order, step, channel, lines: new Float32Array() };
         const key = cy * cache.chunksX + cx;
-        let saved = cache.layer.blocks[key];
-        if (!saved) {
-            saved = freezeRivers(cache, chunk, receiver, network.channel);
-            cache.layer.blocks[key] = saved;
-            G.WorldSnapshot?.markMeso?.(world.owner ?? world);
-        }
-        restoreRivers(cache, chunk, saved);
-        return chunk;
+        return { chunk, block: cache.layer.blocks[key] ?? freezeRivers(cache, chunk, receiver, network.channel) };
     }
 
     // Split at junctions and faces. A node is the row-major world subcell, including
@@ -1303,6 +1482,12 @@
         // queries and the rasterizer use these same segments even at maximum zoom.
         const lines = chunk.lines = new Float32Array(knots.length / STORED_STRIDE * STRIDE);
         const left = chunk.cx * CORE_SIZE, top = chunk.cy * CORE_SIZE;
+        if (!lines.length) return;
+        // Reserve 8 cells on each side (knots extend at most 4, radius at most 1).
+        // A page covers 8x8 cells. Only occupied pages need per-cell list heads.
+        const pages = new Uint32Array(BED_COLS * BED_COLS);
+        const rects = new Uint16Array(knots.length / STORED_STRIDE * 4);
+        let pageCount = 0, linkCount = 0, cursor = 0;
         const seen = new Set<number>();
         for (let j = 0, src = 0; j < lines.length; j += STRIDE, src += STORED_STRIDE) {
             const id = knots[src];
@@ -1333,14 +1518,57 @@
                 ymin = Math.min(ymin, v); ymax = Math.max(ymax, v);
             }
             const radius = lines[j + 4] / 256;
-            for (let row = Math.floor(ymin - radius); row <= ymax + radius; row++)
-                for (let col = Math.floor(xmin - radius); col <= xmax + radius; col++) {
-                    const key = row * (CORE_SIZE + 16) + col;
-                    const bin = chunk.bins.get(key);
-                    if (bin) bin.push(j);
-                    else chunk.bins.set(key, [j]);
+            const x0 = Math.floor(xmin - radius) + 8, x1 = Math.floor(xmax + radius) + 8;
+            const y0 = Math.floor(ymin - radius) + 8, y1 = Math.floor(ymax + radius) + 8;
+            rects[cursor++] = x0; rects[cursor++] = x1;
+            rects[cursor++] = y0; rects[cursor++] = y1;
+            linkCount += (x1 - x0 + 1) * (y1 - y0 + 1);
+            for (let row = y0 >> 3; row <= (y1 >> 3); row++)
+                for (let col = x0 >> 3; col <= (x1 >> 3); col++) {
+                    const page = row * BED_COLS + col;
+                    if (!pages[page]) pages[page] = 1 + 64 * pageCount++;
                 }
         }
+        const heads = new Uint32Array(1 + pageCount * 64), links = new Uint32Array(2 * linkCount + 2);
+        // Insert in reverse so overlapping tributaries are visited in their original order.
+        let link = 2;
+        for (let i = cursor - 4; i >= 0; i -= 4) {
+            for (let row = rects[i + 2]; row <= rects[i + 3]; row++)
+                for (let col = rects[i]; col <= rects[i + 1]; col++) {
+                    const cell = bedCell(pages, col, row);
+                    links[link] = i / 4 * STRIDE;
+                    links[link + 1] = heads[cell];
+                    heads[cell] = link;
+                    link += 2;
+                }
+        }
+        chunk.beds = { pages, heads, links };
+    }
+
+    const BED_COLS = (CORE_SIZE + 16) / 8;
+    function bedCell(pages: Uint32Array, col: number, row: number): number {
+        const page = pages[(row >> 3) * BED_COLS + (col >> 3)];
+        return page ? page + (row & 7) * 8 + (col & 7) : 0;
+    }
+    function localBedDepth(chunk: MesoChunk, x: number, y: number): number {
+        const beds = chunk.beds;
+        if (!beds) return 0;
+        const col = Math.floor(x) - chunk.cx * CORE_SIZE + 8, row = Math.floor(y) - chunk.cy * CORE_SIZE + 8;
+        let link = beds.heads[bedCell(beds.pages, col, row)];
+        if (!link) return 0;
+        const l = chunk.lines;
+        let depth = 0;
+        for (; link; link = beds.links[link + 1]) {
+            const j = beds.links[link], radius = l[j + 4];
+            for (let k = j + 5; k < j + STRIDE - 2; k += 2) {
+                const dx = l[k + 2] - l[k], dy = l[k + 3] - l[k + 1];
+                const px = x * 256 - l[k], py = y * 256 - l[k + 1];
+                const t = Math.max(0, Math.min(1, (dx * px + dy * py) / (dx * dx + dy * dy || 1)));
+                const f = Math.max(0, 1 - ((px - t * dx) ** 2 + (py - t * dy) ** 2) / (radius * radius));
+                depth = Math.max(depth, f * f * l[j + 3] / 100);
+            }
+        }
+        return depth;
     }
 
     // Evaluate the frozen cross-section once. Overlapping tributaries take the
@@ -1356,25 +1584,463 @@
             const col = wrapCoord(a, cache.chunksX);
             const chunk = getChunk(cache, col, b);
             const u = x + (a < 0 ? cache.totalSubX : a >= cache.chunksX ? -cache.totalSubX : 0);
-            const bin = chunk.bins.get((Math.floor(y) - b * CORE_SIZE) * (CORE_SIZE + 16) + Math.floor(u) - col * CORE_SIZE);
-            if (!bin) continue;
-            const l = chunk.lines;
-            for (const j of bin) {
-                const radius = l[j + 4];
-                for (let k = j + 5; k < j + STRIDE - 2; k += 2) {
-                    const dx = l[k + 2] - l[k], dy = l[k + 3] - l[k + 1];
-                    const px = u * 256 - l[k], py = y * 256 - l[k + 1];
-                    const t = Math.max(0, Math.min(1, (dx * px + dy * py) / (dx * dx + dy * dy || 1)));
-                    const f = Math.max(0, 1 - ((px - t * dx) ** 2 + (py - t * dy) ** 2) / (radius * radius));
-                    depth = Math.max(depth, f * f * l[j + 3] / 100);
-                }
-            }
+            depth = Math.max(depth, localBedDepth(chunk, u, y));
         }
         return depth;
     }
 
+    // Helpers only see immutable inputs. The renderer owns the LRU, saved river
+    // layer and snapshot revision, and publishes a result only on actual demand.
+    interface ChunkResult { chunk: MesoChunk; block: RiverBlock }
+    interface ChunkInputs {
+        // Private, single-use handoff for the first cold demand only.
+        startup?: MessagePort;
+        module?: WebAssembly.Module | undefined;
+        world: MesoWorldInput;
+        pack: MesoGeomorphPack;
+        valleys: object | null;
+        options: MesoCacheOptions;
+    }
+    type Region = { x0: number; y0: number; s: number; w: number; h: number; pad?: number };
+    type HelperPort = {
+        onmessage: (event: MessageEvent<ChunkInputs | number>) => void;
+        postMessage(data: ChunkResult | null, transfers?: Transferable[]): void;
+    };
+    function serveChunks(
+        port: HelperPort, load: () => Promise<{ instance: unknown }>,
+        restore: (w: number, h: number, snapshot: object) => MesoValleyKit
+    ): void {
+        let ready: Promise<MesoCache>;
+        let startup: MessagePort | undefined;
+        port.onmessage = async ({ data }) => {
+            if (typeof data !== 'number') {
+                const { world, pack, valleys, options } = data;
+                startup = data.startup;
+                const loaded = data.module ? WebAssembly.instantiate(data.module).then(instance => ({ instance })).catch(load) : load();
+                ready = loaded.then(({ instance }) => {
+                    if (!bindMesoErode(instance)) throw Error('meso kernel unavailable');
+                    return createCache(world, pack, valleys && restore(world.W, world.H, valleys), options);
+                });
+                ready.catch(() => port.postMessage(null));
+                return;
+            }
+            try {
+                const gate = startup;
+                startup = undefined;
+                if (gate) {
+                    // The renderer can reclaim a demand before this helper starts.
+                    // Never construct an abandoned block, even if its request was delayed.
+                    const granted = await new Promise<boolean>(resolve => {
+                        gate.onmessage = event => resolve(event.data === true);
+                        gate.postMessage(data);
+                    });
+                    gate.close();
+                    if (!granted) return;
+                }
+                // Instantiation began on the input message. Let it overlap the
+                // cold claim rather than waiting for two serial round trips.
+                const cache = await ready;
+                const steps = buildChunk(cache, data % cache.chunksX, Math.floor(data / cache.chunksX));
+                let step = steps.next();
+                while (!step.done) step = steps.next();
+                const { chunk, block } = step.value;
+                if (!isWasmBound()) return port.postMessage(null);
+                port.postMessage(step.value, [chunk.deltaH.buffer, chunk.order.buffer, chunk.channel.buffer,
+                    chunk.step.buffer, block.ground.buffer, block.lines.buffer]);
+            } catch {
+                port.postMessage(null);
+            }
+        };
+    }
+
+    interface HelperPool {
+        startup?: { port: MessagePort; key: number; expired: boolean; timer?: ReturnType<typeof setTimeout> } | undefined;
+        cache: MesoCache;
+        owner: object;
+        helpers: Worker[];
+        running: Set<number>;
+        busy: Set<Worker>;
+        expand?: (() => void) | undefined;
+        predictions: WeakMap<Region, number[]>;
+        ready: Map<number, ChunkResult>;
+        local: number;
+        waiting?: { key: number; owner: object; wake: () => void; timeout: ReturnType<typeof setTimeout> } | undefined;
+        last: Map<Worker, number>;
+        timer?: ReturnType<typeof setTimeout>;
+    }
+    let pool: HelperPool | undefined;
+    let parallel: { spawn: () => Worker; regions: (owner: object) => Region[]; count: number; wake: (() => void) | undefined; compiled?: (() => WebAssembly.Module | undefined) | undefined } | undefined;
+    const stats = { started: 0, sent: 0, used: 0, local: 0, failed: 0, inputBytes: 0, joined: 0, timedOut: 0, adjacent: 0, reclaimed: 0, rescued: 0 };
+    function takeParallelStats(): typeof stats {
+        const result = { ...stats };
+        stats.started = stats.sent = stats.used = stats.local = stats.failed = stats.inputBytes = stats.joined = stats.timedOut = stats.adjacent = stats.reclaimed = stats.rescued = 0;
+        return result;
+    }
+    function enableParallel(spawn: () => Worker, regions: (owner: object) => Region[], cores: number, wake?: () => void,
+        compiled?: () => WebAssembly.Module | undefined): void {
+        if (cores >= 6) parallel = { spawn, regions, wake, compiled, count: cores >= 16 && wake ? 4 : cores >= 12 ? 3 : cores >= 10 ? 2 : 1 };
+    }
+    function stopPool(p: HelperPool, failed = false): void {
+        if (p !== pool) return;
+        pool = undefined;
+        resumeWaiting(p);
+        clearTimeout(p.timer);
+        clearTimeout(p.startup?.timer);
+        p.startup?.port.close();
+        for (const worker of p.helpers) worker.terminate();
+        if (failed) {
+            stats.failed++;
+            parallel = undefined;
+        }
+    }
+    function resumeWaiting(p: HelperPool): void {
+        const waiting = p.waiting;
+        if (!waiting) return;
+        clearTimeout(waiting.timeout);
+        p.waiting = undefined;
+        waiting.wake();
+    }
+
+    // Only predict land within the part of the block that intersects this tile.
+    // A missed prediction never suppresses demand sampling (including small islands).
+    function likelyLand(cache: MesoCache, left: number, right: number, top: number, bottom: number): boolean {
+        const { W, H, world } = cache;
+        const start = Math.floor(left) - 1, end = Math.ceil(right) + 1;
+        for (let y = Math.max(0, Math.floor(top) - 1); y < Math.min(H, Math.ceil(bottom) + 1); y++) {
+            for (let x = start; x < end; x++) {
+                if (world.elev[y * W + wrapCoord(x, W)] > 0) return true;
+            }
+        }
+        return false;
+    }
+
+    function predictChunks(cache: MesoCache, { x0, y0, w, h, s, pad = 0 }: Region): number[] {
+        const candidates: number[] = [];
+        // Include illumination padding and subcell interpolation at the seam.
+        const km = s * (cache.world.cellKm || 36);
+        if (!(km > 0 && km < 4.5)) return candidates;
+        const radius = km < 2.5 ? Math.min(18, Math.max(2, Math.round(1.35 / km))) : 0;
+        const margin = Math.max(pad, 2 * radius + 1) * s + 5 / SUB;
+        const top = Math.max(0, Math.floor((y0 - margin) / CHUNK_CELLS));
+        const bottom = Math.min(cache.H, y0 + h * s + margin);
+        for (let cy = top; cy * CHUNK_CELLS < bottom; cy++) {
+            for (let x = Math.floor((x0 - margin) * SUB) / SUB; x < x0 + w * s + margin;) {
+                const wx = wrapCoord(x, cache.W);
+                const cx = Math.floor(wx / CHUNK_CELLS);
+                const key = cy * cache.chunksX + cx;
+                const span = Math.min((cx + 1) * CHUNK_CELLS, cache.W) - wx;
+                if (km < 0.7 || likelyLand(cache, wx, wx + Math.min(span, x0 + w * s + margin - x),
+                        Math.max(cy * CHUNK_CELLS, y0 - margin), Math.min((cy + 1) * CHUNK_CELLS, bottom)))
+                    candidates.push(key);
+                x += span;
+            }
+        }
+        return candidates;
+    }
+
+    // Land-heavy chunks spend longer in erosion. Sample a sparse grid for
+    // scheduling only; missing small islands here never drops a candidate.
+    function chunkLoad(cache: MesoCache, key: number): number {
+        const x0 = key % cache.chunksX * CHUNK_CELLS;
+        const y0 = Math.floor(key / cache.chunksX) * CHUNK_CELLS;
+        let land = 0;
+        for (let y = y0 + 2; y < y0 + CHUNK_CELLS; y += 4) {
+            const row = Math.min(cache.H - 1, y) * cache.W;
+            for (let x = x0 + 2; x < x0 + CHUNK_CELLS; x += 4)
+                if (cache.world.elev[row + x % cache.W] > 0) land++;
+        }
+        return land;
+    }
+
+    function scheduleChunks(p: HelperPool, demand?: number): void {
+        if (p !== pool || !parallel || (!p.expand && p.busy.size === p.helpers.length)) return;
+        const { cache } = p;
+        const keys = new Map<number, number>();
+        let rank = 0;
+        if (demand !== undefined) keys.set(demand, rank);
+        for (const region of demand === undefined ? parallel.regions(p.owner) : []) {
+            // Requests are immutable for the lifetime of a strip job. Only
+            // cache geometric candidates, never availability or queue order.
+            let candidates = p.predictions.get(region);
+            if (!candidates) {
+                candidates = predictChunks(cache, region);
+                p.predictions.set(region, candidates);
+            }
+            for (const key of candidates) {
+                if (key === p.local || cache.chunks.has(key) || p.running.has(key)) continue;
+                if (!keys.has(key)) keys.set(key, rank);
+            }
+            rank++;
+        }
+        if (!keys.size) return;
+        for (const key of p.ready.keys()) {
+            // The fallback key was excluded above to avoid redispatch.
+            // Preserve its late result for the next local slice even at capacity.
+            if (!keys.delete(key) && key !== p.local && p.ready.size >= 10) p.ready.delete(key);
+        }
+        // Scale out only for a visible backlog. Keep the next block on the
+        // render thread's queue, where it can still be cancelled or reordered.
+        if (p.expand && keys.size >= 5 && p.ready.size + p.running.size < 8) {
+            const expand = p.expand;
+            p.expand = undefined;
+            try { expand(); } catch { /* The original three helpers are sufficient. */ }
+        }
+        for (const worker of p.helpers) {
+            if (p.busy.has(worker) || p.ready.size + p.running.size >= 12) continue;
+            // Start expensive dependencies early on whichever helper is free.
+            // While the renderer is asleep, a heavy successor may overtake a
+            // cheap fringe block. An explicit demand always runs alone.
+            const first = keys.entries().next().value;
+            if (!first) break;
+            const [head, priority] = first;
+            const last = p.last.get(worker);
+            let key = head, best = -Infinity, adjacent = false, examined = 0;
+            for (const [candidate, position] of keys) {
+                const later = position !== priority;
+                if (later && (!p.waiting || position !== priority + 1)) break;
+                let near = false;
+                if (last !== undefined) {
+                    const dx = Math.abs(candidate % cache.chunksX - last % cache.chunksX);
+                    const dy = Math.abs(Math.floor(candidate / cache.chunksX) - Math.floor(last / cache.chunksX));
+                    near = dy + Math.min(dx, cache.chunksX - dx) === 1;
+                }
+                // The land score spans 0..16. A shared halo covers about a
+                // third of the padded block. Preserve scan order on ties.
+                const score = chunkLoad(cache, candidate) + (near ? 5 : 0) - 2 * examined - (later ? 6 : 0);
+                if (score > best) { key = candidate; adjacent = near; best = score; }
+                if (++examined >= p.helpers.length) break;
+            }
+            if (adjacent) stats.adjacent++;
+            keys.delete(key);
+            p.running.add(key);
+            p.busy.add(worker);
+            worker.onmessage = ({ data }: MessageEvent<ChunkResult | null>) => {
+                if (p !== pool) return;
+                if (!data || data.chunk.cy * cache.chunksX + data.chunk.cx !== key) return stopPool(p, true);
+                p.running.delete(key);
+                p.busy.delete(worker);
+                p.last.set(worker, key);
+                // A timeout may have started a sliced local build. Its next slice
+                // can still adopt this complete result instead of finishing twice.
+                if (!cache.chunks.has(key)) p.ready.set(key, data);
+                if (p.waiting?.key === key) resumeWaiting(p);
+                scheduleChunks(p);
+            };
+            stats.sent++;
+            try { worker.postMessage(key); } catch { stopPool(p, true); return; }
+        }
+    }
+    function reclaimDemand(p: HelperPool, key: number): void {
+        if (p !== pool || p.waiting?.key !== key) return;
+        stats.timedOut++;
+        p.local = key;
+        resumeWaiting(p);
+    }
+
+    // A stalled startup is distinct from expensive erosion. Give the first
+    // helper a bounded time to claim its job; once claimed, keep the full
+    // computation timeout. No extra thread, polling or second result queue.
+    function startColdHelper(p: HelperPool, worker: Worker, inputs: ChunkInputs, key: number): void {
+        if (!G.MessageChannel) return worker.postMessage(inputs);
+        const { port1, port2 } = new G.MessageChannel();
+        p.startup = { port: port1, key, expired: false };
+        const startup = p.startup;
+        port1.onmessage = ({ data }: MessageEvent<unknown>) => {
+            if (p !== pool || p.startup !== startup) return;
+            if (data !== key) return stopPool(p, true);
+            clearTimeout(startup.timer);
+            p.startup = undefined;
+            port1.postMessage(!startup.expired);
+            port1.close();
+            if (startup.expired) {
+                // The declined job produces no reply. Release exactly its slot.
+                p.running.delete(key);
+                p.busy.delete(worker);
+                stats.reclaimed++;
+                scheduleChunks(p);
+            }
+        };
+        worker.postMessage({ ...inputs, startup: port2 }, [port2]);
+    }
+
+    function pickFields<T extends object>(source: T, fields: (keyof T)[]): Partial<T> {
+        const out: Partial<T> = {};
+        for (const key of fields) if (source[key] !== undefined) out[key] = source[key];
+        return out;
+    }
+    function prefetch(cache: MesoCache, owner: object, key: number): ChunkResult | undefined {
+        if (!parallel || cache.baseElevAt || !isWasmBound() || (cache.valleyKit && !cache.valleyKit.snapshot)) return;
+        if (pool && pool.cache !== cache) stopPool(pool);
+        if (!pool) {
+            if (!parallel.regions(owner).length) return;
+            const { W, H, elev } = cache.world;
+            const pack = pickFields<MesoGeomorphPack>(cache.geomorphPack ?? {}, ['strike', 'strikeCos2',
+                'strikeSin2', 'tectonicActivity', 'localRunoff', 'orographicWet', 'aggradation']);
+            if (cache.geomorphPack?.fans instanceof Float32Array) pack.fans = cache.geomorphPack.fans;
+            const inputs: ChunkInputs = {
+                module: parallel.compiled?.(),
+                world: { W, H, elev, ...pickFields(cache.world, ['cellKm', 'qth', 'erodibility', 'lake', 'lakeLv', 'down', 'q']) },
+                pack,
+                valleys: cache.valleyKit?.snapshot?.() ?? null,
+                options: { ...cache.erodeOpts, seed: cache.seed }
+            };
+            const buffers = new Set<ArrayBufferLike>();
+            for (const group of [inputs.world, inputs.pack, inputs.valleys ?? {}])
+                for (const v of Object.values(group)) if (ArrayBuffer.isView(v)) buffers.add(v.buffer);
+            let bytes = 0;
+            for (const buffer of buffers) bytes += buffer.byteLength;
+            const count = Math.min(3, parallel.count, Math.floor(128 * 1024 * 1024 / bytes));
+            if (!count) return;
+            const p: HelperPool = { cache, owner, helpers: [], running: new Set(), busy: new Set(), predictions: new WeakMap(), ready: new Map(), last: new Map(), local: key };
+            pool = p;
+            const spawn = parallel.spawn;
+            const addHelper = (): void => {
+                const worker = spawn();
+                worker.onerror = (e) => { e.preventDefault(); stopPool(p, true); };
+                worker.onmessageerror = () => stopPool(p, true);
+                try {
+                    if (!p.helpers.length && count === 3 && parallel?.wake)
+                        startColdHelper(p, worker, inputs, key);
+                    else worker.postMessage(inputs);
+                } catch (error) {
+                    worker.terminate();
+                    throw error;
+                }
+                p.helpers.push(worker);
+                stats.inputBytes += bytes;
+                stats.started++;
+            };
+            try {
+                for (let i = 0; i < count; i++) {
+                    addHelper();
+                    // Start the visible block before cloning the next two input
+                    // sets. Only then admit predicted neighbours to the pool.
+                    if (i === 0 && count === 3 && parallel.wake) {
+                        p.local = -1;
+                        scheduleChunks(p, key);
+                        if (p !== pool) return;
+                    }
+                }
+                if (count === 3 && parallel.wake) {
+                    // Reserve input headroom for the coast worker and scratch arrays.
+                    if (parallel.count === 4 && bytes * 4 <= 96 * 1024 * 1024) p.expand = addHelper;
+                    scheduleChunks(p);
+                    if (p !== pool) return;
+                }
+            } catch {
+                stopPool(p, true);
+                return;
+            }
+        }
+        const p = pool;
+        clearTimeout(p.timer);
+        p.timer = setTimeout(() => stopPool(p), 15000);
+        p.owner = owner;
+        // Join an in-flight build without polling. Synchronous exports still run locally.
+        // If a child stops responding the next slice takes the local path.
+        if (parallel.wake && p.helpers.length > 1 && p.local !== key && p.running.has(key) &&
+            !(p.startup?.key === key && p.startup.expired)) {
+            p.local = -1;
+            if (!p.waiting || p.waiting.owner !== owner || p.waiting.key !== key) {
+                if (p.waiting) clearTimeout(p.waiting.timeout);
+                const timeout = setTimeout(() => {
+                    if (p !== pool || p.waiting?.timeout !== timeout) return;
+                    // A slow reply under contention is not a worker failure. Stop waiting
+                    // for this demand only, retaining the other workers and completed blocks.
+                    reclaimDemand(p, key);
+                }, 1500);
+                p.waiting = { key, owner, wake: parallel.wake, timeout };
+                const startup = p.startup;
+                if (startup?.key === key && startup.timer === undefined && !startup.expired) {
+                    startup.timer = setTimeout(() => {
+                        delete startup.timer;
+                        if (p.startup !== startup || p.waiting?.key !== key) return;
+                        startup.expired = true;
+                        reclaimDemand(p, key);
+                    }, 500);
+                }
+                stats.joined++;
+            }
+            throw pausedChunk;
+        }
+        p.local = key;
+        const result = p.ready.get(key);
+        p.ready.delete(key);
+        scheduleChunks(p);
+        if (result) stats.used++;
+        else stats.local++;
+        return result;
+    }
+
+    // Suspend only a cache miss. The job owns the continuation, so cancelling
+    // the job drops it without leaving a partial result in the renderer LRU.
+    const pausedChunk = Symbol('pausedChunk');
+    const pendingBuilds = new WeakMap<object, {
+        cache: MesoCache; version: number; cx: number; cy: number; steps: Generator<void, ChunkResult>;
+    }>();
+
+    function sampleSlice(cache: MesoCache, owner: object, deadline: number, sample: () => void): boolean {
+        // A cache hit can still advance the visible queue by one tile.
+        if (pool?.cache === cache) {
+            if (pool.waiting) {
+                // More submissions may wake the scheduler before the result arrives.
+                if (pool.waiting.owner === owner) return false;
+                clearTimeout(pool.waiting.timeout);
+                pool.waiting = undefined;
+            }
+            pool.owner = owner;
+            scheduleChunks(pool);
+        }
+        const prior = cache.slice;
+        cache.slice = { owner, deadline };
+        try {
+            const pending = pendingBuilds.get(owner);
+            if (pending) {
+                if (pending.cache === cache && pending.version === cache.padVersion) {
+                    getChunk(cache, pending.cx, pending.cy);
+                    if (performance.now() >= deadline) return false;
+                } else pendingBuilds.delete(owner);
+            }
+            sample();
+            return true;
+        } catch (error) {
+            if (error === pausedChunk) return false;
+            throw error;
+        } finally {
+            flushChunkOrder(cache);
+            cache.slice = prior;
+        }
+    }
+
     function getChunk(cache: MesoCache, cx: number, cy: number): MesoChunk {
-        if (cache.recent?.cx === cx && cache.recent.cy === cy) return cache.recent;
+        const recent = cache.recent;
+        if (recent?.cx === cx && recent.cy === cy) return recent;
+        // The 4x4 footprint can alternate between two owners many times per pixel.
+        // Keep their order locally until a third access or the end of the slice.
+        const slice = cache.slice;
+        if (!slice) return lookupChunk(cache, cx, cy);
+        const neighbour = slice.neighbour;
+        if (neighbour?.cx === cx && neighbour.cy === cy) {
+            slice.neighbour = recent;
+            slice.swapped = !slice.swapped;
+            return (cache.recent = neighbour);
+        }
+        flushChunkOrder(cache);
+        const next = lookupChunk(cache, cx, cy);
+        slice.neighbour = recent;
+        return next;
+    }
+
+    function flushChunkOrder(cache: MesoCache): void {
+        const slice = cache.slice, recent = cache.recent;
+        if (!slice?.swapped || !recent) return;
+        const key = recent.cy * cache.chunksX + recent.cx;
+        cache.chunks.delete(key);
+        cache.chunks.set(key, recent);
+        slice.swapped = false;
+    }
+
+    function lookupChunk(cache: MesoCache, cx: number, cy: number): MesoChunk {
         const key = cy * cache.chunksX + cx;
         const existing = cache.chunks.get(key);
         if (existing) {
@@ -1383,7 +2049,19 @@
             cache.chunks.set(key, existing);
             return (cache.recent = existing);
         }
-        const created = buildChunk(cache, cx, cy);
+        const slice = cache.slice;
+        const pending = slice && pendingBuilds.get(slice.owner);
+        if (slice && pending) pendingBuilds.delete(slice.owner);
+        const arrived = pending && pool?.cache === cache && pool.ready.has(key);
+        const ready = slice && (!pending || arrived) && prefetch(cache, slice.owner, key);
+        if (ready && pending) stats.rescued++;
+        const result = ready || finishChunk(cache, cx, cy, slice, pending?.steps);
+        const created = result.chunk;
+        if (!cache.layer.blocks[key]) {
+            cache.layer.blocks[key] = result.block;
+            G.WorldSnapshot?.markMeso?.(cache.world.owner ?? cache.world);
+        }
+        restoreRivers(cache, created, cache.layer.blocks[key]);
         cache.chunks.set(key, created);
         while (cache.chunks.size > cache.maxChunks) {
             const oldestKey = cache.chunks.keys().next().value;
@@ -1391,6 +2069,21 @@
             cache.chunks.delete(oldestKey);
         }
         return (cache.recent = created);
+    }
+
+    function finishChunk(cache: MesoCache, cx: number, cy: number, slice: MesoCache['slice'],
+        pending?: Generator<void, ChunkResult>): ChunkResult {
+        const steps = pending ?? buildChunk(cache, cx, cy);
+        if (!pending) cache.padVersion++;
+        let result = steps.next();
+        while (!result.done) {
+            if (slice && performance.now() >= slice.deadline) {
+                pendingBuilds.set(slice.owner, { cache, version: cache.padVersion, cx, cy, steps });
+                throw pausedChunk;
+            }
+            result = steps.next();
+        }
+        return result.value;
     }
 
     function readRawSubcell(cache: MesoCache, ix: number, iy: number, pair: [number, number]): void {
@@ -1476,7 +2169,7 @@
     const rows = new Float64Array(4);
     const cols = new Float64Array(4);
 
-    function sampleMeso(cache: MesoCache, gx: number, gy: number, out?: MesoSample): MesoSample {
+    function sampleMeso(cache: MesoCache, gx: number, gy: number, out?: MesoSample, heightOnly = false): MesoSample {
         const res: MesoSample = out ?? { deltaH: 0, order: 0, gradX: 0, gradY: 0 };
         const wx = wrapCoord(gx, cache.W);
         const wy = clampY(gy, cache.H);
@@ -1488,11 +2181,44 @@
         const fx = sx - ix0;
         const fy = sy - iy0;
 
+        // A 4×4 footprint wholly inside one chunk needs one lookup and no edge blending.
+        // Keep the exact feathered sampler for seams, poles and partial final chunks.
+        const cx = Math.floor(ix0 / CORE_SIZE), cy = Math.floor(iy0 / CORE_SIZE);
+        const lx = ix0 - cx * CORE_SIZE, ly = iy0 - cy * CORE_SIZE;
+        const margin = FEATHER_SUB + 2;
+        const interior = ix0 >= 0 && iy0 >= 0 && lx > FEATHER_SUB && ly > FEATHER_SUB &&
+            lx + margin < CORE_SIZE && ly + margin < CORE_SIZE &&
+            ix0 + margin < cache.totalSubX && iy0 + margin < cache.totalSubY;
+        const chunk = interior ? getChunk(cache, cx, cy) : null;
+        // At scales above the fine gully threshold, only the elevation is consumed.
+        // Across a seam the original feathering and adjacent river owners still apply.
+        if (heightOnly && chunk) {
+            const z = chunk.deltaH;
+            let start = (ly - 1) * CORE_SIZE + lx - 1;
+            for (let j = 0; j < 4; j++, start += CORE_SIZE) {
+                rows[j] = cubic(z[start] * INV_DELTA_QUANT, z[start + 1] * INV_DELTA_QUANT,
+                    z[start + 2] * INV_DELTA_QUANT, z[start + 3] * INV_DELTA_QUANT, fx);
+            }
+            const cell = Math.floor(wy) * cache.W + Math.floor(wx);
+            // The 4x4 interior test also excludes all adjacent river owners (< 3 subcells).
+            const cut = cache.world.lake?.[cell] || cache.world.elev[cell] <= 0 ? 0 : localBedDepth(chunk, wx * SUB, wy * SUB);
+            res.deltaH = cubic(rows[0], rows[1], rows[2], rows[3], fy) - cut;
+            res.gradX = res.gradY = res.order = 0;
+            return res;
+        }
         for (let j = 0; j < 4; j++) {
-            for (let i = 0; i < 4; i++) {
-                sampleSubcellFeathered(cache, ix0 + i - 1, iy0 + j - 1, samplePair);
-                heights[j * 4 + i] = samplePair[0];
-                orders[j * 4 + i] = samplePair[1];
+            if (chunk) {
+                const start = (ly + j - 1) * CORE_SIZE + lx - 1;
+                for (let i = 0; i < 4; i++) {
+                    heights[j * 4 + i] = chunk.deltaH[start + i] * INV_DELTA_QUANT;
+                    orders[j * 4 + i] = chunk.order[start + i];
+                }
+            } else {
+                for (let i = 0; i < 4; i++) {
+                    sampleSubcellFeathered(cache, ix0 + i - 1, iy0 + j - 1, samplePair);
+                    heights[j * 4 + i] = samplePair[0];
+                    orders[j * 4 + i] = samplePair[1];
+                }
             }
             const k = j * 4;
             rows[j] = cubic(heights[k], heights[k + 1], heights[k + 2], heights[k + 3], fx);
@@ -1507,6 +2233,27 @@
         return res;
     }
 
+    function visitStreamChunks(
+        cache: MesoCache, x0: number, y0: number, s: number, w: number, h: number,
+        visit?: (lines: Float32Array, x: number, ix: number) => void
+    ): void {
+        const left = Math.floor((x0 - 2 * s) * SUB) - 5, right = Math.ceil((x0 + (w + 2) * s) * SUB) + 5;
+        const top = Math.max(0, Math.floor((y0 - 2 * s) * SUB) - 5);
+        const bottom = Math.min(cache.totalSubY, Math.ceil((y0 + (h + 2) * s) * SUB) + 5);
+        for (let y = Math.floor(top / CORE_SIZE); y * CORE_SIZE < bottom; y++) {
+            for (let x = left; x < right;) {
+                const ix = wrapCoord(x, cache.totalSubX);
+                const l = getChunk(cache, Math.floor(ix / CORE_SIZE), y).lines;
+                visit?.(l, x, ix);
+                x += Math.min(CORE_SIZE - ix % CORE_SIZE, cache.totalSubX - ix);
+            }
+        }
+    }
+
+    function prepareStreams(cache: MesoCache, x: number, y: number, s: number, w: number, h: number): void {
+        visitStreamChunks(cache, x, y, s, w, h);
+    }
+
     // Draw each D8 link once. Maximum coverage keeps joins independent of draw order.
     function streamMask(cache: MesoCache, x0: number, y0: number, s: number, w: number, h: number): Uint8Array {
         const mask = new Uint8Array(w * h);
@@ -1515,27 +2262,20 @@
         const fade = Math.min(1, (0.7 - km) / 0.25);
         const threshold = 36 + 23 * Math.log2(Math.max(1, km / 0.05));
         const unit = 1 / (s * SUB);
-        const left = Math.floor((x0 - 2 * s) * SUB) - 5, right = Math.ceil((x0 + (w + 2) * s) * SUB) + 5;
-        const top = Math.max(0, Math.floor((y0 - 2 * s) * SUB) - 5);
-        const bottom = Math.min(cache.totalSubY, Math.ceil((y0 + (h + 2) * s) * SUB) + 5);
-        for (let y = Math.floor(top / CORE_SIZE); y * CORE_SIZE < bottom; y++) {
-            for (let x = left; x < right;) {
-                const ix = wrapCoord(x, cache.totalSubX);
-                const l = getChunk(cache, Math.floor(ix / CORE_SIZE), y).lines;
-                const shift = (x - ix) * unit - x0 / s - 0.5;
-                for (let j = 0; j < l.length; j += STRIDE) {
-                    const excess = l[j + 2] - threshold;
-                    if (excess <= 0) continue;
-                    const t = Math.min(1, excess / 36), alpha = fade * t * t * (3 - 2 * t);
-                    const width = 0.8 + Math.min(0.68, excess * 0.005);
-                    for (let k = j + 5; k < j + STRIDE - 2; k += 2) {
-                        stroke(l[k] / 256 * unit + shift, l[k + 1] / 256 * unit - y0 / s - 0.5,
-                            (l[k + 2] - l[k]) / 256 * unit, (l[k + 3] - l[k + 1]) / 256 * unit, width, alpha);
-                    }
+        visitStreamChunks(cache, x0, y0, s, w, h, (l, x, ix) => {
+            const shift = (x - ix) * unit - x0 / s - 0.5;
+            for (let j = 0; j < l.length; j += STRIDE) {
+                const excess = l[j + 2] - threshold;
+                if (excess <= 0) continue;
+                const t = Math.min(1, excess / 36), alpha = fade * t * t * (3 - 2 * t);
+                const width = 0.8 + Math.min(0.68, excess * 0.005);
+                for (let k = j + 5; k < j + STRIDE - 2; k += 2) {
+                    stroke(l[k] / 256 * unit + shift, l[k + 1] / 256 * unit - y0 / s - 0.5,
+                        (l[k + 2] - l[k]) / 256 * unit, (l[k + 3] - l[k + 1]) / 256 * unit, width, alpha);
                 }
-                x += Math.min(CORE_SIZE - ix % CORE_SIZE, cache.totalSubX - ix);
             }
-        }
+        });
+
         function stroke(ax: number, ay: number, vx: number, vy: number, width: number, alpha: number): void {
             if (vx === 0 && vy === 0) return;
             const xMin = Math.max(0, Math.ceil(ax + Math.min(0, vx) - width));
@@ -1565,6 +2305,15 @@
         SUB,
         CORE_SIZE,
         PAD_SIZE,
+        enableParallel, serveChunks, takeParallelStats,
+        stopParallel() { if (pool) stopPool(pool); },
+        offerRegions(owner) {
+            if (pool?.waiting?.owner === owner && pool.owner === owner) scheduleChunks(pool);
+        },
+        waitingForChunk(owner) { return pool?.waiting?.owner === owner; },
+        cancelWait(owner) {
+            if (pool?.waiting?.owner === owner) resumeWaiting(pool);
+        },
         bindMesoErode,
         bindMesoErodeFallback,
         isWasmBound,
@@ -1572,6 +2321,8 @@
         createCache,
         extractChannels,
         streamMask,
+        sampleSlice,
+        prepareStreams,
         sampleMeso
     };
     G.MesoTerrain = api;

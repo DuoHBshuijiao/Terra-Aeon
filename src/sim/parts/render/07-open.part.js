@@ -1,1 +1,1 @@
-        function renderBody(req, edit) {
+        function renderBody(req, edit, surfaceWork) {

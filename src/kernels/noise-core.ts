@@ -16,7 +16,7 @@ interface NoiseCoreScope {
     NoiseCore: NoiseCoreApi;
 }
 
-(function (G: NoiseCoreScope) {
+(function (G: object) {
     'use strict';
     function mulberry32(a: number): (() => number) & { getState(): number; setState(v: number): void } {
         let state = a | 0;
@@ -50,31 +50,33 @@ interface NoiseCoreScope {
     const GX = [1, -1, 1, -1, 1, -1, 0, 0], GY = [1, 1, -1, -1, 0, 0, 1, -1];
     function simplex2(seed: number): (x: number, y: number) => number {
         const P = perm(seed);
+        // 置换表的末次查表直接给出梯度分量；分量只有 -1、0、1，直接存为双精度以免每个角点再做整数转换。
+        const gx = new Float64Array(512), gy = new Float64Array(512);
+        for (let i = 0; i < P.length; i++) {
+            gx[i] = GX[P[i] & 7];
+            gy[i] = GY[P[i] & 7];
+        }
         return function (x, y) {
             const s = (x + y) * F2, i = Math.floor(x + s), j = Math.floor(y + s), t = (i + j) * G2;
             const x0 = x - (i - t), y0 = y - (j - t);
             const i1 = x0 > y0 ? 1 : 0, j1 = 1 - i1;
             const x1 = x0 - i1 + G2, y1 = y0 - j1 + G2, x2 = x0 - 1 + 2 * G2, y2 = y0 - 1 + 2 * G2;
             const ii = i & 255, jj = j & 255;
+            // 支撑半径外的贡献为零。非有限坐标沿用旧实现的零返回值。
+            if (!Number.isFinite(t)) return 0;
             let n = 0, tt, g;
-            tt = 0.5 - x0 * x0 - y0 * y0;
-            if (tt > 0) {
-                g = P[ii + P[jj]] & 7;
-                tt *= tt;
-                n += tt * tt * (GX[g] * x0 + GY[g] * y0);
-            }
-            tt = 0.5 - x1 * x1 - y1 * y1;
-            if (tt > 0) {
-                g = P[ii + i1 + P[jj + j1]] & 7;
-                tt *= tt;
-                n += tt * tt * (GX[g] * x1 + GY[g] * y1);
-            }
-            tt = 0.5 - x2 * x2 - y2 * y2;
-            if (tt > 0) {
-                g = P[ii + 1 + P[jj + 1]] & 7;
-                tt *= tt;
-                n += tt * tt * (GX[g] * x2 + GY[g] * y2);
-            }
+            tt = Math.max(0, 0.5 - x0 * x0 - y0 * y0);
+            g = ii + P[jj];
+            tt *= tt;
+            n += tt * tt * (gx[g] * x0 + gy[g] * y0);
+            tt = Math.max(0, 0.5 - x1 * x1 - y1 * y1);
+            g = ii + i1 + P[jj + j1];
+            tt *= tt;
+            n += tt * tt * (gx[g] * x1 + gy[g] * y1);
+            tt = Math.max(0, 0.5 - x2 * x2 - y2 * y2);
+            g = ii + 1 + P[jj + 1];
+            tt *= tt;
+            n += tt * tt * (gx[g] * x2 + gy[g] * y2);
             return 70 * n;
         };
     }
@@ -82,96 +84,45 @@ interface NoiseCoreScope {
     const g3 = [1, 1, 0, -1, 1, 0, 1, -1, 0, -1, -1, 0, 1, 0, 1, -1, 0, 1, 1, 0, -1, -1, 0, -1, 0, 1, 1, 0, -1, 1, 0, 1, -1, 0, -1, -1];
     function simplex3(seed: number): (x: number, y: number, z: number) => number {
         const P = perm(seed);
-        const pm = new Uint8Array(512);
-        for (let i = 0; i < 512; i++)
-            pm[i] = (P[i] % 12) * 3;
+        const gx = new Float64Array(512), gy = new Float64Array(512), gz = new Float64Array(512);
+        for (let i = 0; i < P.length; i++) {
+            const g = (P[i] % 12) * 3;
+            gx[i] = g3[g];
+            gy[i] = g3[g + 1];
+            gz[i] = g3[g + 2];
+        }
         return function (x, y, z) {
             const s = (x + y + z) * F3;
             const i = Math.floor(x + s), j = Math.floor(y + s), k = Math.floor(z + s);
             const t = (i + j + k) * G3;
             const x0 = x - (i - t), y0 = y - (j - t), z0 = z - (k - t);
-            let i1, j1, k1, i2, j2, k2;
-            if (x0 >= y0) {
-                if (y0 >= z0) {
-                    i1 = 1;
-                    j1 = 0;
-                    k1 = 0;
-                    i2 = 1;
-                    j2 = 1;
-                    k2 = 0;
-                }
-                else if (x0 >= z0) {
-                    i1 = 1;
-                    j1 = 0;
-                    k1 = 0;
-                    i2 = 1;
-                    j2 = 0;
-                    k2 = 1;
-                }
-                else {
-                    i1 = 0;
-                    j1 = 0;
-                    k1 = 1;
-                    i2 = 1;
-                    j2 = 0;
-                    k2 = 1;
-                }
-            }
-            else {
-                if (y0 < z0) {
-                    i1 = 0;
-                    j1 = 0;
-                    k1 = 1;
-                    i2 = 0;
-                    j2 = 1;
-                    k2 = 1;
-                }
-                else if (x0 < z0) {
-                    i1 = 0;
-                    j1 = 1;
-                    k1 = 0;
-                    i2 = 0;
-                    j2 = 1;
-                    k2 = 1;
-                }
-                else {
-                    i1 = 0;
-                    j1 = 1;
-                    k1 = 0;
-                    i2 = 1;
-                    j2 = 1;
-                    k2 = 0;
-                }
-            }
+            // 三次比较直接给出最大轴和前两轴。相等时仍按 x、y、z 顺序优先。
+            const xy = +(x0 >= y0), xz = +(x0 >= z0), yz = +(y0 >= z0);
+            const i1 = xy & xz, j1 = (1 - xy) & yz, k1 = 1 - i1 - j1;
+            const i2 = xy | xz, j2 = (1 - xy) | yz, k2 = 2 - i2 - j2;
             const x1 = x0 - i1 + G3, y1 = y0 - j1 + G3, z1 = z0 - k1 + G3;
             const x2 = x0 - i2 + 2 * G3, y2 = y0 - j2 + 2 * G3, z2 = z0 - k2 + 2 * G3;
             const x3 = x0 - 1 + 3 * G3, y3 = y0 - 1 + 3 * G3, z3 = z0 - 1 + 3 * G3;
             const ii = i & 255, jj = j & 255, kk = k & 255;
+            // 支撑半径外的贡献为零。非有限坐标沿用旧实现的零返回值。
+            if (!Number.isFinite(t)) return 0;
             let n = 0, tt, g;
-            tt = 0.6 - x0 * x0 - y0 * y0 - z0 * z0;
-            if (tt > 0) {
-                g = pm[ii + P[jj + P[kk]]];
-                tt *= tt;
-                n += tt * tt * (g3[g] * x0 + g3[g + 1] * y0 + g3[g + 2] * z0);
-            }
-            tt = 0.6 - x1 * x1 - y1 * y1 - z1 * z1;
-            if (tt > 0) {
-                g = pm[ii + i1 + P[jj + j1 + P[kk + k1]]];
-                tt *= tt;
-                n += tt * tt * (g3[g] * x1 + g3[g + 1] * y1 + g3[g + 2] * z1);
-            }
-            tt = 0.6 - x2 * x2 - y2 * y2 - z2 * z2;
-            if (tt > 0) {
-                g = pm[ii + i2 + P[jj + j2 + P[kk + k2]]];
-                tt *= tt;
-                n += tt * tt * (g3[g] * x2 + g3[g + 1] * y2 + g3[g + 2] * z2);
-            }
-            tt = 0.6 - x3 * x3 - y3 * y3 - z3 * z3;
-            if (tt > 0) {
-                g = pm[ii + 1 + P[jj + 1 + P[kk + 1]]];
-                tt *= tt;
-                n += tt * tt * (g3[g] * x3 + g3[g + 1] * y3 + g3[g + 2] * z3);
-            }
+            tt = Math.max(0, 0.6 - x0 * x0 - y0 * y0 - z0 * z0);
+            g = ii + P[jj + P[kk]];
+            tt *= tt;
+            n += tt * tt * (gx[g] * x0 + gy[g] * y0 + gz[g] * z0);
+            tt = Math.max(0, 0.6 - x1 * x1 - y1 * y1 - z1 * z1);
+            g = ii + i1 + P[jj + j1 + P[kk + k1]];
+            tt *= tt;
+            n += tt * tt * (gx[g] * x1 + gy[g] * y1 + gz[g] * z1);
+            tt = Math.max(0, 0.6 - x2 * x2 - y2 * y2 - z2 * z2);
+            g = ii + i2 + P[jj + j2 + P[kk + k2]];
+            tt *= tt;
+            n += tt * tt * (gx[g] * x2 + gy[g] * y2 + gz[g] * z2);
+            tt = Math.max(0, 0.6 - x3 * x3 - y3 * y3 - z3 * z3);
+            g = ii + 1 + P[jj + 1 + P[kk + 1]];
+            tt *= tt;
+            n += tt * tt * (gx[g] * x3 + gy[g] * y3 + gz[g] * z3);
             return 32 * n;
         };
     }
@@ -209,5 +160,5 @@ interface NoiseCoreScope {
         }
         return s / norm;
     }
-    G.NoiseCore = { mulberry32, simplex2, simplex3, fbm3, ridged3, fbm2 };
-})((typeof self !== 'undefined' ? self : this) as unknown as NoiseCoreScope);
+    Object.assign(G, { NoiseCore: { mulberry32, simplex2, simplex3, fbm3, ridged3, fbm2 } } satisfies NoiseCoreScope);
+})(typeof self !== 'undefined' ? self : this);

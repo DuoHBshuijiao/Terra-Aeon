@@ -36,12 +36,12 @@ function sample() {
 
 function harness(history, options = {}) {
   const source = fs.readFileSync(path.join(__dirname, '../site/engine/core/worker.js'), 'utf8');
-  const marker = 'let world = null, atlas = null, RWor = null, preparedCurrent = null, rollbackCurrent = null;';
+  const marker = 'let world, atlas = null';
   assert.ok(source.includes(marker), 'worker world 声明标记已变更，请同步 harness 注入方式');
   const messages = [];
   let chunkCount = 0;
   const context = {
-    __history: history, importScripts() {}, setTimeout, clearTimeout, URL,
+    __history: history, EarthCache: options.earthCache, importScripts() {}, setTimeout, clearTimeout, URL,
     location: { href: 'http://localhost/site/engine/core/worker.js' },
     Creation: { natureConfigKey: () => '' },
     Hydro: { bindPriorityFlood() {} }, AtlasCoastField: { bind() {} },
@@ -57,7 +57,7 @@ function harness(history, options = {}) {
     if (v8.serialize(message).byteLength > 120000) throw new Error('simulated single-message limit');
     messages.push(structuredClone(message));
   };
-  vm.runInNewContext(source.replace(marker, 'let world = { history: __history, Hc: {}, Hy: {} }, atlas = null, R = null, preparedCurrent = null, rollbackCurrent = null;'), context, { filename: 'worker.js' });
+  vm.runInNewContext(source.replace(marker, 'let world = { history: __history, Hc: {}, Hy: {} }, atlas = null'), context, { filename: 'worker.js' });
   return {
     // worker 的 onmessage 先 await WASM 内核就绪再分发，始终是异步的，调用方必须 await。
     send: message => context.onmessage({ data: message }),
@@ -161,4 +161,37 @@ test('failed batch reports the request error, preserves history and allows retry
   assert.equal(data.military.campaigns.length, 90);
   assert.deepEqual(data.military.campaigns[7].forces, snapshot.military.campaigns[7].forces);
   assert.deepEqual(original, snapshot);
+});
+
+test('map precedes military archive reads and cancellation suppresses late responses', async () => {
+  let release, reads = 0;
+  const archive = new Promise(resolve => { release = resolve; });
+  const worker = harness(sample(), { earthCache: { history() { reads++; return archive; } } });
+  await worker.send({ type: 'history', id: 22 });
+  assert.equal(worker.take().type, 'historyStart');
+  assert.equal(reads, 0);
+  await worker.send({ type: 'historyNext', id: 22 });
+  assert.equal(reads, 1);
+  assert.equal(worker.count(), 0);
+  await worker.send({ type: 'historyCancel', id: 22 });
+  release();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(worker.count(), 0);
+});
+
+test('failed military archive can be retried after the map was sent', async () => {
+  let fail = true;
+  const earthCache = { history: () => fail ? Promise.reject(new Error('archive unavailable')) : null };
+  const worker = harness(sample(), { earthCache });
+  await worker.send({ type: 'history', id: 23 });
+  assert.equal(worker.take().type, 'historyStart');
+  await worker.send({ type: 'historyNext', id: 23 });
+  await new Promise(resolve => setImmediate(resolve));
+  const error = worker.take();
+  assert.equal(error.type, 'error');
+  assert.equal(error.requestType, 'history');
+  assert.equal(error.id, 23);
+  fail = false;
+  await worker.send({ type: 'history', id: 24 });
+  assert.equal((await receive(worker, 24)).data.military.campaigns.length, 90);
 });

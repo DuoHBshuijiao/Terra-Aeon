@@ -1,4 +1,6 @@
 use std::cell::RefCell;
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
 
 const DX: [isize; 8] = [1, 1, 0, -1, -1, -1, 0, 1];
 const DY: [isize; 8] = [0, 1, 1, 1, 0, -1, -1, -1];
@@ -7,55 +9,14 @@ fn distance(dir: usize, cos: f64) -> f64 {
     if DX[dir] == 0 { 1.0 } else if DY[dir] == 0 { cos } else { (1.0 + cos * cos).sqrt() }
 }
 
-#[derive(Clone, Copy)]
-struct HeapEntry {
-    idx: u32,
-    val: f32,
-}
-
+// Inputs are finite f32 values. Sort by elevation and then by the original
+// row-major index, including across signed zero. Keep the level itself in
+// filled[] so the queue never changes the value used by the flood.
 #[inline]
-fn less(a: HeapEntry, b: HeapEntry) -> bool {
-    a.val < b.val || (a.val == b.val && a.idx < b.idx)
-}
-
-fn heap_push(heap: &mut Vec<HeapEntry>, entry: HeapEntry) {
-    heap.push(entry);
-    let mut i = heap.len() - 1;
-    while i > 0 {
-        let p = (i - 1) >> 1;
-        if !less(heap[i], heap[p]) {
-            break;
-        }
-        heap.swap(i, p);
-        i = p;
-    }
-}
-
-fn heap_pop(heap: &mut Vec<HeapEntry>) -> Option<HeapEntry> {
-    if heap.is_empty() {
-        return None;
-    }
-    let top = heap[0];
-    let last = heap.pop().unwrap();
-    if !heap.is_empty() {
-        heap[0] = last;
-        let n = heap.len();
-        let mut i = 0;
-        loop {
-            let l = (i << 1) + 1;
-            if l >= n {
-                break;
-            }
-            let r = l + 1;
-            let best = if r < n && less(heap[r], heap[l]) { r } else { l };
-            if !less(heap[best], heap[i]) {
-                break;
-            }
-            heap.swap(i, best);
-            i = best;
-        }
-    }
-    Some(top)
+fn flood_key(level: f32, index: usize) -> Reverse<u64> {
+    let bits = if level == 0.0 { 0 } else { level.to_bits() };
+    let ordered = if bits >> 31 == 0 { bits ^ 0x8000_0000 } else { !bits };
+    Reverse(((ordered as u64) << 32) | index as u64)
 }
 
 #[inline]
@@ -65,6 +26,16 @@ fn sanitize_f32(v: f32) -> f32 {
     } else {
         0.0
     }
+}
+
+// Flood levels are non-decreasing. Split the queue into ordered height
+// bands to keep each heap small. The exact (height, index) key still
+// orders every entry, including ties, negative heights and the last band.
+const BANDS: usize = 8192;
+
+#[inline]
+fn band(level: f32) -> usize {
+    (level as usize).min(BANDS - 1)
 }
 
 #[derive(Default)]
@@ -88,7 +59,7 @@ struct MesoErode {
     area: Vec<f32>,
     coeff: Vec<f64>,
     tmp_elev: Vec<f32>,
-    heap: Vec<HeapEntry>,
+    bands: Vec<BinaryHeap<Reverse<u64>>>,
 }
 
 impl MesoErode {
@@ -123,11 +94,7 @@ impl MesoErode {
         self.area.resize(cells, 0.0);
         self.coeff.resize(cells, 0.0);
         self.tmp_elev.resize(cells, 0.0);
-        self.heap.clear();
-        let heap_cap = cells.min(1 << 18);
-        if self.heap.capacity() < heap_cap {
-            self.heap.reserve(heap_cap - self.heap.capacity());
-        }
+        self.bands.resize_with(BANDS, BinaryHeap::new);
         true
     }
 
@@ -141,6 +108,7 @@ impl MesoErode {
         n_exp: f32,
         diff_coeff: f32,
         max_drop: f32,
+        emit_order: bool,
     ) {
         // Explicitly zero all output buffers at the start of every run to prevent dirty data.
         self.out_elev.fill(0.0);
@@ -161,9 +129,14 @@ impl MesoErode {
         self.is_fixed.fill(0);
         self.receiver_dir.fill(0);
         self.stack.clear();
-        self.heap.clear();
+        for queue in &mut self.bands {
+            queue.clear();
+            // Bound retained capacity across worlds with different relief.
+            if queue.capacity() > 256 { queue.shrink_to(256); }
+        }
 
         // Step 1: Seed Priority-Flood from all SinkMask != 0 cells and outer boundary.
+        let mut has_free_cell = false;
         for y in 0..h {
             let row = y * w;
             let border_y = y == 0 || y + 1 == h;
@@ -176,62 +149,81 @@ impl MesoErode {
                     self.is_fixed[i] = 1;
                     self.visited[i] = 1;
                     self.filled[i] = e;
-                    self.receiver[i] = -1;
-                    heap_push(&mut self.heap, HeapEntry { idx: i as u32, val: e });
+                } else {
+                    has_free_cell = true;
                 }
             }
         }
 
+        if !has_free_cell {
+            if emit_order {
+                for (out, &r) in self.out_order.iter_mut().zip(&self.runoff) {
+                    if r.is_finite() && r > 0.0 { *out = flow_order(r); }
+                }
+            }
+            return;
+        }
+
         // Priority-Flood (Barnes 2014): builds depression-free D8 receivers and downstream->upstream stack.
         let wi = w as isize;
-        let hi = h as isize;
-        while let Some(entry) = heap_pop(&mut self.heap) {
-            let u = entry.idx as usize;
-            self.stack.push(entry.idx);
+        let offsets = [1, wi + 1, wi, wi - 1, -1, -wi - 1, -wi, 1 - wi];
+        // Only fixed cells bordering an interior free cell can start a flood.
+        // In a row-major grid, offsets that cross a row boundary land on
+        // the opposite fixed edge. Out-of-range offsets have no neighbours.
+        for i in 0..cells {
+            if self.is_fixed[i] == 0 { continue; }
+            if offsets.iter().any(|&offset| {
+                let j = (i as isize + offset) as usize;
+                j < cells && self.is_fixed[j] == 0
+            }) {
+                self.bands[band(self.filled[i])].push(flood_key(self.filled[i], i));
+            }
+        }
+        let mut current = 0;
+        while current < BANDS {
+            let Some(Reverse(key)) = self.bands[current].pop() else {
+                current += 1;
+                continue;
+            };
+            let u = key as u32 as usize;
+            self.stack.push(u as u32);
             let level = self.filled[u];
-            let ux = (u % w) as isize;
-            let uy = (u / w) as isize;
 
-            for dir in 0..8 {
-                let nx = ux + DX[dir];
-                let ny = uy + DY[dir];
-                if nx < 0 || nx >= wi || ny < 0 || ny >= hi {
-                    continue;
-                }
-                let v = (ny as usize) * w + (nx as usize);
-                if self.visited[v] != 0 {
-                    continue;
-                }
+            for (dir, &offset) in offsets.iter().enumerate() {
+                let v = (u as isize + offset) as usize;
+                if v >= cells || self.visited[v] != 0 { continue; }
                 self.visited[v] = 1;
                 let ev = self.out_elev[v];
                 let next_level = if ev > level { ev } else { level };
                 self.filled[v] = next_level;
                 self.receiver[v] = u as i32;
                 self.receiver_dir[v] = dir as u8;
-                heap_push(
-                    &mut self.heap,
-                    HeapEntry {
-                        idx: v as u32,
-                        val: next_level,
-                    },
-                );
+                self.bands[band(next_level)].push(flood_key(next_level, v));
             }
         }
 
-        // 严格降坡时选择物理坡度最大的下游。平地保留洪泛树，确保拓扑无环。
-        for i in 0..cells {
-            if self.is_fixed[i] != 0 { continue; }
-            let c = self.row_cos[i / w] as f64;
-            let mut best = 0.0;
-            for d in 0..8 {
-                let j = (i as isize + DY[d] * wi + DX[d]) as usize;
-                let drop = self.filled[i] as f64 - self.filled[j] as f64;
-                if drop <= 0.0 { continue; }
-                let slope = drop / distance(d, c);
-                if slope > best {
-                    best = slope;
-                    self.receiver[i] = j as i32;
-                    self.receiver_dir[i] = d as u8;
+        // Keep the original D8 tie order and divide in f64. Reuse the
+        // latitude-dependent distances for the entire row.
+        for y in 1..h.saturating_sub(1) {
+            let cos = self.row_cos[y] as f64;
+            let diagonal = (1.0 + cos * cos).sqrt();
+            let distances = [cos, diagonal, 1.0, diagonal, cos, diagonal, 1.0, diagonal];
+            for i in y * w + 1..(y + 1) * w - 1 {
+                if self.is_fixed[i] != 0 { continue; }
+                let level = self.filled[i] as f64;
+                let mut best = 0.0;
+                let mut dir = 0;
+                for d in 0..8 {
+                    let j = (i as isize + offsets[d]) as usize;
+                    let slope = (level - self.filled[j] as f64) / distances[d];
+                    if slope > best {
+                        best = slope;
+                        dir = d;
+                    }
+                }
+                if best > 0.0 {
+                    self.receiver[i] = (i as isize + offsets[dir]) as i32;
+                    self.receiver_dir[i] = dir as u8;
                 }
             }
         }
@@ -274,25 +266,22 @@ impl MesoErode {
         let linear_n = (n - 1.0).abs() <= 1e-4;
         let sqrt_m = (m - 0.5).abs() <= 1e-6;
 
-        // Precompute stream-power coefficient k * A^m / dx^n once (A and dx are constant across iterations).
-        if k > 0.0 && iterations > 0 {
+        let coefficient = |i: usize| {
+            let a = self.area[i] as f64;
+            if a <= 0.0 { return 0.0; }
+            let am = if sqrt_m { a.sqrt() } else { a.powf(m) };
+            let dx = distance(self.receiver_dir[i] as usize, self.row_cos[i / w] as f64);
+            if linear_n { k * am / dx } else { k * am / dx.powf(n) }
+        };
+        // Reuse coefficients only when several iterations share the routing.
+        // A single pass can skip the power entirely on flat or uphill links.
+        if k > 0.0 && iterations > 1 {
             self.coeff.fill(0.0);
             for &u in &self.stack {
                 let i = u as usize;
-                if self.is_fixed[i] != 0 || self.receiver[i] < 0 {
-                    continue;
+                if self.is_fixed[i] == 0 && self.receiver[i] >= 0 {
+                    self.coeff[i] = coefficient(i);
                 }
-                let a = self.area[i] as f64;
-                if a <= 0.0 {
-                    continue;
-                }
-                let am = if sqrt_m { a.sqrt() } else { a.powf(m) };
-                let dx = distance(self.receiver_dir[i] as usize, self.row_cos[i / w] as f64);
-                self.coeff[i] = if linear_n {
-                    k * am / dx
-                } else {
-                    k * am / dx.powf(n)
-                };
             }
         }
 
@@ -313,7 +302,7 @@ impl MesoErode {
                     if h_old <= h_r {
                         continue;
                     }
-                    let c = self.coeff[i];
+                    let c = if iterations == 1 { coefficient(i) } else { self.coeff[i] };
                     if c <= 0.0 {
                         continue;
                     }
@@ -345,6 +334,8 @@ impl MesoErode {
                 self.tmp_elev.copy_from_slice(&self.out_elev);
                 for y in 1..(h - 1) {
                     let row = y * w;
+                    let c = self.row_cos[y] as f64;
+                    let extra = 1.0 / (c * c) - 1.0;
                     for x in 1..(w - 1) {
                         let i = row + x;
                         if self.is_fixed[i] != 0 {
@@ -359,8 +350,6 @@ impl MesoErode {
                             + (self.out_elev[i + w - 1] as f64)
                             + (self.out_elev[i + w] as f64)
                             + (self.out_elev[i + w + 1] as f64);
-                        let c = self.row_cos[y] as f64;
-                        let extra = 1.0 / (c * c) - 1.0;
                         let avg = (sum + extra * (self.out_elev[i-1] as f64 + self.out_elev[i+1] as f64))
                             / (9.0 + 2.0 * extra);
                         let h0 = self.out_elev[i] as f64;
@@ -378,14 +367,19 @@ impl MesoErode {
             }
         }
 
+        if !emit_order { return; }
+
         // Step 4: Quantize log1p(area) to 0..255 in OutOrder.
-        const ORDER_SCALE: f64 = 255.0 / 12.0;
         for i in 0..cells {
-            let a = (self.area[i] as f64).max(0.0);
-            let q = (a.ln_1p() * ORDER_SCALE + 0.5).floor().clamp(0.0, 255.0) as u8;
-            self.out_order[i] = q;
+            if self.area[i] > 0.0 { self.out_order[i] = flow_order(self.area[i]); }
         }
     }
+}
+
+#[inline]
+fn flow_order(area: f32) -> u8 {
+    const ORDER_SCALE: f64 = 255.0 / 12.0;
+    ((area as f64).ln_1p() * ORDER_SCALE + 0.5).floor().clamp(0.0, 255.0) as u8
 }
 
 thread_local! {
@@ -435,6 +429,18 @@ pub extern "C" fn meso_run(
             n_exp,
             diff_coeff,
             max_drop,
+            true,
         );
+    });
+}
+
+// Intermediate passes rebuild drainage and stream power exactly as meso_run.
+// No consumer reads the log-quantized order until the final routing pass.
+#[no_mangle]
+pub extern "C" fn meso_incision(
+    w: u32, h: u32, k_incision: f32, m_exp: f32, n_exp: f32, diff_coeff: f32, max_drop: f32,
+) {
+    MESO.with(|m| {
+        m.borrow_mut().run(w as usize, h as usize, 1, k_incision, m_exp, n_exp, diff_coeff, max_drop, false);
     });
 }

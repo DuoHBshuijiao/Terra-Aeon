@@ -55,7 +55,7 @@
                     break;
                 x = l;
             } return x; };
-            Cv.countries.forEach((k: any) => { k.sys = A.mapClass(k); });
+            Cv.countries.forEach((k: { sys: number }) => { k.sys = A.mapClass(k); });
             Cv.countries.forEach((k: any, i: number) => { const t = top(i), cl = k.sys, c = A.COL[cl], w = t !== i ? 0.5 : 0.36; for (let j = 0; j < 3; j++)
                 pal.system[i * 3 + j] = Math.round(c[j] * (1 - w) + 255 * w); });
         }
@@ -70,6 +70,44 @@
         const SURFACE_TILE_BUDGET = 32 * 1024 * 1024;
         const surfaceTileCache = new Map<string, SurfaceTileEntry>();
         let surfaceTileBytes = 0;
+        // One packed Float64 per land pixel, before applying topic strength.
+        // Bound this LRU separately so switching topics cannot evict a surface.
+        const SHADE_BUDGET = 6 * 1024 * 1024;
+        // Full-resolution overview strips use spare preview space only. Keep
+        // a fixed prefix if the grid is too large, avoiding a full LRU churn.
+        const overviewBands = new Map<string, SurfaceTileEntry>();
+        let overviewBytes = 0, overviewGrid = '';
+        function clearOverviewBands(): void {
+            for (const band of overviewBands.values()) dropShade(band);
+            overviewBands.clear();
+            overviewBytes = 0;
+        }
+        const shadeTiles = new Map<SurfaceTileEntry, { relief: number; values: Float64Array }>();
+        let shadeBytes = 0;
+        // A real topic switch in the overview predicts another at the next
+        // zoom level. Stop warming on the first switch or change of scale.
+        let warmScale = 0, warmBytes = 0, warmTiles = 0;
+        function dropShade(tile: SurfaceTileEntry): void {
+            const hit = shadeTiles.get(tile);
+            if (!hit) return;
+            shadeBytes -= hit.values.byteLength;
+            shadeTiles.delete(tile);
+        }
+        function reserveShade(tile: SurfaceTileEntry, limit: number): Float64Array | undefined {
+            // Lakes and out-of-map rows can only reduce the land count.
+            const cs = tile.cs;
+            let count = 0;
+            for (let i = 0; i < cs.length; i++) if (cs[i] > 0) count++;
+            const bytes = count * Float64Array.BYTES_PER_ELEMENT;
+            if (!count || bytes > limit) return;
+            dropShade(tile);
+            while (shadeBytes + bytes > SHADE_BUDGET || shadeTiles.size >= 64) {
+                const oldest = shadeTiles.keys().next().value;
+                if (!oldest) break;
+                dropShade(oldest);
+            }
+            return new Float64Array(count);
+        }
         function getSurfaceTile(key: string): SurfaceTileEntry | undefined {
             const hit = surfaceTileCache.get(key);
             if (!hit) return undefined;
@@ -81,6 +119,7 @@
             if (entry.bytes > SURFACE_TILE_BUDGET) return;
             const prev = surfaceTileCache.get(key);
             if (prev) {
+                dropShade(prev);
                 surfaceTileBytes -= prev.bytes;
                 surfaceTileCache.delete(key);
             }
@@ -89,7 +128,10 @@
                 if (oldestKey === undefined) break;
                 const oldest = surfaceTileCache.get(oldestKey);
                 surfaceTileCache.delete(oldestKey);
-                if (oldest) surfaceTileBytes -= oldest.bytes;
+                if (oldest) {
+                    dropShade(oldest);
+                    surfaceTileBytes -= oldest.bytes;
+                }
             }
             surfaceTileCache.set(key, entry);
             surfaceTileBytes += entry.bytes;
@@ -138,31 +180,49 @@
             t = Math.max(0, Math.min(1, t));
             return t * t * (3 - 2 * t);
         }
-        // Two box passes give a triangular kernel. All visible taps lie inside the padded tile.
+        // Renderer-local moving costs for native terrain only. No state from an
+        // interrupted tile (including its CoastContext) is shared across jobs.
+        const terrainTiming = { rowMs: 0.25, shadeMs: 28, scale: 0 };
+        // Keep the Float32 rounding after each horizontal/vertical pass. Once a
+        // row is in the ring, the next pass can safely overwrite its input row.
         function terrainLightField(z: Float32Array, w: number, h: number, radius: number): Float32Array {
-            const a = new Float32Array(z.length), b = new Float32Array(z.length);
-            const span = radius * 2 + 1;
-            for (let pass = 0; pass < 2; pass++) {
-                const input = pass ? b : z;
-                for (let y = 0; y < h; y++) {
-                    const row = y*w;
-                    let sum = 0;
-                    for (let k = -radius; k <= radius; k++) sum += Math.max(0, input[row+Math.max(0,k)]);
-                    for (let x = 0; x < w; x++) {
-                        a[row+x] = sum/span;
-                        sum += Math.max(0,input[row+Math.min(w-1,x+radius+1)]) - Math.max(0,input[row+Math.max(0,x-radius)]);
-                    }
+            const span = radius * 2 + 1, capacity = span + 1;
+            const ring = new Float32Array(w * capacity), sums = new Float64Array(w);
+            const scan = new Float32Array(w + 2 * radius), out = new Float32Array(z.length);
+            function horizontal(input: Float32Array, y: number, dest: number): void {
+                const src = y * w;
+                for (let x = 0; x < w; x++) scan[x + radius] = Math.max(0, input[src + x]);
+                for (let k = 0; k < radius; k++) {
+                    scan[k] = scan[radius];
+                    scan[w + radius + k] = scan[w + radius - 1];
                 }
-                for (let x = 0; x < w; x++) {
-                    let sum = 0;
-                    for (let k = -radius; k <= radius; k++) sum += a[x+Math.max(0,k)*w];
-                    for (let y = 0; y < h; y++) {
-                        b[y*w+x] = sum/span;
-                        sum += a[x+Math.min(h-1,y+radius+1)*w] - a[x+Math.max(0,y-radius)*w];
+                let sum = 0;
+                for (let k = 0; k < span; k++) sum += scan[k];
+                for (let x = 0; x < w - 1; x++) {
+                    ring[dest + x] = sum / span;
+                    sum += scan[x + span] - scan[x];
+                }
+                ring[dest + w - 1] = sum / span;
+            }
+            for (let pass = 0; pass < 2; pass++) {
+                const input = pass ? out : z;
+                sums.fill(0);
+                for (let k = 0; k < span; k++) {
+                    const row = k * w;
+                    if (k && k <= radius) ring.copyWithin(row, 0, w);
+                    else horizontal(input, Math.min(h - 1, Math.max(0, k - radius)), row);
+                    for (let x = 0; x < w; x++) sums[x] += ring[row + x];
+                }
+                for (let y = 0; y < h; y++) {
+                    const row = y * w, enter = ((y + span) % capacity) * w, leave = (y % capacity) * w;
+                    horizontal(input, Math.min(h - 1, y + radius + 1), enter);
+                    for (let x = 0; x < w; x++) {
+                        out[row + x] = sums[x] / span;
+                        sums[x] += ring[enter + x] - ring[leave + x];
                     }
                 }
             }
-            return b;
+            return out;
         }
         const INV_SQRT2_REN = 0.7071067811865475;
         function ridgeBasis(along: number, across: number, invWave: number): number {
@@ -170,15 +230,34 @@
             const r = 1.035 - Math.sqrt(spine * spine + 0.0064);
             return r * r;
         }
-        function uplandNoise(x: number, y: number, km: number, elevation: number, strikeC2: number, strikeS2: number, tect: number): number {
-            const zone = n2Ren(x / 175 + 9, y / 175 - 12);
+        const mountainScratch = new Float64Array(3);
+        function uplandNoise(x: number, y: number, km: number, elevation: number, strikeC2: number, strikeS2: number,
+            tect: number, inputs?: Float64Array, i = 0): number {
+            if (!inputs || !Number.isFinite(inputs[i])) {
+                inputs = mountainScratch;
+                i = 0;
+                G.Noise.mountainInputs(n2Ren, j2, x, y, inputs, i);
+            }
+            const zone = inputs[i];
             const hills = reliefFade((zone + 0.35) * 1.55);
             const plateau = reliefFade((elevation - 650) / 1600);
             const rugged = Math.min(1, reliefFade((elevation - 950) / 2300 + zone * 0.55) * (0.72 + 0.56 * tect));
             // 低地保留连片平原。高原面与侵蚀带交替，扭曲场同时控制局部山势。
             const amp = 12 + 105 * hills + plateau * (75 + 85 * hills);
-            const dx = 8 * j2(x / 65, y / 65) + 1.5 * n2Ren(x / 13, y / 13);
-            const dy = 9 * j2(x / 70 + 17, y / 70) + 1.6 * j2(x / 14, y / 14);
+            const dx = inputs[i + 1], dy = inputs[i + 2];
+            // Zero ridge weight needs no strike basis. The first three wavelengths all have unit bend.
+            // Keep the original octave order and multiplications, including the fade at the last octave.
+            if (rugged === 0) {
+                let sum = 0, gain = 1;
+                const cutoff = 4 * km, ux = x + dx, uy = y + dy;
+                for (let wave = 48; wave > 0.09 && wave > cutoff; wave *= 0.40625) {
+                    const bend = Math.min(1, 0.22 + wave / 10), invW = 1 / wave;
+                    const wx = bend === 1 ? ux : x + dx * bend, wy = bend === 1 ? uy : y + dy * bend;
+                    sum += gain * reliefFade(wave / cutoff - 1) * n2Ren(wx * invW, wy * invW);
+                    gain *= wave > 2 ? 0.49 : 0.40;
+                }
+                return amp * sum;
+            }
             // 固定 4 方向基（0°/90°/45°/135°）按 (cos2θ, sin2θ) 做 C1 平滑混合：
             // 彻底消除空间变角旋转全局坐标产生的原点杠杆条纹、粗网格折缝与山峰奇点。
             const c2 = Math.max(-1, Math.min(1, strikeC2));
@@ -214,19 +293,42 @@
             }
             return amp * sum;
         }
-        // 双线性混合四角流域归属。不同流域交界抬高分水岭，汇流平原降低振幅。
-        function drainageRelief(gx: number, gy: number, e: number): number {
+        // 地貌和流域共享格心定位。地貌用原始双线性权重，流域仍用平滑权重。
+        function reliefFields(gp: GeomorphFieldPack | null, gx: number, gy: number, e: number, km: number): number {
             const ids: Uint8Array | undefined = HyRen.basinId;
             const flow: Float32Array | undefined = HyRen.q;
-            if (!ids || !flow) return 1;
+            if (!gp && (!ids || !flow)) return 1;
             const x = gx - 0.5, y = Math.max(0, Math.min(HRen - 1, gy - 0.5));
             const ix = Math.floor(x), iy = Math.floor(y);
-            const left = ((ix % WRen) + WRen) % WRen, right = (left + 1) % WRen;
+            const left = ix >= 0 && ix < WRen ? ix : ((ix % WRen) + WRen) % WRen, right = left + 1 === WRen ? 0 : left + 1;
             const row = iy * WRen, next = Math.min(iy + 1, HRen - 1) * WRen;
             const a = row + left, b = row + right, c = next + left, d = next + right;
-            const tx = reliefFade(x - ix), ty = reliefFade(y - iy);
-            const q = (flow[a] * (1 - tx) + flow[b] * tx) * (1 - ty) + (flow[c] * (1 - tx) + flow[d] * tx) * ty;
-            const flood = reliefFade(q / Math.max(1, HyRen.qth || 1)) * (1 - reliefFade(e / 900));
+            const fx = x - ix, fy = y - iy;
+            if (gp && gp.W === WRen && gp.H === HRen) {
+                // 与 GeomorphFields.sampleFields 的乘加次序、归一化保持一致。
+                const wa = (1 - fx) * (1 - fy), wb = fx * (1 - fy), wc = (1 - fx) * fy, wd = fx * fy;
+                const C = gp.strikeCos2, S = gp.strikeSin2, T = gp.tectonicActivity, A = gp.aggradation;
+                geoSampleRen.strikeCos2 = (C[a]*wa + C[b]*wb + C[c]*wc + C[d]*wd) * (1 / 127);
+                geoSampleRen.strikeSin2 = (S[a]*wa + S[b]*wb + S[c]*wc + S[d]*wd) * (1 / 127);
+                geoSampleRen.tectonicActivity = (T[a]*wa + T[b]*wb + T[c]*wc + T[d]*wd) * (1 / 255);
+                geoSampleRen.aggradation = (A[a]*wa + A[b]*wb + A[c]*wc + A[d]*wd) * (1 / 255);
+                geoSampleRen.sandSupply = 0;
+                if (km < 2.5 && geoSampleRen.aggradation > 0.3) {
+                    const sand = gp.sandSupply;
+                    geoSampleRen.sandSupply = (sand[a]*wa + sand[b]*wb + sand[c]*wc + sand[d]*wd) * (1 / 255);
+                    if (geoSampleRen.sandSupply > 0.15) {
+                        const X = gp.aeolianX, Y = gp.aeolianY;
+                        geoSampleRen.aeolianX = (X[a]*wa + X[b]*wb + X[c]*wc + X[d]*wd) * (1 / 127);
+                        geoSampleRen.aeolianY = (Y[a]*wa + Y[b]*wb + Y[c]*wc + Y[d]*wd) * (1 / 127);
+                    }
+                }
+            } else if (gp) {
+                (G.GeomorphFields as GeomorphFieldsApi).sampleFields(gp, gx, gy, geoSampleRen);
+            }
+            if (!ids || !flow) return 1;
+            const tx = reliefFade(fx), ty = reliefFade(fy);
+            const q = e >= 900 ? 0 : (flow[a] * (1 - tx) + flow[b] * tx) * (1 - ty) + (flow[c] * (1 - tx) + flow[d] * tx) * ty;
+            const flood = q > 0 ? reliefFade(q / Math.max(1, HyRen.qth || 1)) * (1 - reliefFade(e / 900)) : 0;
             const horizontal = (ids[a] !== ids[b] ? 1 - ty : 0) + (ids[c] !== ids[d] ? ty : 0);
             const vertical = (ids[a] !== ids[c] ? 1 - tx : 0) + (ids[b] !== ids[d] ? tx : 0);
             const divide = Math.max(horizontal * tx * (1 - tx), vertical * ty * (1 - ty));
@@ -242,63 +344,27 @@
         }
         const naturalRelief = world.cfg.terrainV >= 2 && !world.cfg.earthReference && !world.cfg.terrainInput &&
             !PRen.terrainImport && !PRen.editedLakes && !faithful && !surveyedRen && !PRen.surveyedRelief;
-        const ridgeWarp = naturalRelief ? G.Noise.simplex3(world.cfg.seed + 4751) : null;
-        // 沿等高线方向扩散两步，抹掉多格台阶的拐角。峰顶、谷底和无坡度处不扩散。
-        let ridgeField: Float32Array | undefined;
-        function roundedRidges(): Float32Array {
-            if (ridgeField) return ridgeField;
-            let src: Float32Array = elevDRen;
-            for (let pass = 0; pass < 2; pass++) {
-                const dst = src.slice();
-                for (let y = 1; y < HRen - 1; y++) for (let x = 0; x < WRen; x++) {
-                    const i = y * WRen + x, z = src[i];
-                    if (z <= 450 || HyRen.lake?.[i]) continue;
-                    const l = x ? i - 1 : i + WRen - 1, r = x + 1 < WRen ? i + 1 : i + 1 - WRen;
-                    const w = src[l], east = src[r], n = src[i - WRen], s = src[i + WRen];
-                    if (z > Math.max(w, east, n, s) || z < Math.min(w, east, n, s)) continue;
-                    // 对角邻格也参与估计法线，避免阶梯边缘的梯度只指向横轴或纵轴。
-                    const dx = (2*(east-w) + src[r-WRen] + src[r+WRen] - src[l-WRen] - src[l+WRen]) / 8;
-                    const dy = (2*(s-n) + src[l+WRen] + src[r+WRen] - src[l-WRen] - src[r-WRen]) / 8;
-                    const cross = (src[r + WRen] - src[r - WRen] - src[l + WRen] + src[l - WRen]) / 4;
-                    // 沿单位切向 (-dy, dx) 的二阶导数。正则项使近水平地表保持稳定。
-                    const bend = (dy * dy * (w + east - 2*z) + dx * dx * (n + s - 2*z) - 2*dx*dy*cross)
-                        / (dx * dx + dy * dy + 250 * 250);
-                    dst[i] = Math.max(Math.min(w, east, n, s), Math.min(Math.max(w, east, n, s), z + 0.23 * bend));
-                }
-                src = dst;
-            }
-            ridgeField = src;
-            return src;
-        }
-        // 在球面上扰动粗格高程的取样位置。只叠加差值，保留岸坡收口、湖面与后续河槽下切。
-        function ridgeOffset(gx: number, gy: number, km: number, e: number): number {
+        const ridgeWarp: ((x: number, y: number, rawBase?: number) => number) | null = naturalRelief
+            ? G.Noise.ridgeSampler(WRen, HRen, world.cfg.seed, elevDRen, HyRen.lake) : null;
+        function ridgeOffset(gx: number, gy: number, km: number, e: number, rawBase?: number, prepared?: number): number {
             if (!ridgeWarp || e <= 450) return 0;
-            const r = WRen / (2 * Math.PI), lon = gx / r, lat = Math.PI * (0.5 - gy / HRen);
-            const c = Math.cos(lat), x = r * c * Math.cos(lon), y = r * c * Math.sin(lon), z = r * Math.sin(lat);
-            const dx = 0.95 * ridgeWarp(x * .12, y * .12, z * .12) + 0.34 * ridgeWarp(x * .36, y * .36, z * .36);
-            const dy = 0.95 * ridgeWarp(x * .12 + 19, y * .12, z * .12) + 0.34 * ridgeWarp(x * .36, y * .36 + 7, z * .36);
-            // 沿原方向柔和限幅，避免窄脊跨过半格后改变相邻山谷的位置。
-            const distance = Math.sqrt(dx * dx + dy * dy);
-            const scale = distance > 0.25 ? (0.25 + 0.13 * Math.tanh((distance - 0.25) / 0.13)) / distance : 1;
-            const u = gx + dx * scale, v = gy + dy * scale * Math.min(1, 4 * c);
-            const raw = G.Noise.surfaceRaw(elevDRen, WRen, HRen, u, v);
-            const round = G.Noise.bspline(roundedRidges(), WRen, HRen, u, v);
-            const base = G.Noise.surfaceRaw(elevDRen, WRen, HRen, gx, gy);
+            const residual = prepared !== undefined && Number.isFinite(prepared) ? prepared : ridgeWarp(gx, gy, rawBase);
             // 陡坡上固定的米数上限会把等高线钉回格边。随高程放宽上限，保留低山的保护。
             const limit = 520 + 0.6 * Math.max(0, e - 1000);
-            return limit * Math.tanh((raw + 0.88 * (round - raw) - base) / limit) *
+            return limit * Math.tanh(residual / limit) *
                 reliefFade((e - 450) / 1200) * reliefFade((12 - km) / 6);
         }
-        function uplandHeight(gx: number, gy: number, km: number, e: number, floor: number, strength: number): number {
+        function uplandHeight(gx: number, gy: number, km: number, e: number, floor: number, strength: number, rawBase?: number,
+            prepared?: number, inputs?: Float64Array, index = 0): number {
             if (km >= 12 || e <= floor + 2 || faithful || surveyedRen || PRen.surveyedRelief) return e;
             const x = (gx - Math.floor(gx / WRen) * WRen) * cellKmRen, y = gy * cellKmRen;
             const circumference = WRen * cellKmRen;
             const gp = ensureGeomorph();
+            const drainage = reliefFields(gp, gx, gy, e, km);
             let strikeC2 = 0.28, strikeS2 = 0.96, tect = 0.5, aggr = 0, sand = 0, aeolX = 0, aeolY = 0;
             let fanDelta = 0;
             if (gp) {
                 const mod = G.GeomorphFields as GeomorphFieldsApi;
-                mod.sampleFields(gp, gx, gy, geoSampleRen);
                 strikeC2 = geoSampleRen.strikeCos2;
                 strikeS2 = geoSampleRen.strikeSin2;
                 tect = geoSampleRen.tectonicActivity;
@@ -313,28 +379,27 @@
             const bedrockMask = Math.max(0.06, 1 - 0.92 * aggr);
             const mc = km < 4.5 ? ensureMeso() : null;
             const serial = mc && G.MesoTerrain?.sampleMeso ? reliefFade((4.5-km)/3.5) : 0;
-            let d = serial === 1 ? 0 : uplandNoise(x, y, km, e, strikeC2, strikeS2, tect);
+            let d = serial === 1 ? 0 : uplandNoise(x, y, km, e, strikeC2, strikeS2, tect, inputs, index);
             const seam = Math.min(200, circumference * 0.25);
             if (serial < 1 && x > circumference - seam)
                 d += (uplandNoise(x - circumference, y, km, e, strikeC2, strikeS2, tect) - d) * reliefFade((x - circumference + seam) / seam);
             // 保留宏观峰顶轮廓，同时在高海拔维持脊线与河谷下切细节；仅对极高处上冲尖峰做平滑封顶。
             const high = reliefFade((e - 4000) / 2000);
             const scale = d >= 0 ? 1 - 0.30 * high : 1 - 0.20 * high;
-            const drainage = drainageRelief(gx, gy, e);
             d = (d * drainage + Math.max(0, drainage - 1) * 110 * reliefFade(1 - km / 12)) * bedrockMask;
             // L2 中观 FastScape 树枝状侵蚀 + L3 顺坡微冲沟（近景 km < 4.5 渐入）
             let mesoDelta = 0;
             if (serial > 0) {
                 const mt = G.MesoTerrain as {
-                    sampleMeso?: (cache: unknown, gx: number, gy: number, out: typeof mesoSampleRen) => typeof mesoSampleRen;
+                    sampleMeso?: (cache: unknown, gx: number, gy: number, out: typeof mesoSampleRen, heightOnly?: boolean) => typeof mesoSampleRen;
                 } | undefined;
                 if (mc && mt?.sampleMeso) {
-                    mt.sampleMeso(mc, gx, gy, mesoSampleRen);
+                    const wave = Math.min(2.5, cellKmRen / 16);
+                    mt.sampleMeso(mc, gx, gy, mesoSampleRen, km >= wave / 3);
                     const mesoFade = serial;
                     mesoDelta = mesoSampleRen.deltaH * mesoFade;
                     // Band-limit fine relief below the erosion grid: fold-free warp on octave 1
                     // with C1 4-direction downslope elongation, and decoupled isotropic fine octaves.
-                    const wave = Math.min(2.5, cellKmRen / 16);
                     if (km < wave / 3) {
                         const gMag = Math.hypot(mesoSampleRen.gradX, mesoSampleRen.gradY);
                         const steep = reliefFade(gMag / cellKmRen / 65);
@@ -401,7 +466,7 @@
                 }
             }
             const headroom = e - floor;
-            let delta = (ridgeOffset(gx, gy, km, e) * bedrockMask + (d * scale + fanDelta) * (1 - serial) + mesoDelta + duneDelta) * strength * reliefFade(headroom / 130);
+            let delta = (ridgeOffset(gx, gy, km, e, rawBase, prepared) * bedrockMask + (d * scale + fanDelta) * (1 - serial) + mesoDelta + duneDelta) * strength * reliefFade(headroom / 130);
             if (delta > 0) {
                 const capBlend = reliefFade((e - 4600) / 1200);
                 if (capBlend > 0) {
@@ -423,7 +488,7 @@
         const TRIBAL = hexRen('#efe6d2'), WILD = hexRen('#f3efe6'), LAKE = hexRen('#a7d3ea'), COAST = hexRen('#3d5a73'), SEAFLAT = hexRen('#b9dcec'), LANDFLAT = hexRen('#e9e4d2');
         // 分类数据的颜色：四邻格按双线性权重混合 → 自然渐变（不出现方块）
         const SNOW_AMT = [0, 0.34, 0.86, 0.22, 0.8];
-        const civCol = (topic: string, vi: number, out: any) => {
+        const civCol = (topic: string, vi: number, out: number[]) => {
             let id = -1, arr: any = null;
             if (topic === 'country' || topic === 'govern' || topic === 'heritage' || topic === 'poi') {
                 id = Cv.country[vi];
@@ -482,7 +547,7 @@
         const FULL: Record<string, number> = { country: 1, govern: 1, province: 1, heritage: 1, poi: 1, atlas: 1, system: 1, dejure: 1 };
         // 法理疆域：全分辨率区块编号图上的最高法理头衔；有国家而无法理头衔的土地画浅灰褐，无主之地沿用部族 / 荒野底色
         const DJ_NONE = hexRen('#e4ddcf');
-        const dejureCol = (f: number, out: any, A?: any) => {
+        const dejureCol = (f: number, out: number[], A?: ArrayLike<number>) => {
             const t = (A || Cv.dejureF)[f];
             if (t >= 0) {
                 out[0] = pal.dejure[t * 3];
@@ -496,7 +561,7 @@
             out[2] = c[2];
         };
         // 附庸国 → 直接宗主（-1 为独立）；地图上附庸只用同色系，不画斜纹
-        const VAS = (() => { const v = new Int16Array(Cv.countries.length).fill(-1); let any = false; Cv.countries.forEach((k: any, i: number) => { if (k.liege !== undefined && k.liege >= 0 && k.liege !== i) {
+        const VAS = (() => { const v = new Int16Array(Cv.countries.length).fill(-1); let any = false; Cv.countries.forEach((k: { liege?: number }, i: number) => { if (k.liege !== undefined && k.liege >= 0 && k.liege !== i) {
             v[i] = k.liege;
             any = true;
         } }); return any ? v : null; })();
@@ -549,7 +614,7 @@
         // 疆界松散的国家（apply.js 标出 gradKm）：与历史时间线一样由都城向外渐淡、与相邻的部族之地相互晕开，不画硬边。
         // 软层在半分辨率网格上：松散国家的格记“预乘透明度的颜色”，无主陆地记透明（参与平均、使边缘淡出），疆界清晰的国家与水面不参与；
         // 两遍方框模糊后逐像素双线性取样，叠在部族底色上
-        const GRADK = Cv.countries.map((k: any) => k.gradKm > 0 ? k.gradKm : 0), anyGrad = GRADK.some((v: number) => v > 0);
+        const GRADK = Cv.countries.map((k: { gradKm: number }) => k.gradKm > 0 ? k.gradKm : 0), anyGrad = GRADK.some((v: number) => v > 0);
         let SOFT: any = null;
         function softLayer() {
             if (SOFT || !anyGrad)
@@ -557,7 +622,7 @@
             const N0 = vW * vH, Rk = (Cv.hist && Cv.hist.R) || world.cfg.radius || 6371;
             const L = [new Float32Array(N0), new Float32Array(N0), new Float32Array(N0), new Float32Array(N0), new Float32Array(N0)]; // R·a, G·a, B·a, a, 覆盖
             const unit = (i: number) => { const y = (i / vW) | 0, x = i - y * vW, lon = (x + 0.5) / vW * 2 * Math.PI, lat = (0.5 - (y + 0.5) / vH) * Math.PI; return [Math.cos(lat) * Math.cos(lon), Math.cos(lat) * Math.sin(lon), Math.sin(lat)]; };
-            const capU = Cv.countries.map((k: any, i: number) => GRADK[i] ? unit(k.gradCell >= 0 ? k.gradCell : 0) : null);
+            const capU = Cv.countries.map((k: { gradCell: number }, i: number) => GRADK[i] ? unit(k.gradCell >= 0 ? k.gradCell : 0) : null);
             for (let i = 0; i < N0; i++) {
                 if (!Cv.land[i] || Cv.ice[i])
                     continue;
@@ -575,7 +640,7 @@
                 L[3][i] = t;
             }
             const T = new Float32Array(N0), Rb = 2;
-            const pass = (A: any) => {
+            const pass = (A: Float32Array) => {
                 for (let y = 0; y < vH; y++) {
                     const row = y * vW;
                     let v = 0;
@@ -841,7 +906,7 @@
                 }
             }
             {
-                const qq: number[] = [], nb4 = (f: number, fn: any) => { const y = (f / WRen) | 0, x = f - y * WRen; if (y > 0)
+                const qq: number[] = [], nb4 = (f: number, fn: (cell: number) => void) => { const y = (f / WRen) | 0, x = f - y * WRen; if (y > 0)
                     fn(f - WRen); if (y < HRen - 1)
                     fn(f + WRen); fn(y * WRen + (x + 1) % WRen); fn(y * WRen + (x - 1 + WRen) % WRen); };
                 const ok = (m: number) => m !== -2 && m !== -4 && m !== NEED;
@@ -898,6 +963,58 @@
             snowField[i] = ClRen.snow[i] === 1 ? .08 + .14 * Math.max(0, Math.min(1, -ClRen.Tann[i]/12)) :
                 SNOW_AMT[ClRen.snow[i]] || 0;
         const frostField = Float32Array.from(ClRen.frost);
+        // 与 Noise.bspline 一样先横向再纵向累加。放大时相邻像素行反复读取同一组
+        // 四行，按源行号循环保存横向结果；只在实际读取积雪或雪线时填充。
+        // The two snow fields use the same columns. Compute the cubic weights
+        // once per tile and keep the original sum order in both directions.
+        function snowColumns(columns: Float64Array): { left: Int32Array; weights: Float64Array } {
+            const left = new Int32Array(columns.length), weights = new Float64Array(columns.length * 4);
+            for (let px = 0; px < columns.length; px++) {
+                const fx = columns[px] - 0.5, ix = Math.floor(fx), t = fx - ix, u = 1 - t;
+                left[px] = ((ix - 1) % WRen + WRen) % WRen;
+                weights[4*px] = u*u*u / 6;
+                weights[4*px+1] = (3*t*t*t - 6*t*t + 4) / 6;
+                weights[4*px+2] = (-3*t*t*t + 3*t*t + 3*t + 1) / 6;
+                weights[4*px+3] = t*t*t / 6;
+            }
+            return { left, weights };
+        }
+        function snowSpline(field: ArrayLike<number>, grid: ReturnType<typeof snowColumns>): (px: number, gy: number) => number {
+            const columns = grid.left, weights = grid.weights;
+            const rows = Array.from({ length: 4 }, () => new Float64Array(columns.length));
+            const source = [-1, -1, -1, -1];
+            function horizontal(y: number): Float64Array<ArrayBuffer> {
+                const slot = y & 3, row = rows[slot];
+                if (source[slot] === y) return row;
+                source[slot] = y;
+                const start = y * WRen;
+                for (let px = 0; px < columns.length; px++) {
+                    const a = columns[px], b = a + 1 === WRen ? 0 : a + 1;
+                    const c = b + 1 === WRen ? 0 : b + 1, d = c + 1 === WRen ? 0 : c + 1;
+                    row[px] = field[start + a] * weights[4*px] + field[start + b] * weights[4*px+1] +
+                        field[start + c] * weights[4*px+2] + field[start + d] * weights[4*px+3];
+                }
+                return row;
+            }
+            let lastY = NaN, a = rows[0], b = rows[1], c = rows[2], d = rows[3];
+            let wa = 0, wb = 0, wc = 0, wd = 0;
+            return (px, gy) => {
+                if (gy !== lastY) {
+                    lastY = gy;
+                    const fy = Math.min(HRen - 1, Math.max(0, gy - 0.5)), iy = Math.floor(fy);
+                    const t = fy - iy, u = 1 - t;
+                    a = horizontal(Math.max(0, iy - 1));
+                    b = horizontal(iy);
+                    c = horizontal(Math.min(HRen - 1, iy + 1));
+                    d = horizontal(Math.min(HRen - 1, iy + 2));
+                    wa = u*u*u / 6;
+                    wb = (3*t*t*t - 6*t*t + 4) / 6;
+                    wc = (-3*t*t*t + 3*t*t + 3*t + 1) / 6;
+                    wd = t*t*t / 6;
+                }
+                return wa * a[px] + wb * b[px] + wc * c[px] + wd * d[px];
+            };
+        }
         function bl3(t: { gw: number; gh: number; arr: ArrayLike<number> }, gx: number, gy: number) {
             const gw = t.gw, gh = t.gh, A = t.arr;
             const fx = gx / WRen * gw - 0.5, fy = Math.min(gh - 1.001, Math.max(0, gy / HRen * gh - 0.5));

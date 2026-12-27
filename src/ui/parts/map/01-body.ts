@@ -204,7 +204,7 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
     catch (_e: unknown) {
         SPath = null;
     }
-    MP.newPath = function (this: any) { return SPath ? new SPath(this.W, this.H) : new Path2D(); };
+    MP.newPath = function (this: { W: number; H: number }) { return SPath ? new SPath(this.W, this.H) : new Path2D(); };
     interface MapTileCoord {
         z: number;
         tx: number;
@@ -382,7 +382,7 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
     };
     MapView.lineCopies = (width: any, west: any, east: any, left: any, right: any) => {
         const first = Math.ceil((left - east) / width), last = Math.floor((right - west) / width);
-        const copies: any = [];
+        const copies: number[] = [];
         for (let k: any = first; k <= last; k++)
             copies.push(k);
         return copies;
@@ -642,7 +642,7 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
         else
             v.y = Math.min(0, Math.max(this.vh - mh, v.y));
     };
-    MP.zoomRel = function (this: any) { return this.view.s / this.fitScale(); };
+    MP.zoomRel = function (this: { view: { s: number }; fitScale(): number }) { return this.view.s / this.fitScale(); };
     MP.toGrid = function (this: { view: { x: number; y: number; s: number } }, sx: number, sy: number): [number, number] { return [(sx - this.view.x) / this.view.s, (sy - this.view.y) / this.view.s]; };
     MP.toScreen = function (this: { view: { x: number; y: number; s: number } }, gx: number, gy: number): [number, number] { return [this.view.x + gx * this.view.s, this.view.y + gy * this.view.s]; };
     MP.clearMotionPreview = function (this: any) {
@@ -671,6 +671,7 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
         if (s1 === s0)
             return;
         const lg = Math.log(s1 / s0), t0 = performance.now(), entry = this.detail.entry;
+        let triedCenter = false;
         const step = (now: number) => {
             if (entry && entry !== this.detail.entry) { this.stopMotion(); return; }
             const p = duration > 0 ? Math.min(1, Math.max(0, now - t0) / duration) : 1, e = 1 - Math.pow(1 - p, 3), s = p === 1 ? s1 : s0 * Math.exp(lg * e);
@@ -685,15 +686,23 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
                 this.clearMotionPreview();
             }
             this.draw();
-            if (p < 1)
+            if (p < 1) {
                 this.motion = requestAnimationFrame(step);
-            else
-                this.scheduleFrame();
+                // Once the wheel target has held for half the easing interval, start only its focal tile.
+                // A new event replaces this animation and restarts the quiet interval.
+                if (!triedCenter && p >= 0.5 && this.wheelGoal === s1 && s1 > s0 && !this.wheelFrame &&
+                    !G.AtlasViewport.android && !this.isDragging && !this.surfaceEnabled && !this.inflight?.size &&
+                    this.tileZoom() >= 3 && this.tileZoom() === this.tileZoom(s1) && this.rasterTopic() === 'terrain') {
+                    triedCenter = true;
+                    this.startWheelCenter = true;
+                    try { this.scheduleFrame(); } finally { this.startWheelCenter = false; }
+                }
+            } else this.scheduleFrame();
         };
         this.motion = requestAnimationFrame(step);
         return s1;
     };
-    MP.stopMotion = function (this: any) {
+    MP.stopMotion = function (this: { motion: number; wheelFrame: number; wheelGoal: number | null }): void {
         if (this.motion) cancelAnimationFrame(this.motion);
         if (this.wheelFrame) cancelAnimationFrame(this.wheelFrame);
         this.motion = this.wheelFrame = 0;
@@ -771,7 +780,7 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
         this.motion = requestAnimationFrame(step);
     };
     // ---------- 栅格 ----------
-    MP.rasterTopic = function (this: any) {
+    MP.rasterTopic = function (this: { app: { topic(): string } }): string {
         return G.Studio?.territoryDraft ? 'terrain' : this.app.topic();
     };
     MP.rasterKey = function (this: any, auxOverride?: Record<string, unknown>, surfaceEnabled: boolean = !!this.surfaceEnabled): string { const a = this.app, x = auxOverride || a.aux; return JSON.stringify([this.gen || 0, this.rasterTopic(), a.topic() === 'magic' ? [a.magic?.mode, a.season] : 0, a.tab === 'season' && (this.rasterTopic() !== 'scurrent' || x.snow) ? a.season : 0, a.data?.magic && x.naturals, x.elev, x.depth, x.lakes, x.snow, x.frost, x.landform, x.rivers, x.coast, x.nominal, G.Render.analyticalTopics.has(this.rasterTopic()) ? 'thematic' : x.style, !!x.gray, !!surfaceEnabled, G.Studio?.terrainPreview?.key, a.topic() === 'compo' ? [x.hum, x.humA] : 0, !!a.djRoot]); };
@@ -941,10 +950,14 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
     // ---------- 瓦片（类似谷歌/苹果地图的分块加载） ----------
     const TILE = 256;
     const MAX_TILE_Z = 14;
-    MP.tileZoom = function (this: any): number {
+    MP.tileZoom = function (this: {
+        d?: unknown; W: number; view: { s: number }; dpr: number; texDataKey?: string; texKey?: string;
+        tex?: { width: number }; backdrop?(): { width: number } | null; fullOverviewWidth?: number;
+        detail?: { active: boolean };
+    }, scale?: number): number {
         if (!this.d || !(this.W > 0))
             return 0;
-        const screenWorldPx = this.view.s * this.dpr * this.W;
+        const screenWorldPx = (scale ?? this.view.s) * this.dpr * this.W;
         const readyBase = this.texDataKey === this.texKey && this.tex
             ? this.tex.width
             : (this.backdrop?.()?.width || 0);
@@ -955,17 +968,40 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
         // 临界处仅容忍约 6% 轻微放大即切入下一级瓦片，避免卡在欠采样区间出现模糊海岸线与等高线。
         return Math.max(1, Math.min(this.detail?.active ? 10 : MAX_TILE_Z, Math.ceil(Math.log2(need) - 0.08)));
     };
-    MP.tileGeom = function (this: any, z: number) { const g = (this.W / 2048) / Math.pow(2, z); return { g, span: TILE * g, nx: Math.ceil(this.W / (TILE * g)), ny: Math.ceil(this.H / (TILE * g)) }; };
+    MP.tileGeom = function (this: { W: number; H: number }, z: number) { const g = (this.W / 2048) / Math.pow(2, z); return { g, span: TILE * g, nx: Math.ceil(this.W / (TILE * g)), ny: Math.ceil(this.H / (TILE * g)) }; };
     MP.tilesForBounds = function (this: { tileGeom(z: number): { span: number; nx: number; ny: number }; H: number }, z: number, gx0: number, gy0: number, gx1: number, gy1: number, prioritize: boolean = true): MapTileCoord[] {
         const { span, nx, ny } = this.tileGeom(z);
         if (!(span > 0) || !Number.isFinite(span)) return [];
         const y0 = Math.max(0, gy0), y1 = Math.min(this.H, gy1);
-        if (y1 < y0) return [];
+        if (!(y1 > y0 && gx1 > gx0)) return [];
         const out: MapTileCoord[] = [], cx = (gx0 + gx1) / 2, cy = (y0 + y1) / 2;
-        for (let ty = Math.max(0, Math.floor(y0 / span)); ty <= Math.min(ny - 1, Math.floor(y1 / span)); ty++)
-            for (let tx = Math.floor(gx0 / span); tx <= Math.floor(gx1 / span); tx++)
-                out.push({ z, tx, ty, txm: ((tx % nx) + nx) % nx, d: Math.hypot((tx + 0.5) * span - cx, (ty + 0.5) * span - cy) });
-        if (prioritize) out.sort((a, b) => a.d - b.d);
+        // 视口与导出范围均为左闭右开，右边或下边恰好贴边的下一块没有可见像素。
+        const endX = Math.ceil(gx1 / span), endY = Math.min(ny, Math.ceil(y1 / span));
+        for (let ty = Math.floor(y0 / span); ty < endY; ty++) {
+            const height = Math.min(y1, (ty + 1) * span) - Math.max(y0, ty * span);
+            for (let tx = Math.floor(gx0 / span); tx < endX; tx++) {
+                const width = Math.min(gx1, (tx + 1) * span) - Math.max(gx0, tx * span);
+                // 中心优先，距离相近时先补覆盖较多屏幕的瓦片。跨经线仍按实际屏幕位置排序。
+                const distance = Math.hypot((tx + 0.5) * span - cx, (ty + 0.5) * span - cy);
+                const d = prioritize ? distance / Math.sqrt(width * height) : distance;
+                out.push({ z, tx, ty, txm: ((tx % nx) + nx) % nx, d });
+            }
+        }
+        if (prioritize) {
+            out.sort((a, b) => a.d - b.d);
+            // At deep zoom the focal pixel can sit exactly on a tile corner.
+            // Break equal-coverage ties using the same half-open owner as the sampler.
+            if (z >= 3 && out.length > 1) {
+                const tx = Math.floor(cx / span), ty = Math.floor(cy / span);
+                const index = out.findIndex(t => t.tx === tx && t.ty === ty);
+                if (index > 0 && out[index].d <= out[0].d + 1e-12) {
+                    // Visit a shared edge before the diagonally opposite corner.
+                    const tied = out.splice(0, index + 1);
+                    const steps = (t: MapTileCoord) => Math.abs(t.tx - tx) + Math.abs(t.ty - ty);
+                    out.unshift(...tied.sort((a, b) => steps(a) - steps(b)));
+                }
+            }
+        }
         return out;
     };
     MP.visibleTiles = function (this: { view: { x: number; y: number; s: number }; tilesForBounds(z: number, gx0: number, gy0: number, gx1: number, gy1: number, prioritize?: boolean): MapTileCoord[]; vw: number; vh: number; H: number }, z: number, prioritize: boolean = true): MapTileCoord[] {
@@ -1094,7 +1130,10 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
             z--;
         return z;
     };
-    MP.scheduleFrame = function (this: any) {
+    function desktopTileMotion(map: { isDragging?: boolean; motion?: number }): boolean {
+        return !G.AtlasViewport.android && !!(map.isDragging || map.motion);
+    }
+    MP.scheduleFrame = function (this: { tileTimer: number; lastTileScheduleAt: number; updateTiles(): void }): void {
         if (this.tileTimer) {
             clearTimeout(this.tileTimer);
             this.tileTimer = 0;
@@ -1102,24 +1141,34 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
         this.lastTileScheduleAt = performance.now();
         this.updateTiles();
     };
-    MP.scheduleTiles = function (this: any, moving: boolean = false) {
+    MP.scheduleTiles = function (this: {
+        tileTimer: number; lastTileScheduleAt: number; isDragging?: boolean; motion?: number; scheduleFrame(): void;
+        wheelGoal?: number | null; inflight?: Map<string, MapTileEntry>;
+    }, moving: boolean = false): void {
+        // Zoom animation already draws cached tiles each frame and schedules
+        // the final view explicitly. Only revisit a moving queue to cancel work.
+        if (this.motion && this.wheelGoal && !this.isDragging && !G.AtlasViewport.android && !this.inflight?.size) {
+            if (this.tileTimer) clearTimeout(this.tileTimer);
+            this.tileTimer = 0;
+            return;
+        }
         const now = performance.now();
         if (!moving) {
             this.scheduleFrame();
             return;
         }
-        // 连续滚轮或拖拽期间按 140ms 节流推进瓦片预热，杜绝持续运动将瓦片请求无限饿死。
-        if (now - (this.lastTileScheduleAt || 0) >= 140) {
+        // 移动时及时清掉已离屏的请求。计时从上一次调度起算，持续输入不会推迟截止时间。
+        const desktopMotion = desktopTileMotion(this);
+        const remaining = (desktopMotion ? 48 : 140) - (now - (this.lastTileScheduleAt || 0));
+        if (remaining <= 0) {
             this.scheduleFrame();
         } else if (!this.tileTimer) {
-            this.tileTimer = setTimeout(() => {
-                this.tileTimer = 0;
-                this.lastTileScheduleAt = performance.now();
-                this.updateTiles();
-            }, 90);
+            this.tileTimer = setTimeout(() => this.scheduleFrame(), desktopMotion ? remaining : 90);
         }
     };
-    MP.requestTileDraw = function (this: any, immediate: boolean = false) {
+    MP.requestTileDraw = function (this: {
+        isDragging: boolean; waitingOverview: boolean; lastTileDrawAt: number; tileDrawTimer: number; draw(): void;
+    }, immediate: boolean = false): void {
         // 主动拖拽期间瓦片只写入内存缓存，随下一拖动帧自然带出，不强插额外整帧重绘争抢主线程
         if (this.isDragging && !immediate && !this.waitingOverview)
             return;
@@ -1137,12 +1186,19 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
             const wait = Math.max(16, 55 - (now - (this.lastTileDrawAt || 0)));
             this.tileDrawTimer = setTimeout(() => {
                 this.tileDrawTimer = 0;
+                if (this.isDragging && !this.waitingOverview) return;
                 this.lastTileDrawAt = performance.now();
                 this.draw();
             }, wait);
         }
     };
-    MP.cancelTiles = function (this: any) {
+    MP.cancelTiles = function (this: {
+        panSample: PanSample | null; queue: MapTileCoord[]; displayZ: number;
+        tilePins: Set<string> | null; pendingLevels: Map<number, Set<string>> | null;
+        tileTimer: number; tileDrawTimer: number; inflight?: Map<string, MapTileEntry>;
+        app: { cancelRender(id: number): void };
+    }): void {
+        this.panSample = null;
         this.queue = [];
         this.displayZ = 0;
         this.tilePins = null;
@@ -1163,7 +1219,9 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
         }
         this.inflight.clear();
     };
-    MP.bestCachedAncestorZ = function (this: any, z: number, txm: number, ty: number): number {
+    MP.bestCachedAncestorZ = function (this: {
+        tiles: Map<string, MapTileEntry>; tileKey(z: number, txm: number, ty: number): string;
+    }, z: number, txm: number, ty: number): number {
         for (let az = z - 1; az >= 1; az--) {
             const shift = z - az;
             if ((TILE >> shift) < 2) continue;
@@ -1206,6 +1264,45 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
             }
         }
     };
+    interface PanSample {
+        x: number; y: number; scale: number; dx: number; dy: number; at: number;
+        sustained?: boolean;
+        regionalPair?: boolean;
+        interval?: number;
+    }
+    // 连续同向平移时先绘制刚进入视口、预计能停留更久的行或列。
+    // 只重排当前可见块，转向、缩放或停稳仍按中心覆盖率排序。
+    function prioritizePan(
+        view: { x: number; y: number; s: number }, previous: PanSample | null,
+        missing: MapTileCoord[], now: number
+    ): PanSample {
+        const { x, y, s: scale } = view;
+        if (!previous || previous.scale !== scale || now - previous.at > 160)
+            return { x, y, scale, dx: 0, dy: 0, at: now };
+        const dx = x - previous.x, dy = y - previous.y;
+        const stationary = dx === 0 && dy === 0;
+        const sample: PanSample = stationary ? previous : { x, y, scale, dx, dy, at: now, interval: now - previous.at };
+        if (!stationary && dx * previous.dx + dy * previous.dy > 0)
+            sample.sustained = true;
+        // Worker 完成回调可能在下一次指针移动之前触发。短时间沿用方向，避免又去计算将离屏的中心块。
+        if (sample.sustained && now - sample.at < 80) {
+            // tx 为屏幕上展开的经度，跨日期线时不能按 txm 排序。
+            const horizontal = Math.abs(sample.dx) >= Math.abs(sample.dy);
+            missing.sort((a, b) => (horizontal ? (a.tx - b.tx) * sample.dx : (a.ty - b.ty) * sample.dy) || a.d - b.d);
+        }
+        return sample;
+    }
+    // Keep the first four central tiles and bridge coverage. Sweep nearby
+    // columns together so the next terrain chunk finds its halo in cache.
+    function groupTerrainTiles(tiles: MapTileCoord[]): MapTileCoord[] {
+        const center = tiles[0].tx;
+        const side = tiles[4].tx < center ? -1 : 1;
+        const rest = tiles.slice(4);
+        const half = (x: number): number => (x - center) * side >= 0 ? 0 : 1;
+        rest.sort((a, b) => half(a.tx) - half(b.tx) || Math.abs(a.tx - center) - Math.abs(b.tx - center)
+            || ((a.tx - center) % 2 ? a.ty - b.ty : b.ty - a.ty));
+        return tiles.slice(0, 4).concat(rest);
+    }
     MP.updateTiles = function (this: any) {
         if (this.deferRaster || this.detail.opaque || G.DeepMap?.opaque || !this.d || !this.texKey)
             return;
@@ -1232,16 +1329,74 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
         }
         const previous = this.wantZ;
         this.wantZ = z;
-        const keys = new Set<string>(want.map(t => this.tileKey(z, t.txm, t.ty)));
+        // 连续滚动穿过的层级可能触发昂贵的首次地形计算，整块开始后无法抢占。
+        // 换层等 320ms，同层新目标留出本次 130ms 动画，结束或改为拖动立即解除等待。
+        if (!this.motion || !this.wheelGoal) this.wheelLevelUntil = 0;
+        else if (previous !== z) this.wheelLevelUntil = performance.now() + 320;
+        else if (this.wheelGoal !== this.lastTileGoal)
+            this.wheelLevelUntil = Math.max(this.wheelLevelUntil || 0, performance.now() + 130);
+        this.lastTileGoal = this.wheelGoal;
+        // Build the sweep from the whole viewport. Recomputing its center
+        // from the remaining misses after each reply shuffles the queue.
+        const interacting = desktopTileMotion(this);
+        if (z >= 3 && !interacting && want.length > 8 && !G.AtlasViewport.android && this.rasterTopic() === 'terrain')
+            want = groupTerrainTiles(want);
+        // 经度环绕时同一块可能有多个屏幕位置。只为最靠前的位置派发一次任务。
+        const keys = new Set<string>();
+        const missingWant: MapTileCoord[] = [];
+        for (const t of want) {
+            const key = this.tileKey(z, t.txm, t.ty);
+            if (keys.has(key)) continue;
+            keys.add(key);
+            if (!this.tiles.has(key)) missingWant.push(t);
+        }
+        this.panSample = this.isDragging && !G.AtlasViewport.android && z
+            ? prioritizePan(this.view, this.panSample, missingWant, performance.now()) : null;
+        // Fast sustained motion can cross a tile while its surface is computed.
+        // Admit one leading tile only, and drop it immediately on reversal or release.
+        const pan: PanSample | null = this.panSample;
+        this.panLead = null;
+        if (pan?.sustained && pan.interval && pan.interval >= 12 && z <= 2 && !this.surfaceEnabled &&
+            performance.now() - pan.at < 80 && this.rasterTopic() === 'terrain') {
+            const { span, g } = this.tileGeom(z);
+            const km = this.kmPerGrid * g;
+            const pair = G.navigator?.hardwareConcurrency >= 12 && km >= 4.5 && km < 12 && !this.wheelGoal;
+            const speed = Math.max(Math.abs(pan.dx), Math.abs(pan.dy));
+            // A running tile and its successor cover two service intervals.
+            // Retain one projected tile only, even if the view will move farther.
+            const dt = Math.min((pair ? 280 : 150) / pan.interval, (pair ? 2 : 1) * span * pan.scale / speed);
+            if (dt * Math.max(Math.abs(pan.dx), Math.abs(pan.dy)) >= span * pan.scale * 0.6) {
+                const x = -pan.x - pan.dx * dt, y = -pan.y - pan.dy * dt;
+                const ahead: MapTileCoord[] = this.tilesForBounds(z, x / pan.scale, y / pan.scale,
+                    (x + this.vw) / pan.scale, (y + this.vh) / pan.scale);
+                if (pair) {
+                    pan.regionalPair = true;
+                    const horizontal = Math.abs(pan.dx) >= Math.abs(pan.dy);
+                    ahead.sort((a, b) => (horizontal ? (a.tx - b.tx) * pan.dx : (a.ty - b.ty) * pan.dy) || a.d - b.d);
+                    // Don't cancel a useful lead just because the projection moved.
+                    this.panLead = ahead.find(t => {
+                        const key = this.tileKey(z, t.txm, t.ty);
+                        return !keys.has(key) && this.inflight.has(key);
+                    }) || null;
+                }
+                for (const t of ahead) {
+                    if (this.panLead) break;
+                    const key = this.tileKey(z, t.txm, t.ty);
+                    if (keys.has(key)) continue;
+                    if (this.tiles.has(key)) break;
+                    this.panLead = t;
+                    break;
+                }
+            }
+        }
         const fallback = this.completeLevel(z);
-        const missingWant = want.filter(t => !this.tiles.has(this.tileKey(z, t.txm, t.ty)));
-        if (this.waitingOverview && want.length > 0 && missingWant.length < want.length) {
+        if (this.waitingOverview && missingWant.length < keys.size) {
             this.waitingOverview = false;
             this.draw();
         }
         // 冷启动跨多层深放大时：先直取视野中心核心高清瓦片，再辅以少量中间桥梁层覆盖外围，最后向外铺满高清层。
         let preview: MapTileCoord[] = [];
-        if (missingWant.length > 16 && z >= 3 && fallback < z - 2) {
+        if (!interacting && missingWant.length > 16 && z >= 3 && fallback < z - 2) {
             const bridgeZ = z - 2;
             const neededBridge = new Set<string>();
             for (const t of missingWant.slice(4)) {
@@ -1253,6 +1408,7 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
                 for (const t of preview) keys.add(this.tileKey(t.z, t.txm, t.ty));
             }
         }
+        if (this.panLead) keys.add(this.tileKey(z, this.panLead.txm, this.panLead.ty));
         const pins = new Set<string>(keys);
         if (fallback && fallback !== z) {
             for (const t of this.visibleTiles(fallback, false))
@@ -1264,7 +1420,7 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
             if (keys.has(key))
                 continue;
             const iz = tile.z || 0, ix = tile.txm ?? -1, iy = tile.ty ?? -1;
-            const usefulAncestor = iz > 0 && iz < z && keptAncestors < 2 && (TILE >> (z - iz)) >= 2 &&
+            const usefulAncestor = !interacting && iz > 0 && iz < z && keptAncestors < 2 && (TILE >> (z - iz)) >= 2 &&
                 missingWant.some(t => (t.txm >> (z - iz)) === ix && (t.ty >> (z - iz)) === iy &&
                     this.bestCachedAncestorZ(z, t.txm, t.ty) < iz);
             if (usefulAncestor) {
@@ -1290,17 +1446,57 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
         const ordered = preview.length
             ? missingWant.slice(0, 4).concat(preview, missingWant.slice(4))
             : missingWant;
-        this.queue = ordered.filter(t => !this.tiles.has(this.tileKey(t.z, t.txm, t.ty)));
+        this.queue = [];
         this.pendingLevels = new Map<number, Set<string>>();
-        for (const tile of this.queue) {
-            if (!this.pendingLevels.has(tile.z)) this.pendingLevels.set(tile.z, new Set());
-            this.pendingLevels.get(tile.z).add(this.tileKey(tile.z, tile.txm, tile.ty));
+        for (const tile of ordered) {
+            const key = this.tileKey(tile.z, tile.txm, tile.ty);
+            let pending: Set<string> | undefined = this.pendingLevels.get(tile.z);
+            if (!pending) this.pendingLevels.set(tile.z, pending = new Set<string>());
+            if (pending.has(key) || this.tiles.has(key)) continue;
+            pending.add(key);
+            // 已发往 Worker 或正在读盘的任务仍计入本层完成条件，但不再占据待发队列。
+            if (!this.inflight.has(key)) this.queue.push(tile);
         }
         if (previous !== z) this.draw();
         this.pump();
     };
     MP.pump = function (this: any) {
-        const maxInflight = G.AtlasViewport.android ? 2 : 4;
+        // 移动中默认只派发一块，稳定平移时允许海岸辅助线程预处理后一块。
+        // 滚轮目标跨层时继续绘制已有缓存，等进入目标层再启动新计算。
+        const interacting = desktopTileMotion(this);
+        // An old animation may finish in the same frame as a pending wheel callback.
+        // Do not feed that intermediate level. Retry if the new input cancels out or hits the scale limit.
+        if (this.wheelFrame && !G.AtlasViewport.android && !this.isDragging) {
+            if (!this.wheelRetry) this.wheelRetry = requestAnimationFrame(() => {
+                this.wheelRetry = 0;
+                if (this.d && !this.motion && !this.wheelFrame) this.scheduleFrame();
+            });
+            return;
+        }
+        if (interacting && this.wheelGoal) {
+            const goalZ = this.tileZoom(this.wheelGoal);
+            if (goalZ !== this.tileZoom()) return;
+            if (this.startWheelCenter) {
+                const head = this.queue[0];
+                if (!head || head.z !== goalZ) return;
+                const { span } = this.tileGeom(goalZ);
+                const [cx, cy] = this.toGrid(this.vw / 2, this.vh / 2);
+                if (head.tx !== Math.floor(cx / span) || head.ty !== Math.floor(cy / span)) return;
+            } else if (performance.now() < this.wheelLevelUntil) return;
+        }
+        // Feed the meso helpers from the next visible rows only once motion has stopped.
+        const deepTerrain = this.wantZ >= 3 && !interacting && this.rasterTopic() === 'terrain';
+        const pan: PanSample | null = this.panSample;
+        // Only feed a successor where the regional coast worker can use it.
+        // This does not widen the off-screen lead or the settled queue.
+        const follow = interacting && this.isDragging && !this.wheelGoal && pan?.regionalPair &&
+            performance.now() - pan.at < 80 && !this.surfaceEnabled && this.rasterTopic() === 'terrain';
+        // Only add a second request for an incoming edge. Never fill this slot
+        // from the trailing part of the visible queue.
+        const lead = interacting && this.panLead;
+        const pair = follow && lead && !this.inflight.has(this.tileKey(lead.z, lead.txm, lead.ty));
+        const maxInflight = G.AtlasViewport.android ? 2 : interacting ? (pair && this.inflight.size ? 2 : 1) : deepTerrain ? 8 : 4;
+        if (lead && (pair || !this.inflight.size)) this.queue.unshift(lead);
         while (this.inflight.size < maxInflight && this.queue.length) {
             const t: MapTileCoord = this.queue.shift(), key = this.tileKey(t.z, t.txm, t.ty);
             if (this.tiles.has(key) || this.inflight.has(key))
@@ -1313,10 +1509,17 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
             const store = !this.surfaceEnabled && !G.Studio?.isOpen && !G.Studio?.terrainPreview ? this.tileStore : null;
             // Replace only the session generation in rasterKey with the stable world digest.
             const diskKey = store && store.prefix + key.slice(key.indexOf(','));
-            let pixels: Uint8ClampedArray;
+            let pixels: Uint8ClampedArray | undefined;
             const onPixels = (m: MapTileStripMsg) => {
+                if (this.inflight.get(key) !== tile) return;
                 const y = m.y || 0, rows = m.h || TILE;
-                pixels.set(new Uint8ClampedArray(m.buf.buffer, m.buf.byteOffset, m.buf.byteLength), y * TILE * 4);
+                const data = new Uint8ClampedArray(m.buf.buffer, m.buf.byteOffset, m.buf.byteLength);
+                // 标准整块已转移所有权，直接交给 ImageData 和磁盘缓存。分条返回时才需要拼图缓冲。
+                if (y === 0 && rows === TILE && data.length === TILE * TILE * 4) pixels = data;
+                else {
+                    pixels ??= new Uint8ClampedArray(TILE * TILE * 4);
+                    pixels.set(data, y * TILE * 4);
+                }
                 if (m.mask && mask)
                     mask.putImageData(new ImageData(new Uint8ClampedArray(m.mask.buffer as ArrayBuffer, m.mask.byteOffset, m.mask.byteLength), TILE, rows), 0, y);
             };
@@ -1330,14 +1533,15 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
                         return cached;
                     }
                 }
-                pixels = new Uint8ClampedArray(TILE * TILE * 4);
                 // Partial images are never presented, including when editing with a mask.
                 const job = this.app.render({ w: TILE, h: TILE, pad: 1, surfaceMask: this.surfaceEnabled,
                     terrainKey: G.Studio?.terrainPreview?.key, x0: t.txm * span, y0: t.ty * span, s: g,
                     topic: this.rasterTopic(), season: this.app.season, aux: this.app.auxObj(), strips: 1, nativeBands: true }, onPixels);
                 tile.id = job.renderId;
                 await job;
-                if (store && this.inflight.get(key) === tile) store.write(diskKey, pixels);
+                if (this.inflight.get(key) !== tile) return undefined;
+                if (!pixels) throw new Error('瓦片缺少像素数据');
+                if (store) store.write(diskKey, pixels);
                 return pixels;
             };
             load().then((data: Uint8ClampedArray | undefined) => {
@@ -1353,8 +1557,12 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
                 const levelDone = !pending || pending.size === 0;
                 const clearedWaiting = !!this.waitingOverview;
                 if (clearedWaiting) this.waitingOverview = false;
-                this.requestTileDraw(clearedWaiting || levelDone || !this.queue.length);
-                this.pump();
+                // An empty send queue still has pending results. Coalesce the tail
+                // just like the rest of the level, but always present the final tile.
+                this.requestTileDraw(clearedWaiting || levelDone || (!this.queue.length && !this.inflight.size));
+                if (desktopTileMotion(this))
+                    this.scheduleFrame();
+                else this.pump();
             }).catch((error: unknown) => {
                 if (this.inflight.get(key) !== tile)
                     return;
@@ -1367,7 +1575,9 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
             });
         }
     };
-    MP.trimTiles = function (this: any) {
+    MP.trimTiles = function (this: {
+        tiles: Map<string, MapTileEntry>; tileLimit: number; tilePins?: Set<string>; exportPins?: Set<string>;
+    }): void {
         // The displayed fallback stays pinned until its replacement is ready.
         for (const key of this.tiles.keys()) {
             if (this.tiles.size <= this.tileLimit) break;
@@ -1377,7 +1587,10 @@ declare namespace MapView { let drawCurrentPaths: any; let drawWindArrows: any; 
             }
         }
     };
-    MP.completeLevel = function (this: any, target: number): number {
+    MP.completeLevel = function (this: {
+        visibleTiles(z: number, prioritize: boolean): MapTileCoord[];
+        tiles: Map<string, MapTileEntry>; tileKey(z: number, txm: number, ty: number): string;
+    }, target: number): number {
         for (let z = target; z > 0; z--) {
             const visible = this.visibleTiles(z, false);
             if (visible.length && visible.every((t: MapTileCoord) => this.tiles.has(this.tileKey(z, t.txm, t.ty))))

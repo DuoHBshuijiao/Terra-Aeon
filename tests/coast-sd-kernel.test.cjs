@@ -50,6 +50,24 @@ function sampleSurface(G, A, W, H) {
     return out;
 }
 
+test("海岸与平地共用插值坐标后，跨经线、极区和扭曲阈值两侧的双精度结果不变", () => {
+    const { Noise: N } = loadNoise(false);
+    N.setCoastVersion(2);
+    const W = 37, H = 19, a = makeElev(W, H, 2);
+    const flat = Float32Array.from(a, (_, i) => [0, 0.0022, 0.0023, 1][i % 4]);
+    N.setFlatMask(a, flat);
+    const values = [];
+    for (const x of [-37.01, -0.001, 0, 0.5, 1.1, 2.5, 10.875, 36.99999999999999, 37.5, 75.75]) {
+        for (const y of [-0.01, 0.5, 2.875, 5.5, 10.1, 16.5, 18.999, 19.25]) {
+            values.push(...N.elevPos(a, W, H, x, y), N.coastSurface(a, W, H, x, y, true));
+            values.push(N.coastElev(50, 50, a, W, H, x, y), ...N.elevPos(a, W, H, x, y));
+        }
+    }
+    // 基线取自平地遮罩与岸线各自求双线性权重的旧实现。
+    const hash = require("node:crypto").createHash("sha256").update(Float64Array.from(values)).digest("hex");
+    assert.equal(hash, "3a38a887801b5f9a67705582f218b25174e146d707a8cf4759405a7f407103cf");
+});
+
 for (const [W, H, seed] of [[64, 32, 1], [37, 19, 2], [128, 64, 3]]) {
     test(`coastSD+DT ${W}x${H}: Rust 与 JS 采样逐点精确一致`, () => {
         const GJ = loadNoise(false), GR = loadNoise(true);

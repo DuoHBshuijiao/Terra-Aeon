@@ -14,6 +14,8 @@
         crisp = new Uint8Array(n);
         prevGA = null;
         prevOwn = -1;
+        densitySource = null;
+        densityTally = null;
         CW = Math.ceil(H.W / GB);
         CH = Math.ceil(H.H / GB);
         cR = new Float32Array(CW * CH);
@@ -210,10 +212,51 @@
         return best;
     }
     // ---------- 着色 ----------
+    // 人口格只保留当前帧；月份、平移和缩放复用同年画面。
+    let densityYear = -1;
+    let densitySource: object | null = null;
+    let densityTally: { sum: number; area: number; pop: number[]; ar: number[] } | null = null;
+    function populationFrame() {
+        const { factors, area } = H.populationAtlas as { factors: Float32Array; area: ArrayLike<number> };
+        const at = Math.min(year, H.E);
+        if (densityTally && densityYear === at && densitySource === gimg) {
+            popTally = densityTally;
+            return;
+        }
+        const residents = new Float64Array(H.nR + 1);
+        for (let r = 1; r <= H.nR; r++) residents[r] = regPopAt(r, at);
+        const pixels: Uint8ClampedArray = gbuf;
+        pixels.fill(0);
+        const tally = { sum: 0, area: 0, pop: [0, 0, 0, 0, 0], ar: [0, 0, 0, 0, 0] };
+        for (let i = 0; i < factors.length; i++) {
+            const density = Math.fround(factors[i] * residents[H.regionOf[i]]);
+            if (!(density > 0)) continue;
+            const pos = popPos(density), b = Math.min(4, Math.floor(pos)), a = area[Math.floor(i / H.W)];
+            tally.area += a;
+            tally.pop[b] += density * a;
+            tally.ar[b] += a;
+            const f = pos - b;
+            for (let j = 0; j < 3; j++)
+                pixels[i * 4 + j] = POP_LUT[b][j] * (1 - f) + POP_LUT[b + 1][j] * f;
+            pixels[i * 4 + 3] = 255;
+        }
+        tally.sum = residents.reduce((a, b) => a + b, 0);
+        popTally = densityTally = tally;
+        densityYear = at;
+        gctx.putImageData(gimg, 0, 0);
+        densitySource = gimg;
+        prevOwn = -1;
+    }
+    function fineLayer(): boolean {
+        return !!H.populationAtlas && (layer === 'state' || layer === 'prov' || layer === 'sys' || layer === 'culture' || layer === 'religion');
+    }
     function recolor() {
         const nR = H.nR, y = year;
+        // 全时段按同一份细格归属着色，松散疆域仍随距离渐淡，不跨区混色。
+        const fine = fineLayer();
+        const density = layer === 'pop' && !!H.populationAtlas;
         const { byCountry } = diplomacy.at(y), pact = byCountry.get(focusP)?.group;
-        const isAlly = (p: any) => pact && pact.members.includes(p) && p !== focusP;
+        const isAlly = (p: number) => pact && pact.members.includes(p) && p !== focusP;
         const opponent = layer === 'alliance' ? pact?.against : undefined;
         polN.fill(0);
         ownedN.fill(0);
@@ -248,7 +291,7 @@
         const systems: any = layer==='sys' ? [] : null;
         armyTally = { _w: 0, _tribal: 0 };
         popTally = { sum: 0, area: 0, pop: [0, 0, 0, 0, 0], ar: [0, 0, 0, 0, 0] };
-        for (let r: any = 1; r <= nR; r++) {
+        for (let r = 1; r <= nR; r++) {
             const s = stageAt(r, y), cu = cultureAt(r, y, s), cuSince = LOG_SINCE;
             let rgb: any = null, a: any = 0, grad: any = false;
             key[r] = cu === null ? -9 : cu; // 发展阶段图层里，不同文明之间也画界线（国家图层按政权）
@@ -332,7 +375,7 @@
                     a = 0.8;
                     if (top !== country && !isRebel(p, y))
                         rgb = mixTl(rgb, [255, 255, 255], 0.22);
-                    if (cl === 'rebel')
+                    if (isRebel(p, y))
                         strp = 1;
                     else if (cl === 'tribal' || cl === 'nomad' || cl==='arcane-tribal' || cl==='arcane-nomad' || looseAtY(H.polities[p], y)) {
                         const cp = capAt(p, y), cs = cp ? stageAt(cp[2], y) : 3;
@@ -431,6 +474,7 @@
                 }
             } // 只有尚无法理的人居之地才画部族底色（以前未选头衔时会把所有头衔的颜色盖掉）
             else if (layer === 'pop') {
+                if (density) { crisp[r] = 0; continue; }
                 const pp = regPopAt(r, y), ar = H.area[r];
                 if (pp >= 1 && ar > 0) {
                     const ps = popPos(pp / ar), b = Math.min(4, Math.floor(ps));
@@ -480,7 +524,7 @@
                     strp = 0;
                 }
             } // 单国视角：其他国家变灰
-            if (grad) {
+            if (grad && !fine) {
                 crisp[r] = 0;
                 col[r] = VEIL;
                 gR[r] = rgb[0];
@@ -489,7 +533,7 @@
                 gA[r] = Math.round(a * 16) / 16;
             }
             else {
-                crisp[r] = rgb ? 1 : 0;
+                crisp[r] = rgb && !grad ? 1 : 0;
                 col[r] = rgb ? overVeil(rgb, a) : VEIL;
                 gA[r] = 0;
             }
@@ -501,8 +545,9 @@
                 if (cdef) addLab(cu >= 0 ? 'c' + cu : 'a' + (-2 - cu), cdef.name, r, H.area[r], s);
             }
         }
+        if (density) populationFrame();
         // 清晰层：全分辨率区块编号图查色，只重涂变了颜色的区块
-        {
+        if (!density) {
             let x0: any = 1e9, y0: any = 1e9, x1: any = -1, y1: any = -1, first: any = prevCol[0] === 1;
             for (let r: any = 1; r <= nR; r++) {
                 const c = col[r];
@@ -537,7 +582,10 @@
             else if (x1 >= 0)
                 ovCtx.putImageData(img, 0, 0, x0, y0, x1 - x0 + 1, y1 - y0 + 1);
         }
-        buildGradient();
+        if (!fine && !density) {
+            densitySource = null;
+            buildGradient();
+        }
         // 界线只画在清晰层上（古典时代以后的国家、发展阶段）
         const O = H.outline;
         edgePath = new Path2D();
@@ -548,7 +596,7 @@
         edgePath.segs = [];
         vasEdgePath.segs = [];
         provEdgePath.segs = [];
-        for (let k: any = 0; k < O.segA.length; k++) {
+        for (let k = 0; !density && k < O.segA.length; k++) {
             const a = O.segA[k], b = O.segB[k];
             if ((fvas[a] || fvas[b]) && a && b && key[a] !== key[b]) {
                 fvEdgePath.addPath(segPath[k]);
@@ -762,10 +810,10 @@
             paint.imageSmoothingQuality = c.imageSmoothingQuality;
         }
         each(paint, () => {
-            paint.drawImage(ov, 0, 0, W, Hh);
-            paint.drawImage(gv, 0, 0, W, Hh);
+            if (!(layer === 'pop' && H.populationAtlas)) paint.drawImage(ov, 0, 0, W, Hh);
+            if (!fineLayer()) paint.drawImage(gv, 0, 0, W, Hh);
         });
-        each(paint, (k: any) => {
+        each(paint, (k: number) => {
             const c = paint;
             const edgePath_ = culledEdges(edgePath, map, k), vasEdgePath_ = culledEdges(vasEdgePath, map, k), provEdgePath_ = culledEdges(provEdgePath, map, k);
             c.lineJoin = 'round';
@@ -1106,8 +1154,8 @@
         c.restore();
     }
     // ---------- 时间 ----------
-    // 事件、归属与军队按月查询；人口继续使用已有的年度采样。
-    const monthIndex = (y: any) => Math.floor(y * 12 + 1e-7);
+    // 事件、归属与军队按月查询；人口按相邻人口样点插值。
+    const monthIndex = (y: number) => Math.floor(y * 12 + 1e-7);
     function setYear(y: any, force: any = false) {
         if (!H || !Number.isFinite(y))
             return;
@@ -1131,6 +1179,7 @@
         tlDollar('tip').hidden = true;
         const annual = force || Math.floor(y0) !== Math.floor(year);
         const changed = annual || stateRevision(y0) !== stateRevision(year);
+        if (layer === 'pop' && H.populationAtlas && Math.min(y0, H.E) !== Math.min(year, H.E)) dirty = true;
         tlDollar('tlYear').textContent = `第 ${Math.floor(year)} 年 · ${monthIndex(year) % 12 + 1} 月`;
         tlDollar('tlThumb').style.left = (tOf(year) * 100) + '%';
         spawnPulses(y0, year);
@@ -1163,7 +1212,7 @@
         G.MilitaryMap?.onTime(year, { animate: playing, duration: Math.min(420, 900 / speed) });
         G.Person?.onYear(year);
         G.PowerRank?.onYear();
-        if (changed)
+        if (changed || dirty)
             tlApp.map.draw();
         else
             tlApp.map.drawDynamic();
