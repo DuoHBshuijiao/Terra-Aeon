@@ -3,6 +3,11 @@
 /**
  * Repeatable browser-Worker benchmark harness for P2 first-time history simulation.
  *
+ * Standalone: node scripts/bench-history.cjs --fixture [--large] [--steps] [--borders] [--campaigns] [--transport] [--profile]
+ * --campaigns times Military.resolve without the profiling pass's coast counters.
+ * --transport-counts also instruments hot calls. Use separately from clean timings.
+ * --noise-counts includes transport counters and measures coastal noise and coordinate reuse.
+ * Optional HISTORY_REFERENCE points to a matching --fixture report from another build.
  * Usage (with an isolated Go launcher serving a copied data directory):
  *   $env:TERRA_URL = 'http://127.0.0.1:18994/'
  *   $env:TARGET_WORLD_NAME = '杜拉姆星'
@@ -23,6 +28,7 @@ const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { spawn } = require('node:child_process');
+const { CDPClient, summarizeProfile } = require('./bench-cdp.cjs');
 
 const DEFAULT_CHROME_CANDIDATES = [
     process.env.CHROME_PATH,
@@ -49,72 +55,6 @@ function median(arr) {
     const s = arr.slice().sort((a, b) => a - b);
     const m = Math.floor(s.length / 2);
     return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
-}
-
-class CDPClient {
-    constructor(wsUrl) {
-        this.wsUrl = wsUrl;
-        this.ws = null;
-        this.nextId = 1;
-        this.pending = new Map();
-        this.listeners = new Map();
-    }
-
-    async connect() {
-        await new Promise((resolve, reject) => {
-            const ws = new WebSocket(this.wsUrl);
-            this.ws = ws;
-            ws.addEventListener('open', () => resolve());
-            ws.addEventListener('error', (err) => reject(err));
-            ws.addEventListener('message', (ev) => {
-                const msg = JSON.parse(String(ev.data));
-                if (msg.id) {
-                    const p = this.pending.get(msg.id);
-                    if (p) {
-                        this.pending.delete(msg.id);
-                        if (msg.error) p.reject(new Error(`${msg.error.message} (${msg.error.code})`));
-                        else p.resolve(msg.result);
-                    }
-                } else if (msg.method) {
-                    const key = msg.sessionId ? `${msg.sessionId}:${msg.method}` : msg.method;
-                    for (const k of [key, msg.method]) {
-                        const list = this.listeners.get(k);
-                        if (list) {
-                            for (const fn of list.slice()) fn(msg.params, msg.sessionId);
-                        }
-                    }
-                }
-            });
-        });
-    }
-
-    on(method, fn) {
-        if (!this.listeners.has(method)) this.listeners.set(method, []);
-        this.listeners.get(method).push(fn);
-        return () => {
-            const list = this.listeners.get(method);
-            if (!list) return;
-            const i = list.indexOf(fn);
-            if (i >= 0) list.splice(i, 1);
-        };
-    }
-
-    send(method, params = {}, sessionId = undefined) {
-        const id = this.nextId++;
-        const payload = sessionId ? { id, method, params, sessionId } : { id, method, params };
-        return new Promise((resolve, reject) => {
-            this.pending.set(id, { resolve, reject });
-            this.ws.send(JSON.stringify(payload));
-        });
-    }
-
-    close() {
-        if (this.ws) {
-            try {
-                this.ws.close();
-            } catch {}
-        }
-    }
 }
 
 async function launchBrowser(userDataDir) {
@@ -149,6 +89,365 @@ async function launchBrowser(userDataDir) {
     throw new Error('Browser failed to start CDP endpoint');
 }
 
+// Serialized into the isolated browser Worker. Hash only after ready and CPU sampling.
+// Frame binary views with their type and length. Batch large archives so JSON never
+// has to hold the complete campaign history (including its trajectories) at once.
+async function buildDigest(Cv, Hc) {
+    const pol = Hc?.Pol;
+    const frames = pol?.human?.snapshots;
+    const campaigns = pol?.military?.campaigns;
+    const required = (ok, name) => {
+        if (!ok) throw new Error('Missing or invalid history field: ' + name);
+    };
+    required(Array.isArray(frames) && frames.length, 'Pol.human.snapshots');
+    required(Array.isArray(campaigns), 'Pol.military.campaigns');
+    for (const key of ['events', 'polities', 'provinces', 'campaignEvents'])
+        required(Array.isArray(pol[key]), 'Pol.' + key);
+    required(Array.isArray(Hc.D?.events), 'D.events');
+    required(ArrayBuffer.isView(Hc.C?.regionPopF), 'C.regionPopF');
+    required(ArrayBuffer.isView(Hc.regionF), 'regionF');
+    for (const log of ['provLog', 'cultLog', 'relLog']) {
+        for (const key of ['off', 'year', 'val']) required(ArrayBuffer.isView(pol[log]?.[key]), 'Pol.' + log + '.' + key);
+    }
+    for (const key of ['cities', 'roads', 'events']) required(Array.isArray(Hc.C?.[key]), 'C.' + key);
+    for (const key of ['cities', 'countries', 'provinces']) required(Array.isArray(Cv?.[key]), 'Cv.' + key);
+    for (const key of ['off', 'year', 'owner']) required(ArrayBuffer.isView(pol.own?.[key]), 'Pol.own.' + key);
+    for (const key of ['owner', 'prov', 'cult', 'rel']) required(ArrayBuffer.isView(pol.end?.[key]), 'Pol.end.' + key);
+    required(Number.isFinite(Cv.stats?.population), 'Cv.stats.population');
+    for (const frame of frames) {
+        required(Number.isFinite(frame.year), 'snapshot.year');
+        for (const key of ['population', 'culture', 'religion', 'species', 'offsets'])
+            required(ArrayBuffer.isView(frame[key]), 'snapshot.' + key);
+    }
+
+    const encoder = new TextEncoder();
+    async function sha(bytes) {
+        const hash = await globalThis.crypto.subtle.digest('SHA-256', bytes);
+        return Array.from(new Uint8Array(hash), (b) => b.toString(16).padStart(2, '0')).join('');
+    }
+    async function hashValue(value) {
+        const views = [];
+        const json = JSON.stringify(value, (_key, v) => {
+            if (ArrayBuffer.isView(v)) {
+                views.push(new Uint8Array(v.buffer, v.byteOffset, v.byteLength));
+                return { view: v.constructor.name, bytes: v.byteLength };
+            }
+            if (v instanceof Map) return { map: [...v] };
+            if (v instanceof Set) return { set: [...v] };
+            if (typeof v === 'number' && !Number.isFinite(v)) return { number: String(v) };
+            if (Object.is(v, -0)) return { number: '-0' };
+            return v;
+        });
+        const text = encoder.encode(json);
+        if (!views.length) return sha(text);
+        const joined = new Uint8Array(4 + text.length + views.reduce((n, v) => n + v.length, 0));
+        new DataView(joined.buffer).setUint32(0, text.length);
+        joined.set(text, 4);
+        let offset = 4 + text.length;
+        for (const view of views) {
+            joined.set(view, offset);
+            offset += view.length;
+        }
+        return sha(joined);
+    }
+    async function archive(rows) {
+        const hashes = [];
+        for (let i = 0; i < rows.length; i += 256) hashes.push(await hashValue(rows.slice(i, i + 256)));
+        return hashValue(hashes);
+    }
+    const { campaigns: _campaigns, ...military } = pol.military;
+    const { stats: _timings, snapshots: _snapshots, ...human } = pol.human;
+    const digest = {
+        version: 3,
+        dejureArchive: Hc.dejure ? await hashValue(Hc.dejure) : null,
+        frameCount: frames.length,
+        frameDigests: [],
+        regionPop: await hashValue(Hc.C.regionPopF),
+        ownership: await hashValue([pol.own, pol.provLog, pol.cultLog, pol.relLog, Hc.regionF]),
+        end: await hashValue(pol.end),
+        human: await hashValue(human),
+        eventCount: pol.events.length,
+        eventsHash: await archive(pol.events),
+        cityEvents: await archive(Hc.C.events),
+        dawnEvents: await archive(Hc.D.events),
+        campaignEvents: await hashValue(pol.campaignEvents),
+        warCount: campaigns.length,
+        warsHash: await archive(campaigns),
+        military: await hashValue(military),
+        polityCount: pol.polities.length,
+        politiesHash: await archive(pol.polities),
+        provinces: await archive(pol.provinces),
+        cities: await archive(Hc.C.cities),
+        roads: await archive(Hc.C.roads),
+        countryCount: Cv.countries.length,
+        countriesHash: await archive(Cv.countries),
+        provinceCount: Cv.provinces.length,
+        provincesHash: await archive(Cv.provinces),
+        cityCount: Cv.cities.length,
+        citiesHash: await archive(Cv.cities),
+        statsPop: Cv.stats.population
+    };
+    for (const frame of frames) digest.frameDigests.push({ year: frame.year, hash: await hashValue(frame) });
+    for (const key of ['country', 'province', 'culture', 'religion', 'popDensity', 'dejure']) {
+        required(ArrayBuffer.isView(Cv[key]), 'Cv.' + key);
+        digest[key + 'Grid'] = await hashValue(Cv[key]);
+    }
+    return digest;
+}
+
+function matchingDigests(runs) {
+    return runs.length > 0 && runs.every((r) => !!r.digestSha256 && r.digestSha256 === runs[0].digestSha256);
+}
+
+function compareFixtures(baseline, candidate) {
+    if (JSON.stringify(baseline.cfg) !== JSON.stringify(candidate.cfg))
+        throw new Error('Cannot compare different world configurations');
+    if (!baseline.runs?.length || !candidate.runs?.length || !matchingDigests([...baseline.runs, ...candidate.runs]))
+        throw new Error('History digest mismatch or missing baseline data');
+    const beforeAudit = baseline.profile?.profileSummary?.audit;
+    const afterAudit = candidate.profile?.profileSummary?.audit;
+    if (beforeAudit && afterAudit && (beforeAudit.transport !== afterAudit.transport ||
+        JSON.stringify(beforeAudit.food) !== JSON.stringify(afterAudit.food)))
+        throw new Error('Food or transport profile digest mismatch');
+    const comparison = {};
+    const keys = ['simulateHumanHistory', 'societyRun', 'historyCore', 'polity', 'roads', 'msgToReady'];
+    const runs = [...baseline.runs, ...candidate.runs];
+    for (const key of ['dejureBuild', 'campaigns']) {
+        if (!runs.some(r => r.calls?.[key] !== undefined || r.ms[key] !== undefined)) continue;
+        const count = runs[0].calls?.[key];
+        if (!Number.isInteger(count) || count < 1 || runs.some(r => r.calls?.[key] !== count || !Number.isFinite(r.ms[key])))
+            throw new Error(key + ' timing missing or call counts differ');
+        keys.push(key);
+    }
+    if (runs.some(r => r.calls?.borderTurns !== undefined)) {
+        const count = runs[0].calls?.borderTurns;
+        if (!Number.isInteger(count) || count < 1 || runs.some(r => r.calls?.borderTurns !== count ||
+            !Number.isFinite(r.ms.borderRanking) || !Number.isFinite(r.ms.campaignSettlement)))
+            throw new Error('Border timings missing or turn counts differ');
+        keys.push('borderRanking', 'campaignSettlement');
+    }
+    if (runs.some((r) => r.calls?.refineTransport !== undefined || r.ms.refineTransport !== undefined)) {
+        if (runs.some((r) => r.calls?.refineTransport !== 1 || !Number.isFinite(r.ms.refineTransport)))
+            throw new Error('Missing or repeated transport refinement timing');
+        keys.push('refineTransport');
+    }
+    if (runs.some((r) => r.calls?.foodAllocation !== undefined)) {
+        const count = runs[0].calls?.foodAllocation;
+        if (!Number.isInteger(count) || count <= 0 || runs.some((r) => r.calls?.foodAllocation !== count || !Number.isFinite(r.ms.foodAllocation)))
+            throw new Error('Food allocation timing missing or call counts differ');
+        keys.push('foodAllocation');
+    }
+    if (runs.some((r) => r.calls?.humanTurns !== undefined)) {
+        const turns = runs[0].calls?.humanTurns;
+        if (!Number.isInteger(turns) || turns <= 0 || runs.some((r) =>
+            r.calls?.humanTurns !== turns || !Number.isFinite(r.ms.stepHuman) || !Number.isFinite(r.ms.stepCR)
+        )) throw new Error('Population step timings missing or turn counts differ');
+        keys.push('stepHuman', 'stepCR');
+    }
+    for (const key of keys) {
+        const before = median(baseline.runs.map((r) => r.ms[key]));
+        const after = median(candidate.runs.map((r) => r.ms[key]));
+        comparison[key] = { before, after, savedMs: +(before - after).toFixed(1) };
+    }
+    return comparison;
+}
+
+// Time the two local functions at their call sites. Only the fixture HTTP response
+// is instrumented, so the production loop and generated files stay unchanged.
+function instrumentSteps(code) {
+    let pairs = 0;
+    const result = code.replace(/\bstepHuman\(y\);\s*stepCR\(y, 0\);/g, () => {
+        pairs++;
+        return `{
+            const probe = self.__p2Stats;
+            const start = performance.now();
+            stepHuman(y);
+            const mid = performance.now();
+            stepCR(y, 0);
+            const end = performance.now();
+            probe.ms.stepHuman = (probe.ms.stepHuman || 0) + mid - start;
+            probe.ms.stepCR = (probe.ms.stepCR || 0) + end - mid;
+            probe.calls.humanTurns = (probe.calls.humanTurns || 0) + 1;
+        }`;
+    });
+    if (pairs !== 2) throw new Error('Expected two population / culture loop sites, got ' + pairs);
+    return result;
+}
+
+// Time a whole phase once per polity tick. Do not read clocks for individual edges.
+function instrumentBorders(code) {
+    const anchors = [
+        'const strength = new Float64Array(nR + 1).fill(-1), lastSetbacks = setbacks;',
+        'const flipped = new Uint8Array(nR + 1), lost =',
+        'for (const [p, n] of migr)'
+    ];
+    const inserts = [
+        'const borderStart = performance.now();',
+        'const campaignStart = performance.now();',
+        `const borderEnd = performance.now(), borderStats = self.__p2Stats;
+        const borderMs = borderStats.ms;
+        borderMs.borderRanking = (borderMs.borderRanking || 0) + (campaignStart - borderStart);
+        borderMs.campaignSettlement = (borderMs.campaignSettlement || 0) + (borderEnd - campaignStart);
+        borderStats.calls.borderTurns = (borderStats.calls.borderTurns || 0) + 1;`
+    ];
+    let prior = -1;
+    for (const [i, anchor] of anchors.entries()) {
+        const pos = code.indexOf(anchor);
+        if (pos <= prior || pos !== code.lastIndexOf(anchor)) throw new Error('Missing or ambiguous border phase: ' + anchor);
+        code = code.replace(anchor, inserts[i] + '\n' + anchor);
+        prior = pos;
+    }
+    return code;
+}
+
+// Diagnostic only. Estimate reuse in a fixed-size table without serving cached
+// values. A collision is a miss, even for two points on the same coastline.
+function observeWarpPoints() {
+    const xs = new Float64Array(65536), ys = new Float64Array(65536), fields = new Array(65536);
+    let lastX = NaN, lastY = NaN;
+    return (field, x, y) => {
+        const calls = self.__p2Stats?.calls;
+        if (!calls) return;
+        const i = (Math.imul(x * 1024, 73856093) ^ Math.imul(y * 1024, 19349663)) & 65535;
+        calls.warpSphere = (calls.warpSphere || 0) + 1;
+        if (x === lastX) calls.lastX = (calls.lastX || 0) + 1;
+        if (y === lastY) calls.lastY = (calls.lastY || 0) + 1;
+        if (xs[i] === x && ys[i] === y && fields[i] === field) calls.exactHit = (calls.exactHit || 0) + 1;
+        lastX = xs[i] = x;
+        lastY = ys[i] = y;
+        fields[i] = field;
+    };
+}
+
+// Fixture-only instrumentation. Keep counters out of the timed Worker because
+// checkSegment and coastWarp2 together can run tens of millions of times.
+function instrumentTransport(pathname, code, counters, noise = false) {
+    function inject(pattern, replacement) {
+        const next = code.replace(pattern, replacement);
+        if (next === code) throw new Error('Missing transport probe in ' + pathname + ': ' + pattern);
+        code = next;
+    }
+    if (pathname === '/core/society.js') {
+        inject(/^.* = refineTransport\(settlements, network, allSettlements, cityOut, stateSoc\);$/m, (line) =>
+            'const transportStats = self.__p2Stats, transportStart = performance.now(); ' + line +
+            ' transportStats.ms.refineTransport = performance.now() - transportStart;' +
+            ' transportStats.calls.refineTransport = (transportStats.calls.refineTransport || 0) + 1;');
+        if (counters) {
+            inject(/const search = \(rad\) => \{/, '$& self.__p2Stats.calls.fineSearch = (self.__p2Stats.calls.fineSearch || 0) + 1;');
+            inject(/function clearEdge\(i, j, d, medium\) \{/, '$& self.__p2Stats.calls.fineEdge = (self.__p2Stats.calls.fineEdge || 0) + 1;');
+        }
+    }
+    if (counters && pathname === '/core/navigation-overland.js')
+        inject(/function checkSegment\([^)]*\) \{/, '$& if (self.__p2Stats) self.__p2Stats.calls.checkSegment = (self.__p2Stats.calls.checkSegment || 0) + 1;');
+    if (counters && pathname === '/core/noise.js')
+        inject(/function coastWarp2\([^)]*\) \{/, '$& if (self.__p2Stats) self.__p2Stats.calls.coastWarp2 = (self.__p2Stats.calls.coastWarp2 || 0) + 1;');
+    if (noise && pathname === '/core/noise.js') {
+        for (const name of ['warpN', 'coastN']) {
+            inject(new RegExp('const ' + name + ' = simplex3\\((\\d+)\\);'), (_, seed) =>
+                `const ${name}Inner = simplex3(${seed});
+                function ${name}(x, y, z) {
+                    const c = self.__p2Stats?.calls;
+                    if (c) c.${name} = (c.${name} || 0) + 1;
+                    return ${name}Inner(x, y, z);
+                }`);
+        }
+        inject('function coastWarp2(', () => 'const observeWarp = (' + observeWarpPoints.toString() + ')();\nfunction coastWarp2(');
+        inject('if (a || flatAmp) {', '$& observeWarp(A, x, y);');
+        inject(/if \(s2\) \{\s+const n = coastN\(/,
+            'if (self.__p2Stats) self.__p2Stats.calls.textureSphere = (self.__p2Stats.calls.textureSphere || 0) + 1; $&');
+    }
+    return code;
+}
+
+// --fixture runs a generated world without a launcher, user data or snapshot.
+// HISTORY_SITE can point at a frozen site directory from another build.
+async function runFixture(cdp, run, version) {
+    const root = path.resolve(process.env.HISTORY_SITE || path.join(__dirname, '../site'), 'engine');
+    const steps = process.argv.includes('--steps');
+    const polityPath = '/core/history/polity.js';
+    const borders = process.argv.includes('--borders');
+    let measured = (steps || borders) && fs.readFileSync(path.join(root, polityPath), 'utf8');
+    if (steps) measured = instrumentSteps(measured);
+    if (borders) measured = instrumentBorders(measured);
+    const noise = process.argv.includes('--noise-counts');
+    const counters = noise || process.argv.includes('--transport-counts');
+    const probes = new Map();
+    if (counters || process.argv.includes('--transport')) {
+        const names = counters ? ['society', 'navigation-overland', 'noise'] : ['society'];
+        for (const name of names) {
+            const url = '/core/' + name + '.js';
+            probes.set(url, instrumentTransport(url, fs.readFileSync(path.join(root, url), 'utf8'), counters, noise));
+        }
+    }
+    const server = require('node:http').createServer((req, res) => {
+        const pathname = new URL(req.url, 'http://localhost').pathname;
+        if (pathname === '/') {
+            res.setHeader('Content-Type', 'text/html; charset=utf-8');
+            return res.end('<!doctype html><script src="/core/military.js"></script><script src="/app/config.js"></script>');
+        }
+        const file = path.resolve(root, '.' + pathname);
+        if (!file.startsWith(root + path.sep) || !/\.(js|wasm)$/.test(file) || !fs.existsSync(file)) {
+            res.writeHead(404);
+            return res.end();
+        }
+        res.setHeader('Content-Type', file.endsWith('.wasm') ? 'application/wasm' : 'text/javascript; charset=utf-8');
+        if (probes.has(pathname)) return res.end(probes.get(pathname));
+        if (measured && pathname === polityPath) return res.end(measured);
+        fs.createReadStream(file).on('error', () => res.destroy()).pipe(res);
+    });
+    await new Promise((resolve, reject) => server.on('error', reject).listen(0, '127.0.0.1', resolve));
+    try {
+        const loaded = new Promise((resolve) => cdp.on('Page.loadEventFired', resolve));
+        await cdp.send('Page.navigate', { url: 'http://127.0.0.1:' + server.address().port + '/' });
+        await loaded;
+        const large = process.argv.includes('--large');
+        const setup = await cdp.send('Runtime.evaluate', {
+            expression: `(() => {
+                window.__p2 = { workerUrl: '/core/worker.js' };
+                const st = Config.defaults();
+                st.seed = ${large ? 339183796 : 12345};
+                st.res = ${large ? 2176 : 1088};
+                st.a.radius = '${large ? 6371 : 5200}';
+                st.a.age = 'medieval';
+                st.custom.age = { on: true, v: { year: 4111 } };
+                return Config.toCfg(st);
+            })()`,
+            returnByValue: true
+        });
+        const cfg = setup.result.value;
+        if (!cfg) throw new Error('Fixture setup failed: ' + setup.result.description);
+        const msg = JSON.stringify({ type: 'generate', cfg });
+        const runs = [];
+        for (let i = 1; i <= RUNS; i++) {
+            const result = await run('Fixture-' + i, msg);
+            if (steps && !result.calls.humanTurns) throw new Error('Population step timing failed');
+            runs.push(result);
+            console.log(result.label, result.ms, result.digestSha256);
+        }
+        const profile = DO_PROFILE ? await run('Fixture-Profile', msg, true) : null;
+        if (steps && profile && profile.calls.humanTurns !== runs[0].calls.humanTurns)
+            throw new Error('Profile and fixture turn counts differ');
+        const samples = profile ? [...runs, profile] : runs;
+        if (process.argv.includes('--campaigns') && samples.some(r =>
+            !r.calls.campaigns || r.calls.campaigns !== runs[0].calls.campaigns || !r.digest.dejureArchive))
+            throw new Error('Inconsistent campaign counts or missing de jure archive');
+        if (borders && samples.some(r => !r.calls.borderTurns)) throw new Error('Border phase timing failed');
+        if (probes.size && samples.some(r => r.calls.refineTransport !== 1 || !Number.isFinite(r.ms.refineTransport)))
+            throw new Error('Transport refinement timing failed');
+        if (counters && samples.some(r => !r.calls.fineSearch || !r.calls.fineEdge || !r.calls.checkSegment || !r.calls.coastWarp2))
+            throw new Error('Transport counters missing');
+        if (noise && samples.some(r => !r.calls.warpN || !r.calls.coastN || !r.calls.warpSphere || !r.calls.textureSphere))
+            throw new Error('Coastal noise counters missing');
+        const digestsMatch = matchingDigests(samples);
+        const report = { browser: version.Browser, cfg, runs, profile, digestsMatch };
+        fs.writeFileSync(REPORT_OUT, JSON.stringify(report, null, 2));
+        if (!digestsMatch) throw new Error('Fixture history digests differ');
+        return report;
+    } finally {
+        server.close();
+    }
+}
+
 const WORKER_HOOK_EXPR = `(() => {
     if (self.__p2Hooked) return 'already';
     self.__p2Hooked = true;
@@ -179,6 +478,10 @@ const WORKER_HOOK_EXPR = `(() => {
     };
     let lastCv = null;
     let lastHc = null;
+    for (const [mod, key, name] of [[self.HumanEconomy, 'allocate', 'foodAllocation'], [self.HistoryPolity, 'run', 'polity'], [self.HistoryRoads, 'build', 'roads'], [self.HistoryDejure, 'build', 'dejureBuild']]) {
+        stats.calls[name] = stats.ms[name] = 0;
+        wrap(mod, key, name);
+    }
     wrap(self.Planet, 'build', 'planetBuild');
     wrap(self.Climate, 'simulate', 'climateSim');
     wrap(self.Climate, 'derive', 'climateDerive');
@@ -196,83 +499,29 @@ const WORKER_HOOK_EXPR = `(() => {
         after: (args, _res, _t0, t1) => { if (args[0] && args[0].Cv) lastCv = args[0].Cv; stats.tHumanEnd = t1; }
     });
 
-    function fnv1aInit() { return 0x811c9dc5; }
-    function fnv1aMix(h, v) {
-        h ^= (v & 0xff); h = Math.imul(h, 0x01000193) >>> 0;
-        h ^= ((v >>> 8) & 0xff); h = Math.imul(h, 0x01000193) >>> 0;
-        h ^= ((v >>> 16) & 0xff); h = Math.imul(h, 0x01000193) >>> 0;
-        h ^= ((v >>> 24) & 0xff); h = Math.imul(h, 0x01000193) >>> 0;
-        return h;
-    }
-    function hashStr(h, s) {
-        const str = String(s == null ? '' : s);
-        h = fnv1aMix(h, str.length);
-        for (let i = 0; i < str.length; i++) h = fnv1aMix(h, str.charCodeAt(i));
-        return h;
-    }
-    function hashTyped(arr) {
-        if (!arr) return 'null';
-        let h = fnv1aInit();
-        h = hashStr(h, arr.constructor ? arr.constructor.name : 'arr');
-        h = fnv1aMix(h, arr.length);
-        if (arr instanceof Float32Array || arr instanceof Float64Array) {
-            const dv = new Uint32Array(arr.buffer, arr.byteOffset, Math.floor(arr.byteLength / 4));
-            for (let i = 0; i < dv.length; i++) h = fnv1aMix(h, dv[i]);
-        } else {
-            for (let i = 0; i < arr.length; i++) h = fnv1aMix(h, arr[i] | 0);
-        }
-        return (h >>> 0).toString(16).padStart(8, '0') + ':' + arr.length;
-    }
-    function hashJson(val) {
-        let h = fnv1aInit();
-        const s = JSON.stringify(val);
-        return hashStr(h, s).toString(16).padStart(8, '0') + ':' + (s ? s.length : 0);
-    }
-
-    function buildDigest(Cv, Hc) {
-        if (!Cv || !Hc) return null;
-        const P = Hc.P || {};
-        const frames = P.frames || P.snaps || P.snapshots || [];
-        const pickIdx = frames.length ? [0, Math.floor(frames.length / 2), frames.length - 1] : [];
-        const frameDigests = pickIdx.map((idx) => {
-            const f = frames[idx];
-            if (!f) return null;
-            return {
-                idx,
-                year: f.year ?? f.y ?? null,
-                owner: hashTyped(f.owner || f.country || f.polity),
-                pop: hashTyped(f.pop || f.population),
-                culture: hashTyped(f.culture),
-                religion: hashTyped(f.religion)
+    // The idle timeline resolves city references in event.text in place. Stopping a
+    // large CPU profile can take longer than that idle delay. Capture event rows
+    // before either operation starts, even if the digest yields during hashing.
+    let archive;
+    const capture = () => {
+        if (!archive && lastHc) {
+            const { Pol, C, D } = lastHc;
+            const copy = rows => rows?.map(row => typeof row?.text === 'string' ? { ...row } : row);
+            archive = {
+                ...lastHc,
+                Pol: { ...Pol, events: copy(Pol?.events), campaignEvents: copy(Pol?.campaignEvents) },
+                C: { ...C, events: copy(C?.events) },
+                D: { ...D, events: copy(D?.events) }
             };
-        });
-        const evs = P.events || Hc.events || [];
-        const wars = P.wars || Hc.wars || [];
-        const polities = P.polities || Hc.polities || [];
-        return {
-            frameCount: frames.length,
-            frameDigests,
-            eventCount: evs.length,
-            eventsHash: hashJson(evs.map((e) => [e.year ?? e.y, e.type ?? e.k, e.a, e.b, e.polity, e.region, e.text ?? e.name])),
-            warCount: wars.length,
-            warsHash: hashJson(wars),
-            polityCount: polities.length,
-            politiesHash: hashJson(polities.map((p) => p ? [p.id, p.name, p.born, p.died, p.founder, p.capital, p.culture, p.religion] : null)),
-            countryCount: (Cv.countries || []).length,
-            countriesHash: hashJson((Cv.countries || []).map((c) => [c.id, c.name, c.pop, c.capital, c.culture, c.religion, c.system])),
-            provinceCount: (Cv.provinces || []).length,
-            provincesHash: hashJson((Cv.provinces || []).map((p) => [p.id, p.name, p.country, p.pop, p.seat])),
-            cityCount: (Cv.cities || []).length,
-            citiesHash: hashJson((Cv.cities || []).map((c) => [c.name, c.x, c.y, c.pop, c.country, c.tier, c.ruined])),
-            countryGrid: hashTyped(Cv.country),
-            provinceGrid: hashTyped(Cv.province),
-            cultureGrid: hashTyped(Cv.culture),
-            religionGrid: hashTyped(Cv.religion),
-            popGrid: hashTyped(Cv.popDensity),
-            dejureGrid: hashTyped(Cv.dejure),
-            statsPop: Cv.stats ? Cv.stats.totalPop ?? Cv.stats.pop ?? null : null
-        };
-    }
+        }
+        return archive;
+    };
+    const timeline = self.History.run;
+    self.History.run = function(...args) {
+        if (stats.tReady) capture();
+        return timeline.apply(this, args);
+    };
+    self.__p2Digest = () => (${buildDigest.toString()})(lastCv, capture());
 
     const origPost = self.postMessage.bind(self);
     self.postMessage = function(msg, transfer) {
@@ -289,9 +538,6 @@ const WORKER_HOOK_EXPR = `(() => {
                 H: msg.H
             } : { W: msg.W, H: msg.H };
             stats.hasHistory = !!lastHc;
-            if (lastCv && lastHc) {
-                try { stats.digest = buildDigest(lastCv, lastHc); } catch (e) { stats.digestError = String(e); }
-            }
         }
         return origPost(msg, transfer);
     };
@@ -305,65 +551,92 @@ const WORKER_HOOK_EXPR = `(() => {
     return 'hooked';
 })()`;
 
-function summarizeProfile(profile, topN = 25) {
-    const nodes = new Map();
-    for (const n of profile.nodes || []) nodes.set(n.id, n);
-    const parentOf = new Map();
-    for (const n of profile.nodes || []) {
-        for (const c of n.children || []) parentOf.set(c, n.id);
-    }
-    const samples = profile.samples || [];
-    const deltas = profile.timeDeltas || [];
-    const selfUs = new Map();
-    const totalUs = new Map();
-    let sumUs = 0;
-    for (let i = 0; i < samples.length; i++) {
-        const dt = deltas[i] || 0;
-        sumUs += dt;
-        const leaf = samples[i];
-        const fnKey = (id) => {
-            const n = nodes.get(id);
-            if (!n || !n.callFrame) return '(unknown)';
-            const cf = n.callFrame;
-            const file = cf.url ? cf.url.split('/').pop().split('?')[0] : '(native)';
-            return `${cf.functionName || '(anonymous)'} @ ${file}:${cf.lineNumber + 1}`;
-        };
-        const lk = fnKey(leaf);
-        selfUs.set(lk, (selfUs.get(lk) || 0) + dt);
-        const seen = new Set();
-        let cur = leaf;
-        while (cur !== undefined) {
-            const k = fnKey(cur);
-            if (!seen.has(k)) {
-                seen.add(k);
-                totalUs.set(k, (totalUs.get(k) || 0) + dt);
-            }
-            cur = parentOf.get(cur);
+// Only instrument the inner loop on separate profile runs. Reading the clock
+// for each campaign would perturb the regular wall-time measurements.
+// Extra checks only on the separate profile pass. Copy data before the next tick or transfer.
+function profileEconomy(worker) {
+    const { calls } = worker.__p2Stats;
+    const hash = async (bytes) => {
+        const result = await crypto.subtle.digest('SHA-256', bytes);
+        return Array.from(new Uint8Array(result), (n) => n.toString(16).padStart(2, '0')).join('');
+    };
+    const food = [];
+    const allocate = worker.HumanEconomy.allocate;
+    worker.HumanEconomy.allocate = function (...args) {
+        const result = allocate.apply(this, args);
+        const arrays = Object.values(result).filter(ArrayBuffer.isView);
+        const totals = Object.values(result.summary);
+        const values = new Float64Array(arrays.reduce((n, a) => n + a.length, totals.length));
+        let offset = 0;
+        for (const array of arrays) {
+            values.set(array, offset);
+            offset += array.length;
         }
+        values.set(totals, offset);
+        food.push(hash(values));
+        return result;
+    };
+    let transport;
+    const run = worker.Society.run;
+    worker.Society.run = function (...args) {
+        const noiseKeys = ['warpN', 'coastN', 'warpSphere', 'lastX', 'lastY', 'exactHit', 'textureSphere'];
+        const initial = noiseKeys.map(key => calls[key] || 0);
+        const startCheck = calls.checkSegment || 0, startWarp = calls.coastWarp2 || 0;
+        const before = calls.coastSamples;
+        const result = run.apply(this, args);
+        if (calls.warpN !== undefined)
+            noiseKeys.forEach((key, i) => { calls['soc_' + key] = (calls[key] || 0) - initial[i]; });
+        if (calls.checkSegment !== undefined) calls.societyCheck = calls.checkSegment - startCheck;
+        if (calls.coastWarp2 !== undefined) calls.societyWarp = calls.coastWarp2 - startWarp;
+        calls.societyClearance = calls.coastSamples - before;
+        const { roads, seaLanes, riverLanes, settlements } = result.hist;
+        transport = hash(new TextEncoder().encode(JSON.stringify([roads, seaLanes, riverLanes, settlements, result.roads],
+            (_key, v) => ArrayBuffer.isView(v) ? Array.from(v) : v)));
+        return result;
+    };
+    worker.__p2Audit = async () => ({ food: await Promise.all(food), transport: await transport });
+}
+
+function profileCampaigns(worker, timingOnly = false) {
+    const { calls, ms } = worker.__p2Stats;
+    const create = worker.Military.create;
+    calls.campaigns = ms.campaigns = 0;
+    worker.Military.create = function (...args) {
+        const military = create.apply(this, args);
+        const resolve = military.resolve;
+        military.resolve = function (campaign) {
+            const before = calls.coastSamples;
+            const start = performance.now();
+            const result = resolve.call(this, campaign);
+            ms.campaigns += performance.now() - start;
+            calls.campaigns++;
+            if (!timingOnly) calls.campaignClearance += calls.coastSamples - before;
+            return result;
+        };
+        return military;
+    };
+    if (timingOnly) return true;
+    for (const key of ['migration', 'contact']) {
+        const original = worker.HumanAnchors[key];
+        calls[key] = 0;
+        worker.HumanAnchors[key] = function (...args) {
+            calls[key]++;
+            return original.apply(this, args);
+        };
     }
-    const topSelf = [...selfUs.entries()]
-        .sort((a, b) => b[1] - a[1])
-        .slice(0, topN)
-        .map(([fn, us]) => ({
-            fn,
-            selfMs: +(us / 1000).toFixed(1),
-            selfPct: +((us / (sumUs || 1)) * 100).toFixed(2),
-            totalMs: +((totalUs.get(fn) || 0) / 1000).toFixed(1)
-        }));
-    const topTotal = [...totalUs.entries()]
-        .filter(([fn]) => !fn.startsWith('(root)') && !fn.startsWith('(program)') && !fn.startsWith('(idle)'))
-        .sort((a, b) => b[1] - a[1])
-        .slice(0, topN)
-        .map(([fn, us]) => ({
-            fn,
-            totalMs: +(us / 1000).toFixed(1),
-            totalPct: +((us / (sumUs || 1)) * 100).toFixed(2),
-            selfMs: +((selfUs.get(fn) || 0) / 1000).toFixed(1)
-        }));
-    return { totalSampledMs: +(sumUs / 1000).toFixed(1), sampleCount: samples.length, topSelf, topTotal };
+    calls.campaignClearance = 0;
+    const clearance = worker.Noise.coastClearance;
+    calls.coastSamples = 0;
+    worker.Noise.coastClearance = function (field, width, height, x, y, signOnly) {
+        calls.coastSamples++;
+        return clearance.call(this, field, width, height, x, y, signOnly);
+    };
+    worker.Noise.coastClearance.signProbe = clearance.signProbe;
+    return true;
 }
 
 async function main() {
+    if (!Number.isSafeInteger(RUNS) || RUNS < 1) throw new Error('RUNS must be a positive integer');
     const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'terra-p2-chrome-'));
     const { proc, version } = await launchBrowser(userDataDir);
     let cdp = null;
@@ -391,6 +664,16 @@ async function main() {
             }
         });
 
+        if (process.argv.includes('--fixture')) {
+            const reference = process.env.HISTORY_REFERENCE;
+            if (reference && path.resolve(reference) === path.resolve(REPORT_OUT))
+                throw new Error('HISTORY_REFERENCE must differ from REPORT_OUT');
+            const baseline = reference && JSON.parse(fs.readFileSync(reference, 'utf8'));
+            const report = await runFixture(cdp, runIsolatedWorker, version);
+            if (baseline) console.table(compareFixtures(baseline, report));
+            return;
+        }
+
         await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
             source: `(() => {
                 const root = window.top || window;
@@ -398,8 +681,9 @@ async function main() {
                 const OrigWorker = window.Worker;
                 window.Worker = function(url, opts) {
                     const w = new OrigWorker(url, opts);
-                    if (String(url).includes('worker.js')) {
-                        root.__p2.workerUrl = new URL(String(url), window.location.href).href;
+                    const workerUrl = new URL(String(url), window.location.href);
+                    if (workerUrl.pathname.endsWith('/core/worker.js') && !workerUrl.searchParams.has('mesoHelper')) {
+                        root.__p2.workerUrl = workerUrl.href;
                         root.__p2.mainWorker = w;
                         const origPost = w.postMessage.bind(w);
                         w.postMessage = function(msg, transfer) {
@@ -469,7 +753,7 @@ async function main() {
 
         let mainWorkerSid = null;
         for (let i = 0; i < 40; i++) {
-            const ws = workerSessions.find((w) => w.url.includes('worker.js'));
+            const ws = workerSessions.find((w) => w.url.split('?')[0].endsWith('/core/worker.js'));
             if (ws) {
                 mainWorkerSid = ws.sessionId;
                 const hooked = await cdp.send(
@@ -573,17 +857,17 @@ async function main() {
 
             let sid = null;
             for (let i = 0; i < 100; i++) {
-                if (workerSessions.length > prevCount) {
-                    const ws = workerSessions[workerSessions.length - 1];
-                    if (ws.url.includes('worker.js')) {
-                        sid = ws.sessionId;
-                        break;
-                    }
+                const ws = workerSessions.slice(prevCount).find((w) =>
+                    w.url.split('?')[0].endsWith('/core/worker.js') && !w.url.includes('mesoHelper='));
+                if (ws) {
+                    sid = ws.sessionId;
+                    break;
                 }
                 await sleep(50);
             }
             if (!sid) throw new Error(`${label}: worker did not attach`);
 
+            let hooked = false;
             for (let i = 0; i < 200; i++) {
                 try {
                     const r = await cdp.send(
@@ -594,12 +878,27 @@ async function main() {
                         },
                         sid
                     );
-                    if (r.result && (r.result.value === 'hooked' || r.result.value === 'already')) break;
+                    if (r.result && (r.result.value === 'hooked' || r.result.value === 'already')) {
+                        hooked = true;
+                        break;
+                    }
                 } catch {}
                 await sleep(50);
             }
 
+            if (!hooked) throw new Error(label + ': Worker hook failed');
+            if (!withProfile && process.argv.includes('--campaigns')) {
+                const probe = await cdp.send('Runtime.evaluate', {
+                    expression: `(${profileCampaigns.toString()})(self, true)`, returnByValue: true
+                }, sid);
+                if (!probe.result.value) throw new Error(label + ': campaign timer failed');
+            }
             if (withProfile) {
+                const probe = await cdp.send('Runtime.evaluate', {
+                    expression: `(${profileEconomy.toString()})(self); (${profileCampaigns.toString()})(self)`,
+                    returnByValue: true
+                }, sid);
+                if (!probe.result.value) throw new Error(label + ': campaign probe failed');
                 await cdp.send('Profiler.enable', {}, sid);
                 await cdp.send('Profiler.setSamplingInterval', { interval: 200 }, sid);
                 await cdp.send('Profiler.start', {}, sid);
@@ -614,7 +913,8 @@ async function main() {
             });
 
             const startWait = Date.now();
-            while (Date.now() - startWait < 600000) {
+            for (;;) {
+                if (Date.now() - startWait >= 600000) throw new Error(label + ': timeout waiting for ready');
                 const st = await cdp.send('Runtime.evaluate', {
                     expression: `({ done: window.__p2Run.done, error: window.__p2Run.error, ready: window.__p2Run.ready, elapsed: window.__p2Run.t1 - window.__p2Run.t0 })`,
                     returnByValue: true
@@ -631,6 +931,19 @@ async function main() {
                 const prof = await cdp.send('Profiler.stop', {}, sid);
                 fs.writeFileSync(PROFILE_OUT, JSON.stringify(prof.profile));
                 profileSummary = summarizeProfile(prof.profile, 30);
+                profileSummary.history = summarizeProfile(prof.profile, 30, (frame) =>
+                    frame?.functionName === 'runHumanHistoryWor' && /\/worker\.js(?:\?|$)/.test(frame.url));
+                profileSummary.polity = summarizeProfile(prof.profile, 30, (frame) =>
+                    frame?.functionName === 'run' && /\/history\/polity\.js(?:\?|$)/.test(frame.url));
+                profileSummary.resolve = summarizeProfile(prof.profile, 40, (frame) =>
+                    frame?.functionName === 'resolve' && /\/military\.js(?:\?|$)/.test(frame.url));
+                profileSummary.dejure = summarizeProfile(prof.profile, 40, (frame) =>
+                    frame?.functionName === 'build' && /\/history\/dejure\.js(?:\?|$)/.test(frame.url));
+                const audit = await cdp.send('Runtime.evaluate',
+                    { expression: 'self.__p2Audit()', awaitPromise: true, returnByValue: true }, sid);
+                if (!audit.result.value?.transport || !audit.result.value.food.length)
+                    throw new Error(label + ': incomplete economy or transport audit');
+                profileSummary.audit = audit.result.value;
             }
 
             const heap = await cdp.send('Runtime.getHeapUsage', {}, sid);
@@ -639,6 +952,17 @@ async function main() {
                 { expression: `self.__p2Stats`, returnByValue: true },
                 sid
             );
+            const wStats = wStatsRes.result.value;
+            if (withProfile && profileSummary.audit.food.length !== wStats?.calls.foodAllocation)
+                throw new Error(label + ': missing food allocation digest');
+            if (!wStats?.hasHistory || wStats.readyInfo?.fromSnapshot || wStats.readyInfo?.fromEarthCache ||
+                wStats.calls.societyRun !== 1 || wStats.calls.historyCore !== 1 || wStats.calls.historyApply !== 1)
+                throw new Error(label + ': expected one complete history generation');
+            const digest = await cdp.send('Runtime.evaluate',
+                { expression: 'self.__p2Digest()', awaitPromise: true, returnByValue: true }, sid);
+            if (!digest.result.value)
+                throw new Error(label + ': history digest failed: ' + digest.result.description);
+            wStats.digest = digest.result.value;
             const pRunRes = await cdp.send('Runtime.evaluate', {
                 expression: `({ elapsed: window.__p2Run.t1 - window.__p2Run.t0, ready: window.__p2Run.ready })`,
                 returnByValue: true
@@ -648,9 +972,7 @@ async function main() {
                 expression: `if (window.__p2Run && window.__p2Run.worker) { window.__p2Run.worker.terminate(); window.__p2Run.worker = null; }`
             });
 
-            const wStats = wStatsRes.result.value;
-            const digestStr = wStats && wStats.digest ? JSON.stringify(wStats.digest) : '';
-            const digestSha256 = digestStr ? crypto.createHash('sha256').update(digestStr).digest('hex').slice(0, 16) : null;
+            const digestSha256 = crypto.createHash('sha256').update(JSON.stringify(wStats.digest)).digest('hex');
 
             return {
                 label,
@@ -729,13 +1051,14 @@ async function main() {
                     workerMsgToReadyMs: +median(scenarioARuns.map((x) => x.workerMsgToReadyMs)).toFixed(1),
                     heapUsedMB: +median(scenarioARuns.map((x) => x.heapUsedMB)).toFixed(1)
                 },
-                digestsMatch: scenarioARuns.every((x) => x.digestSha256 === scenarioARuns[0].digestSha256)
+                digestsMatch: matchingDigests(profileResult ? [...scenarioARuns, profileResult] : scenarioARuns)
             },
             scenarioC,
             profileSummary: profileResult ? profileResult.profileSummary : null
         };
 
         fs.writeFileSync(REPORT_OUT, JSON.stringify(report, null, 2));
+        if (!report.scenarioA.digestsMatch) throw new Error('Scenario A history digests differ');
         console.log('\n=== MEDIANS (Scenario A) ===');
         console.log(JSON.stringify(report.scenarioA.medians, null, 2));
         console.log('Digests identical across runs:', report.scenarioA.digestsMatch, scenarioARuns[0].digestSha256);
@@ -751,7 +1074,8 @@ async function main() {
     }
 }
 
-main().catch((err) => {
+module.exports = { buildDigest, matchingDigests, compareFixtures, WORKER_HOOK_EXPR, profileCampaigns, profileEconomy, instrumentSteps, instrumentTransport, instrumentBorders };
+if (require.main === module) main().catch((err) => {
     console.error(err);
     process.exit(1);
 });
