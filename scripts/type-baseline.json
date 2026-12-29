@@ -169,8 +169,8 @@
       "arrayAny": 1
     },
     "src/sim/parts/hydro/01-body.ts": {
-      "colonAny": 111,
-      "genericAny": 22,
+      "colonAny": 106,
+      "genericAny": 20,
       "asAny": 4,
       "arrayAny": 4
     },
@@ -208,9 +208,9 @@
       "genericAny": 2
     },
     "src/sim/parts/hydro/10-body.ts": {
-      "colonAny": 11,
-      "arrayAny": 7,
+      "colonAny": 8,
       "unionAny": 1,
+      "arrayAny": 4,
       "genericAny": 2
     },
     "src/sim/parts/hydro/11-body.ts": {

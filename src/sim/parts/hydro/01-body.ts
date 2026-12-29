@@ -33,7 +33,8 @@
   }
   // Limit each normal displacement to the upstream and downstream cross sections.
   // Consecutive samples then advance along the original channel even inside a tight bend.
-  function constrainRiverBends(points: any, guide: any, offsets: any, stride: number, width: number) {
+  function constrainRiverBends(points: number[], guide: ArrayLike<number>, offsets: number[], stride: number,
+    width: number, mountainReaches?: ReadonlySet<number>): void {
     const n = guide.length / 2, weight = new Float32Array(n).fill(1);
     for (let r = 1; r < offsets.length; r++) {
       const start = offsets[r - 1], end = offsets[r];
@@ -53,21 +54,36 @@
     }
     // Refine only the offending turns. The last pass uses the original guide for any
     // reaches still in conflict. Shared endpoints and the order of discharge samples stay fixed.
-    for (let pass = 0; pass < 5; pass++) {
+    const lastPass = mountainReaches?.size ? 5 : 4;
+    for (let pass = 0; pass <= lastPass; pass++) {
       for (let i = 0; i < n; i++) {
         points[i * stride] = guide[i * 2] + target[i * 2] * weight[i];
         points[i * stride + 1] = guide[i * 2 + 1] + target[i * 2 + 1] * weight[i];
       }
-      if (pass === 4) break;
-      const hits = new Map<any, any>();
-      const mark = (reach: any, i: any) => {
-        if (!hits.has(reach)) hits.set(reach, new Set());
-        hits.get(reach).add(i);
+      if (pass === lastPass) break;
+      const hits = new Map<number, Set<number>>();
+      const mark = (reach: number, i: number): void => {
+        let segments = hits.get(reach);
+        if (!segments) hits.set(reach, segments = new Set());
+        segments.add(i);
       };
       riverConflicts(points, offsets, stride, width, mark, guide);
       if (!hits.size) break;
       for (const [r, segments] of hits) {
         const a = offsets[r], b = offsets[r + 1];
+        // A collision near a mouth should not straighten an entire mountain reach.
+        // Pin both ends of each conflicting segment and its neighbours, easing back
+        // into the curve. Recheck the whole network before the reach-wide fallback.
+        if (pass === 2 && mountainReaches?.has(r)) {
+          for (const j of segments) {
+            for (let k = Math.max(a, j - 11); k < Math.min(b, j + 11); k++) {
+              const distance = Math.min(Math.abs(k - j), Math.abs(k - j + 1));
+              const t = Math.min(1, Math.max(0, (distance - 5) / 5));
+              weight[k] = Math.min(weight[k], t * t * (3 - 2 * t));
+            }
+          }
+          continue;
+        }
         if (pass >= 2) {
           weight.fill(0, a, b);
           continue;

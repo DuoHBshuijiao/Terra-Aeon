@@ -38,6 +38,32 @@ fn band(level: f32) -> usize {
     (level as usize).min(BANDS - 1)
 }
 
+#[inline]
+fn pending_neighbors(flags: &[u8], u: usize, w: usize, offsets: &[isize; 8]) -> u8 {
+    let cells = flags.len();
+    // Each cell is discovered once. Test the eight flags together,
+    // then visit just the set bits in the original D8 order. A free
+    // cell implies w,h >= 3, so the eight offsets are distinct.
+    if u > w && u < cells - w - 2 {
+        let row = |j: usize| u32::from_le_bytes(flags[j - 1..j + 3].try_into().unwrap());
+        // Load four bytes, ignoring the extra one. For [L,C,R,0] the
+        // third product byte is L*high + C*middle + R*low. The weights
+        // are disjoint D8 bits (NW,N,NE = 32,64,128), so no byte carries.
+        let north = row(u - w) & 0x010101;
+        let middle = row(u) & 0x010001;
+        let south = row(u + w) & 0x010101;
+        ((north.wrapping_mul(0x204080) | middle.wrapping_mul(0x100001)
+            | south.wrapping_mul(0x080402)) >> 16) as u8
+    } else {
+        let mut mask = 0;
+        for (dir, &offset) in offsets.iter().enumerate() {
+            let v = (u as isize + offset) as usize;
+            if v < cells { mask |= flags[v] << dir; }
+        }
+        mask
+    }
+}
+
 #[derive(Default)]
 struct MesoErode {
     w: usize,
@@ -51,7 +77,7 @@ struct MesoErode {
     row_cos: Vec<f32>,
     // Internal scratch buffers
     filled: Vec<f32>,
-    visited: Vec<u8>,
+    unvisited: Vec<u8>,
     is_fixed: Vec<u8>,
     receiver: Vec<i32>,
     receiver_dir: Vec<u8>,
@@ -83,7 +109,7 @@ impl MesoErode {
         self.out_order.fill(0);
 
         self.filled.resize(cells, 0.0);
-        self.visited.resize(cells, 0);
+        self.unvisited.resize(cells, 0);
         self.is_fixed.resize(cells, 0);
         self.receiver.resize(cells, -1);
         self.receiver_dir.resize(cells, 0);
@@ -125,9 +151,6 @@ impl MesoErode {
         for c in &mut self.row_cos {
             *c = sanitize_f32(*c).clamp(0.15, 1.0);
         }
-        self.visited.fill(0);
-        self.is_fixed.fill(0);
-        self.receiver_dir.fill(0);
         self.stack.clear();
         for queue in &mut self.bands {
             queue.clear();
@@ -145,9 +168,9 @@ impl MesoErode {
                 let e = sanitize_f32(self.elev[i]);
                 self.out_elev[i] = e;
                 let is_sink = border_y || x == 0 || x + 1 == w || self.sink_mask[i] != 0;
+                self.is_fixed[i] = is_sink as u8;
+                self.unvisited[i] = (!is_sink) as u8;
                 if is_sink {
-                    self.is_fixed[i] = 1;
-                    self.visited[i] = 1;
                     self.filled[i] = e;
                 } else {
                     has_free_cell = true;
@@ -172,10 +195,7 @@ impl MesoErode {
         // the opposite fixed edge. Out-of-range offsets have no neighbours.
         for i in 0..cells {
             if self.is_fixed[i] == 0 { continue; }
-            if offsets.iter().any(|&offset| {
-                let j = (i as isize + offset) as usize;
-                j < cells && self.is_fixed[j] == 0
-            }) {
+            if pending_neighbors(&self.unvisited, i, w, &offsets) != 0 {
                 self.bands[band(self.filled[i])].push(flood_key(self.filled[i], i));
             }
         }
@@ -189,14 +209,18 @@ impl MesoErode {
             self.stack.push(u as u32);
             let level = self.filled[u];
 
-            for (dir, &offset) in offsets.iter().enumerate() {
-                let v = (u as isize + offset) as usize;
-                if v >= cells || self.visited[v] != 0 { continue; }
-                self.visited[v] = 1;
+            let mut pending = pending_neighbors(&self.unvisited, u, w, &offsets);
+            while pending != 0 {
+                let dir = pending.trailing_zeros() as usize;
+                pending &= pending - 1;
+                let v = (u as isize + offsets[dir]) as usize;
+                self.unvisited[v] = 0;
                 let ev = self.out_elev[v];
                 let next_level = if ev > level { ev } else { level };
                 self.filled[v] = next_level;
                 self.receiver[v] = u as i32;
+                // All free cells receive a direction here before D8 or
+                // incision can read it. Fixed cells never use a direction.
                 self.receiver_dir[v] = dir as u8;
                 self.bands[band(next_level)].push(flood_key(next_level, v));
             }
@@ -290,9 +314,7 @@ impl MesoErode {
             if k > 0.0 {
                 for &u in &self.stack {
                     let i = u as usize;
-                    if self.is_fixed[i] != 0 {
-                        continue;
-                    }
+                    // Fixed cells have no receiver and remain at -1.
                     let r = self.receiver[i];
                     if r < 0 {
                         continue;
@@ -320,7 +342,10 @@ impl MesoErode {
                         h_cur
                     };
                     if max_drop_f64 > 0.0 {
-                        let min_h = (sanitize_f32(self.elev[i]) as f64) - max_drop_f64;
+                        // Each stack entry appears once. On the first pass
+                        // h_old is still the sanitized input elevation.
+                        let original = if iterations == 1 { h_old } else { sanitize_f32(self.elev[i]) as f64 };
+                        let min_h = original - max_drop_f64;
                         if h_new < min_h {
                             h_new = min_h;
                         }

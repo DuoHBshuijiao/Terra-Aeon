@@ -1,7 +1,10 @@
         // ---------- 6. 平滑 + 蜿蜒（端点固定、两端收为零、不入水） ----------
         const bendScale = Math.max(0.85, Math.min(1.6, WHyd / 900));
         const wet = (x: number, y: number) => G.Noise.coastSurface(eD, WHyd, HHyd, x, y) <= 0 || G.Noise.surface(lakeSoft, WHyd, HHyd, x, y) >= 0.5;
-        const outHyd: any[] = [], outCells: any[] = [], guide: any[] = [], offs = [0];
+        const outHyd: number[] = [], outCells: number[] = [], guide: number[] = [], offs = [0];
+        const mountainReaches = new Set<number>();
+        const mountainBends = cfgHyd.terrainV >= 2 && !imported && !PHyd.editedLakes && !PHyd.surveyedRelief &&
+            !cfgHyd.earthReference && !cfgHyd.terrainInput && !cfgHyd.riverEdits;
         for (const L of reaches) {
             let pts: any = L, cells: any = L.cells, fx: any = null;
             if (fixedV.size) { // 曲线河的顶点：原样保留
@@ -85,11 +88,32 @@
             const drop = downstream >= 0 ? Math.abs(eD[cell] - eD[downstream]) : 0;
             const freedom = 0.16 + 0.77 / (1 + drop / lowGrade);
             const taper = Math.min(1, k / 7, (n - 1 - k) / 7, near ? near[k] / 7 : 1);
-            const offset = riverBend(distance / bendScale, phase) * freedom * taper;
-            const nx = x - ty / norm * offset, ny = y + tx / norm * offset;
+            let offset = riverBend(distance / bendScale, phase) * freedom * taper;
+            const ux = -ty / norm, uy = tx / norm;
+            const bed = bil(eD, x, y);
+            let allowance = lowGrade;
+            if (mountainBends && bed > 120) {
+                // 峡谷在切开前的坡面上，按平原坡降逐点拒绝河曲会使整段退回直线。
+                // 用两岸高差限制横移。河线和下游刻谷使用同一组顶点，不移动汇流节点。
+                const left = bil(eD, x + 1.35 * ux, y + 1.35 * uy);
+                const right = bil(eD, x - 1.35 * ux, y - 1.35 * uy);
+                const relief = Math.max(left, right, bed) - Math.min(left, right, bed, eHyd[cell]);
+                const u = Math.min(1, Math.max(0, (relief - 140) / 420)) * Math.min(1, (bed - 120) / 300);
+                const canyon = u * u * (3 - 2 * u);
+                if (canyon > 0) {
+                    mountainReaches.add(offs.length - 1);
+                    const s = distance / bendScale;
+                    const swing = 0.175 * Math.sin(2.35 * s + phase + 0.68 * Math.sin(s * 1.34)) +
+                        0.058 * Math.sin(5.17 * s - phase);
+                    offset += canyon * (taper * swing - 0.81 * offset);
+                    allowance += canyon * Math.min(220, relief * 0.23);
+                    const rise = bil(eD, x + ux * offset, y + uy * offset) - bed;
+                    if (rise > allowance) offset *= 0.95 * allowance / rise;
+                }
+            }
+            const nx = x + ux * offset, ny = y + uy * offset;
             if (ny < 0 || ny >= HHyd || wet(nx, ny)) continue;
-            // 保持河道在谷底，尤其是两侧很陡、河床本身平坦的山谷。
-            if (bil(eD, nx, ny) > bil(eD, x, y) + lowGrade) continue;
+            if (bil(eD, nx, ny) > bed + allowance) continue;
             pts[j] = nx;
             pts[j + 1] = ny;
           }
@@ -97,7 +121,7 @@
             for (const c of cells) outCells.push(c);
             offs.push(outHyd.length / 7);
         }
-        constrainRiverBends(outHyd, guide, offs, 7, WHyd);
+        constrainRiverBends(outHyd, guide, offs, 7, WHyd, mountainReaches);
         // 汇入湖泊出口的支流：出湖河段从湖岸起笔，平滑后经过出口格的位置已不在格心，支流末端贴到出湖河段上（不留缝）
         {
             const first = new Map<any, any>();

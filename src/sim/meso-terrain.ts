@@ -71,6 +71,22 @@
         receiver: Int32Array;
     }
 
+    // One budget per *owned* rectangle, before rendering/half-metre quantisation.
+    // The halo participates in the solve but is never included in the totals.
+    interface SedimentBudget {
+        erodedM3: number;
+        depositedM3: number;
+        importedM3: number;
+        exportedM3: number;
+        outletM3: number;
+        suspendedM3: number;
+        diffusionRoundoffM3: number;
+        incomingM3s: number;
+        outgoingM3s: number;
+    }
+
+    type SedimentStep = (source: Float32Array, bed: Float32Array, receiver: Int32Array) => void;
+
     interface RiverBlock {
         // Per link: global start/end node, rank, depth (cm), radius and five xy pairs (1/256 subcell).
         lines: Int32Array;
@@ -129,7 +145,20 @@
 
     const STORED_STRIDE = 15;
     const STRIDE = 5 + 2 * 17;
+    interface BendSurvey {
+        bends: number;
+        cutoffs: number;
+        bend?: { gx: number; gy: number };
+        oxbow?: { gx: number; gy: number };
+    }
     interface MesoChunk {
+        sediment?: SedimentBudget;
+        // In-memory geometry only. The saved routing graph and its five knots never change.
+        meanders?: BendSurvey;
+        curves?: Map<number, Float32Array>;
+        oxbows?: Map<number, Float32Array>;
+        // Resolved links use the two spare slots for wetted radius (1/256 subcell)
+        // and floodplain mobility. The original knots live only in RiverBlock.
         lines: Float32Array;
         beds?: { pages: Uint32Array; heads: Uint32Array; links: Uint32Array };
         cx: number;
@@ -187,6 +216,10 @@
     interface MesoSample {
         deltaH: number;
         order: number;
+        // Optional display channel. Callers requesting it keep the raw order as well.
+        valleyOrder?: number;
+        // Unit-depth mountain valley, evaluated only for callers requesting the banks.
+        valleyProfile?: number;
         gradX: number;
         gradY: number;
     }
@@ -224,6 +257,7 @@
         extractChannels: typeof extractChannels;
         streamMask: typeof streamMask;
         sampleSlice: typeof sampleSlice;
+        chunkBudget: typeof chunkBudget;
         prepareStreams: typeof prepareStreams;
         sampleMeso(cache: MesoCache, gx: number, gy: number, out?: MesoSample): MesoSample;
     }
@@ -604,14 +638,21 @@
         w: number,
         h: number,
         options?: MesoErodeOptions,
-        settle?: (z: Float32Array) => void
+        settle?: (z: Float32Array) => void,
+        transport?: SedimentStep
     ): Generator<void, MesoErodeResult> {
         const opts = resolveErodeOptions(options);
         let z = elev;
         for (let i = 0; i < opts.iterations; i++) {
-            z = erodePass(z, runoff, sinkMask, w, h, { ...opts, iterations: 1 }).outElev;
+            const source = z;
+            // Read the isolated hydraulic loss before slope diffusion. The
+            // sediment pass performs symmetric hillslope transport afterwards.
+            const pass = erodePass(source, runoff, sinkMask, w, h,
+                { ...opts, diffCoeff: transport ? 0 : opts.diffCoeff, iterations: 1 }, !!transport);
+            z = pass.outElev;
             if (opts.maxDrop > 0)
                 for (let p = 0; p < z.length; p++) z[p] = Math.max(z[p], sanitizeF32(elev[p]) - opts.maxDrop);
+            if (transport && pass.receiver) transport(source, z, pass.receiver);
             // Only JS-owned copies survive a yield, never a WASM memory view.
             yield;
         }
@@ -625,16 +666,17 @@
     ): MesoErodeResult;
     function erodePass(
         elev: Float32Array, runoff: Float32Array, sinkMask: Uint8Array, w: number, h: number,
-        options: Required<MesoErodeOptions> & { iterations: 1 }
-    ): Pick<MesoErodeResult, 'outElev'>;
+        options: Required<MesoErodeOptions> & { iterations: 1 }, retainReceiver: boolean
+    ): { outElev: Float32Array; receiver?: Int32Array };
     function erodePass(
         elev: Float32Array,
         runoff: Float32Array,
         sinkMask: Uint8Array,
         w: number,
         h: number,
-        opts: Required<MesoErodeOptions>
-    ): MesoErodeResult | Pick<MesoErodeResult, 'outElev'> {
+        opts: Required<MesoErodeOptions>,
+        retainReceiver = false
+    ): MesoErodeResult | { outElev: Float32Array; receiver?: Int32Array } {
         const cells = w * h;
         if (w <= 0 || h <= 0 || cells <= 0 || elev.length < cells) {
             return {
@@ -674,9 +716,10 @@
                     const outBuf = wasm.memory.buffer;
                     const pOutElev = wasm.meso_buffer(MesoErodeBuffer.OutElev);
                     const outElev = new Float32Array(outBuf, pOutElev, cells).slice();
-                    if (iterations === 1) return { outElev };
-                    const pOutOrder = wasm.meso_buffer(MesoErodeBuffer.OutOrder);
+                    if (iterations === 1 && !retainReceiver) return { outElev };
                     const receiver = new Int32Array(outBuf, pReceiver, cells).slice();
+                    if (iterations === 1) return { outElev, receiver };
+                    const pOutOrder = wasm.meso_buffer(MesoErodeBuffer.OutOrder);
                     const outOrder = new Uint8Array(outBuf, pOutOrder, cells).slice();
                     return { outElev, outOrder, receiver };
                 }
@@ -1036,6 +1079,185 @@
         };
     }
 
+    // A parent edge owns one supply of mobile rock. Resolve it before the
+    // first fine pass, from the common (unincised) surface at its crossing.
+    // Both owners see exactly the same pair, including a diagonal or the
+    // longitude wrap. Its debit and credit are counted only at their owners.
+    function parentSediment(
+        cache: MesoCache, x0: number, y0: number, region: Uint32Array, area: Float64Array,
+        start: Float32Array, load: Float64Array, budget: SedimentBudget
+    ): void {
+        const { world, W, H, erodeOpts, padInitElev: z, padSinkMask: sink } = cache;
+        const { down, q } = world;
+        if (!down || !q || !(erodeOpts.kIncision > 0)) return;
+        const span = PAD_SIZE / SUB;
+        for (let y = 1; y < span - 1; y++) {
+            const row = y0 - HALO_CELLS + y;
+            if (row < 0 || row >= H) continue;
+            for (let x = 1; x < span - 1; x++) {
+                const col = wrapCoord(x0 - HALO_CELLS + x, W);
+                const i: number = row * W + col, j: number = down[i], flow: number = q[i];
+                if (j < 0 || j >= W * H || !(flow > 0) || !Number.isFinite(flow)) continue;
+                const dx = wrapCoord(j % W - col + W / 2, W) - W / 2;
+                const dy: number = Math.floor(j / W) - row;
+                if (Math.max(Math.abs(dx), Math.abs(dy)) !== 1) continue;
+                const px = (x + 0.5 + dx / 2) * SUB - (dx > 0 ? 1 : 0);
+                const py: number = (y + 0.5 + dy / 2) * SUB - (dy > 0 ? 1 : 0);
+                const p = py * PAD_SIZE + px, r = p + dy * PAD_SIZE + dx;
+                const crossing = (region[p] === 0) !== (region[r] === 0);
+                if (crossing) {
+                    if (!region[p]) budget.outgoingM3s += flow;
+                    else budget.incomingM3s += flow;
+                }
+                // Never cut an existing trunk, lake or divide. A small first
+                // incision uses Hydro discharge in equivalent 300 mm/yr cells.
+                if (sink[p] || sink[r] || z[p] <= z[r] || z[p] <= 0.1) continue;
+                const rock = world.erodibility?.[i] ?? 1;
+                const a = area[py];
+                const power = erodeOpts.kIncision * rock * Math.pow(flow * 105120000 / a, erodeOpts.mExp);
+                const cut = Math.min(2, erodeOpts.maxDrop > 0 ? erodeOpts.maxDrop : Infinity,
+                    (z[p] - z[r]) * 0.1 * power / (1 + power));
+                if (!(cut > 0)) continue;
+                start[p] = Math.max(0.1, z[p] - cut);
+                const volume = (z[p] - start[p]) * a;
+                load[r] += volume;
+                if (!region[p]) budget.erodedM3 += volume;
+                if (crossing) {
+                    if (!region[p]) budget.exportedM3 += volume;
+                    else budget.importedM3 += volume;
+                }
+            }
+        }
+    }
+
+    // The fine solver carries solid volume (m³ per evolution step), not a
+    // height or a second copy of the accumulated parent discharge. Every
+    // scratch array is local to this resumable solve, never a WASM view.
+    function sedimentTransport(
+        cache: MesoCache, x0: number, y0: number, rowCos: Float32Array, discharge: Float32Array
+    ): { start: Float32Array; step: SedimentStep; budget: SedimentBudget } {
+        const { padInitElev: initial, padSinkMask: sink, erodeOpts } = cache;
+        const w = PAD_SIZE, n = initial.length, metres = ((cache.world.cellKm || 36) * 1000) / SUB;
+        const area = Float64Array.from(rowCos, c => c * metres * metres);
+        const diagonal = Float64Array.from(rowCos, c => metres * Math.sqrt(1 + c * c));
+        const budget: SedimentBudget = {
+            erodedM3: 0, depositedM3: 0, exportedM3: 0, importedM3: 0, suspendedM3: 0,
+            outletM3: 0, diffusionRoundoffM3: 0, incomingM3s: 0, outgoingM3s: 0
+        };
+        // Zero denotes the single owned core. Label the surrounding blocks
+        // separately so two neighbouring halos also see the same corner
+        // boundaries, even when the final block has only one column.
+        const region = new Uint32Array(n);
+        const width = Math.min(CORE_SIZE, (cache.W - x0) * SUB);
+        const height = Math.min(CORE_SIZE, (cache.H - y0) * SUB);
+        for (let y = 0; y < w; y++) {
+            const row = Math.floor(clampY(y0 - HALO_CELLS + y / SUB, cache.H) / CHUNK_CELLS);
+            for (let x = 0; x < w; x += SUB) {
+                if (x >= HALO_SUB && y >= HALO_SUB && x < HALO_SUB + width && y < HALO_SUB + height) continue;
+                const col = Math.floor(wrapCoord(x0 - HALO_CELLS + x / SUB, cache.W) / CHUNK_CELLS);
+                region.fill(1 + row * cache.chunksX + col, y * w + x, y * w + x + SUB);
+            }
+        }
+        const degree = new Uint8Array(n), queue = new Int32Array(n);
+        const water = new Float32Array(n), bank = new Float32Array(n), load = new Float64Array(n);
+        const start = initial.slice();
+        parentSediment(cache, x0, y0, region, area, start, load, budget);
+        const maxDrop = erodeOpts.maxDrop > 0 ? erodeOpts.maxDrop : Infinity;
+        const diffusion = Math.min(0.5, Math.max(0, erodeOpts.diffCoeff));
+
+        function step(source: Float32Array, z: Float32Array, receiver: Int32Array): void {
+            degree.fill(0);
+            bank.fill(Infinity);
+            water.set(discharge);
+            let end = 0;
+            for (let i = 0; i < n; i++) {
+                const r = receiver[i];
+                if (r < 0) continue;
+                degree[r]++;
+                z[i] = Math.max(Math.min(0.1, initial[i]), initial[i] - maxDrop, z[i]);
+            }
+            for (let i = 0; i < n; i++) if (!degree[i]) queue[end++] = i;
+            for (let k = 0; k < end; k++) {
+                const i = queue[k], j = receiver[i];
+                if (j < 0) {
+                    if (!region[i]) budget.outletM3 += load[i];
+                    continue;
+                }
+                const row = Math.floor(i / w), a = area[row];
+                const erosion = (source[i] - z[i]) * a;
+                if (!region[i]) budget.erodedM3 += erosion;
+                let sediment = load[i] + erosion;
+                if (load[i] > 0 && bank[i] > z[i]) {
+                    const offset = Math.abs(j - i);
+                    const length = offset === 1 ? metres * rowCos[row] : offset === w ? metres : diagonal[row];
+                    const slope = Math.max(0, (z[i] - z[j]) / length);
+                    // Subcell carrying capacity increases with water and grade.
+                    // Only incoming excess settles; do not plug the shallowest
+                    // inflowing tributary or re-deposit in the eroding cell.
+                    const capacity = a * Math.sqrt(water[i]) * 160 * slope;
+                    const excess = Math.min(load[i], sediment - capacity);
+                    if (excess > 0) {
+                        const rise = Math.min(0.5 * (bank[i] - z[i]), 4, 0.55 * excess / a);
+                        const next = Math.fround(z[i] + rise);
+                        const deposit = (next - z[i]) * a;
+                        if (deposit <= sediment) {
+                            z[i] = next;
+                            sediment -= deposit;
+                            if (!region[i]) budget.depositedM3 += deposit;
+                        }
+                    }
+                }
+                // Water is integrated on the whole padded catchment. For
+                // solids the parent link already paid the shared transfer.
+                // Unresolved fine load remains suspended on the owning side.
+                water[j] += water[i];
+                if (region[j] === region[i]) {
+                    load[j] += sediment;
+                    bank[j] = Math.min(bank[j], z[i]);
+                } else if (!region[i]) budget.suspendedM3 += sediment;
+                if (!--degree[j]) queue[end++] = j;
+            }
+            if (end !== n) throw Error('中尺度输沙出现循环流向');
+            load.fill(0);
+            if (!(diffusion > 0)) return;
+            // Equal and opposite face fluxes (east and south once each).
+            // Reuse the empty load buffer for temporary volume differences.
+            // Bound each donor's four possible transfers before any debit.
+            for (let i = 0; i < n; i++) {
+                const floor = Math.max(Math.min(0.1, initial[i]), initial[i] - maxDrop);
+                bank[i] = Math.max(0, z[i] - floor) * area[Math.floor(i / w)] * 0.25;
+            }
+            for (let y = 1; y < w - 1; y++) {
+                const c = rowCos[y];
+                const east = diffusion * area[y] / (2 * (1 + c * c));
+                const south = east * c * c;
+                for (let i = y * w + 1; i < y * w + w - 1; i++) {
+                    if (sink[i]) continue;
+                    if (!sink[i + 1] && region[i] === region[i + 1]) {
+                        const flux = Math.min(bank[i], Math.max(-bank[i + 1], (z[i] - z[i + 1]) * east));
+                        load[i] -= flux;
+                        load[i + 1] += flux;
+                    }
+                    if (!sink[i + w] && region[i] === region[i + w]) {
+                        const flux = Math.min(bank[i], Math.max(-bank[i + w], (z[i] - z[i + w]) * south));
+                        load[i] -= flux;
+                        load[i + w] += flux;
+                    }
+                }
+            }
+            for (let i = 0; i < n; i++) {
+                if (!load[i]) continue;
+                const a = area[Math.floor(i / w)];
+                const floor = Math.max(Math.min(0.1, initial[i]), initial[i] - maxDrop);
+                const next = Math.fround(Math.max(floor, z[i] + load[i] / a));
+                if (!region[i]) budget.diffusionRoundoffM3 += (next - z[i]) * a - load[i];
+                z[i] = next;
+            }
+            load.fill(0);
+        }
+        return { start, step, budget };
+    }
+
     // Diffuse the incision residual on lowland slopes, never the underlying
     // valley profile. Keep existing troughs and fixed sea/lake/trunk cells.
     function settleLowlands(cache: MesoCache, z: Float32Array): void {
@@ -1330,8 +1552,12 @@
             padInitElev[i] = padBaseElev[i] + (padInitElev[i] - padBaseElev[i]) * t * t * (3 - 2 * t);
         }
         boundaryFlow(cache, x0 - HALO_CELLS, y0 - HALO_CELLS, discharge);
+        // A bare height map has no parent flux boundary. Retain its original
+        // erosion path, including the standalone kernel contract.
+        const sediment = world.down && world.q && runoffField && cache.erodeOpts.iterations > 0
+            ? sedimentTransport(cache, x0, y0, rowCos, discharge) : null;
         const { outElev, outOrder, receiver } = yield* erosionSteps(
-            padInitElev,
+            sediment?.start ?? padInitElev,
             padRunoff,
             padSinkMask,
             PAD_SIZE,
@@ -1340,7 +1566,8 @@
                 ...cache.erodeOpts,
                 rowCos
             },
-            (z) => settleLowlands(cache, z)
+            sediment ? undefined : (z) => settleLowlands(cache, z),
+            sediment?.step
         );
 
         yield;
@@ -1373,6 +1600,7 @@
         }
 
         const chunk: MesoChunk = { cx, cy, deltaH, order, step, channel, lines: new Float32Array() };
+        if (sediment) chunk.sediment = sediment.budget;
         const key = cy * cache.chunksX + cx;
         return { chunk, block: cache.layer.blocks[key] ?? freezeRivers(cache, chunk, receiver, network.channel) };
     }
@@ -1465,6 +1693,263 @@
         return { lines: Int32Array.from(lines), ground: Int32Array.from(ground) };
     }
 
+    // Short loops may fold back during migration even when they are too
+    // small for a cutoff. Never commit a self-crossing river or pond.
+    function curvesCross(p: Float64Array, first: number, end: number, q = p): boolean {
+        const qEnd = p === q ? end : q.length;
+        for (let i = first; i < end - 2; i += 2) {
+            const ax = p[i + 2] - p[i], ay = p[i + 3] - p[i + 1];
+            const xmin = Math.min(p[i], p[i + 2]), xmax = Math.max(p[i], p[i + 2]);
+            for (let j = p === q ? i + 4 : 0; j < qEnd - 2; j += 2) {
+                if (Math.max(q[j], q[j + 2]) < xmin || Math.min(q[j], q[j + 2]) > xmax) continue;
+                const bx = q[j + 2] - q[j], by = q[j + 3] - q[j + 1];
+                const det = ax * by - ay * bx;
+                if (!det) continue;
+                const x = q[j] - p[i], y = q[j + 1] - p[i + 1];
+                const t = (x * by - y * bx) / det, u = (x * ay - y * ax) / det;
+                if (t > 0 && t < 1 && u > 0 && u < 1) return true;
+            }
+        }
+        return false;
+    }
+
+    // Use both a normal error bound and an angular bound. A short tangent at
+    // a cutoff can turn sharply even when its control points lie near the chord.
+    function flattenArc(out: number[], radius: number, level: number,
+        ax: number, ay: number, bx: number, by: number, cx: number, cy: number, dx: number, dy: number): void {
+        const x = dx - ax, y = dy - ay, length2 = x * x + y * y;
+        const u = ((bx - ax) * y - (by - ay) * x) ** 2;
+        const v = ((dx - cx) * y - (dy - cy) * x) ** 2;
+        const error = (0.08 * radius) ** 2;
+        if (level === 0 || (Math.max(u, v) <= error * length2 && (length2 < error * 8 ||
+            u <= 0.012 * length2 * ((bx - ax) ** 2 + (by - ay) ** 2) &&
+            v <= 0.012 * length2 * ((dx - cx) ** 2 + (dy - cy) ** 2)))) {
+            out.push(dx, dy);
+            return;
+        }
+        const ex = (ax + bx) / 2, ey = (ay + by) / 2, fx = (cx + dx) / 2, fy = (cy + dy) / 2;
+        const mx = (bx + cx) / 2, my = (by + cy) / 2;
+        const gx = (ex + mx) / 2, gy = (ey + my) / 2, hx = (fx + mx) / 2, hy = (fy + my) / 2;
+        const qx = (gx + hx) / 2, qy = (gy + hy) / 2;
+        flattenArc(out, radius, level - 1, ax, ay, ex, ey, gx, gy, qx, qy);
+        flattenArc(out, radius, level - 1, qx, qy, hx, hy, fx, fy, dx, dy);
+    }
+
+    // Interpolate migrated knots in metres. A common bisector at each knot
+    // preserves tangent continuity. Scale both handles by the current chord
+    // so a short breach cannot pinch a long neighbouring reach into a corner.
+    function roundChannel(p: Float64Array, radius: number): { line: Float64Array; middle: number } {
+        const out = [p[0], p[1]];
+        const first = Math.hypot(p[2] - p[0], p[3] - p[1]) || 1;
+        let tx = (p[2] - p[0]) / first, ty = (p[3] - p[1]) / first, middle = 0;
+        for (let i = 2; i < p.length; i += 2) {
+            const ax = p[i - 2], ay = p[i - 1], bx = p[i], by = p[i + 1];
+            const dx = bx - ax, dy = by - ay, length = Math.hypot(dx, dy) || 1;
+            const vx = ax + length * tx / 3, vy = ay + length * ty / 3;
+            tx = dx / length;
+            ty = dy / length;
+            if (i + 2 < p.length) {
+                const nx = p[i + 2] - bx, ny = p[i + 3] - by, next = Math.hypot(nx, ny) || 1;
+                tx += nx / next;
+                ty += ny / next;
+                const norm = Math.hypot(tx, ty) || 1;
+                tx /= norm;
+                ty /= norm;
+            }
+            flattenArc(out, radius, 5, ax, ay, vx, vy, bx - length * tx / 3, by - length * ty / 3, bx, by);
+            // Survey probes stay on the same input knot regardless of subdivision.
+            if (i === ((p.length / 2) & ~1)) middle = out.length - 2;
+        }
+        return { line: Float64Array.from(out), middle };
+    }
+
+    // Resolve a bankfull channel within a single frozen link. Coordinates for
+    // migration are in metres, including the east-west latitude correction.
+    // The first/last two samples pin both position and tangent at every node.
+    function migrateBend(cache: MesoCache, chunk: MesoChunk, j: number, id: number, next: number): void {
+        const { geomorphPack: pack, world, totalSubX: W, totalSubY: H } = cache;
+        const l = chunk.lines, rank = l[j + 2];
+        // A standalone height field has neither parent flow nor boundary
+        // conditions. Preserve its original frozen cross-section unchanged.
+        if (!pack?.localRunoff || !world.down || !world.q || rank < 55) return;
+        const x = id % W, y = Math.floor(id / W), nx = next % W, ny = Math.floor(next / W);
+        const cell = Math.floor(y / SUB) * cache.W + Math.floor(x / SUB);
+        const end = Math.floor(ny / SUB) * cache.W + Math.floor(nx / SUB);
+        if (world.lake?.[cell] || world.lake?.[end] || world.elev[cell] <= 0 || world.elev[end] <= 0) return;
+        const scale = (world.cellKm || 36) * 1000 / (SUB * 256);
+        const cos = Math.max(0.15, Math.sin(Math.PI * (y + 0.5) / H));
+        // Invert the frozen discharge rank as a bankfull width proxy. The
+        // Strahler bonus is deliberately retained at confluences.
+        const flow = 0.4 * (2 ** ((rank - 38) / 22) - 1);
+        const radius = Math.min(0.22 * l[j + 4] * scale * cos, 3.8 * flow ** 0.44);
+        l[j] = radius / scale;
+        // Keep the face links and shoreline buffers intact. The same pinned
+        // geometry is available before loading either neighbouring block.
+        if (x % CORE_SIZE < 2 || y % CORE_SIZE < 2 || x % CORE_SIZE >= CORE_SIZE - 2 ||
+            y % CORE_SIZE >= CORE_SIZE - 2 || x + 2 >= W || y + 2 >= H ||
+            Math.max(Math.abs(nx - x), Math.abs(ny - y)) !== 1) return;
+        const a = j + 5, b = j + STRIDE - 2;
+        const dx = (l[b] - l[a]) * scale * cos, dy = (l[b + 1] - l[a + 1]) * scale;
+        const length = Math.hypot(dx, dy);
+        if (length < Math.max(140, radius * 10) || length > 1.8 * scale * 256) return;
+        const height = (u: number, v: number): number => {
+            const gx = wrapCoord((u + 0.5) / SUB - 0.5, cache.W), ix = Math.floor(gx);
+            const gy = Math.max(0, (v + 0.5) / SUB - 0.5), iy = Math.floor(gy);
+            const base = sampleGridBilinear(world.elev, ix, (ix + 1) % cache.W, iy * cache.W,
+                Math.min(iy + 1, cache.H - 1) * cache.W, gx - ix, gy - iy);
+            return base + INV_DELTA_QUANT * chunk.deltaH[(v % CORE_SIZE) * CORE_SIZE + u % CORE_SIZE];
+        };
+        const z0 = height(x, y), z1 = height(nx, ny);
+        if (Math.min(z0, z1) < 4 || z1 - z0 > 0.75) return;
+        const plain = Math.max(0, 1 - Math.abs(z1 - z0) / (0.006 * length));
+        const runoff = pack.localRunoff instanceof Uint8Array
+            ? 18 * Math.expm1(pack.localRunoff[cell] * Math.log(101) / 255) : pack.localRunoff[cell] * 300;
+        const wet = Math.min(1, Math.sqrt(Math.max(0, runoff) / 420));
+        const alluvium = (pack.aggradation?.[cell] ?? 0) / (pack.aggradation instanceof Uint8Array ? 255 : 1);
+        const rock = Math.max(0, Math.min(1.3, world.erodibility?.[cell] ?? 1));
+        const mobility = plain * wet * rock * (0.65 + 0.45 * alluvium) * Math.min(1, rank / 135);
+        if (!(mobility > 0.08)) return;
+        // Spatially fixed bank resistance seeds weak asymmetry. Advance
+        // through a fixed geomorphic interval, independent of calendar or LOD.
+        // The packed P2 knots already carry the world's seed. A restored
+        // block must survive a new renderer seed, including after import.
+        let salt = rank;
+        for (let k = a; k <= b; k += 8) {
+            salt = Math.imul(salt ^ l[k], 16777619);
+            salt = Math.imul(salt ^ l[k + 1], 16777619);
+        }
+        const seed = hash2i(id, next, salt);
+        const iterations = Math.min(23, Math.floor(mobility * (2 + 29 * seed ** 4)));
+        if (iterations < 2) return;
+        const path = new Float64Array(34), velocity = new Float64Array(34), turn = new Float64Array(17);
+        const bank = hash2i(next, id, salt), side = bank < 0.5 ? -1 : 1;
+        const centre = 6 + 4 * hash2i(id, next, salt ^ 0x1642);
+        const spread = 2.2 + 1.5 * Math.abs(bank * 2 - 1);
+        for (let k = 0; k <= 16; k++) {
+            const t = (k - centre) / spread;
+            const bias = k > 1 && k < 15 ? side * Math.exp(-t * t) * 0.05 * Math.min(1, mobility) : 0;
+            path[2 * k] = (l[a + 2 * k] - l[a]) * scale * cos - dy * bias;
+            path[2 * k + 1] = (l[a + 2 * k + 1] - l[a + 1]) * scale + dx * bias;
+        }
+        let abandon = 0, rejoin = 0;
+        const neck = Math.min(0.10 * length, Math.max(3 * radius, length * 0.018));
+        for (let step = 0; step < iterations; step++) {
+            for (let i = 2; i < 32; i += 2) {
+                const ax = path[i] - path[i - 2], ay = path[i + 1] - path[i - 1];
+                const bx = path[i + 2] - path[i], by = path[i + 3] - path[i + 1];
+                turn[i / 2] = (ay * bx - ax * by) / Math.max(1, Math.sqrt((ax * ax + ay * ay) * (bx * bx + by * by)));
+            }
+            let upstream = 0;
+            for (let k = 2; k < 15; k++) {
+                const i = k * 2;
+                const ax = path[i] - path[i - 2], ay = path[i + 1] - path[i - 1];
+                const bx = path[i + 2] - path[i], by = path[i + 3] - path[i + 1];
+                const span = Math.max(1, Math.hypot(ax + bx, ay + by));
+                // Curvature-driven outer-bank erosion with downstream lag.
+                // Local curvature regularises short waves. Tangential motion
+                // redistributes nodes without moving the two anchors.
+                upstream = 0.15 * upstream + 0.85 * (turn[k - 1] + 2 * turn[k] + turn[k + 1]) * 0.25;
+                const normal = 0.023 * length * Math.tanh(5 * (upstream - 0.45 * turn[k])) * Math.min(1, k / 4, (16 - k) / 4);
+                const along = 0.3 * (Math.hypot(bx, by) - Math.hypot(ax, ay));
+                velocity[i] = ((ax + bx) * along - (ay + by) * normal) / span;
+                velocity[i + 1] = ((ay + by) * along + (ax + bx) * normal) / span;
+            }
+            for (let i = 4; i < 30; i++) path[i] += velocity[i];
+            // A cutoff needs two non-adjacent, opposing limbs close enough
+            // to breach. Project onto the other limb so coarse knots cannot
+            // miss a short neck between samples.
+            if (step < 6) continue;
+            let closest = neck * neck;
+            for (let i = 4; i <= 28; i += 2) for (let k = 4; k <= 26; k += 2) {
+                if (Math.abs(k + 1 - i) < 9) continue;
+                const vx = path[k + 2] - path[k], vy = path[k + 3] - path[k + 1];
+                if (vx * (path[i + 2] - path[i - 2]) + vy * (path[i + 3] - path[i - 1]) >= 0) continue;
+                const ex = path[i] - path[k], ey = path[i + 1] - path[k + 1];
+                const t = Math.min(1, Math.max(0, (ex * vx + ey * vy) / (vx * vx + vy * vy || 1)));
+                const d = (ex - t * vx) ** 2 + (ey - t * vy) ** 2;
+                if (d >= closest) continue;
+                const other = k + (t > 0.5 ? 2 : 0);
+                abandon = Math.min(i, other);
+                rejoin = Math.max(i, other);
+                closest = d;
+            }
+            if (abandon) break;
+        }
+        let lake: Float64Array | undefined, channel = path, lakeMiddle = 0;
+        if (abandon) {
+            // Leave dry plugs on both banks and retain the actual former arc.
+            if (curvesCross(path, abandon + 2, rejoin)) return;
+            lake = path.slice(abandon + 2, rejoin);
+            // A breach has only two knots. Keep the original fixed-size
+            // samples for compatibility, without pinching the new tangent
+            // against the closely spaced placeholders along the bridge.
+            channel = new Float64Array(path.length - lake.length);
+            channel.set(path.subarray(0, abandon + 2));
+            channel.set(path.subarray(rejoin), abandon + 2);
+            for (let i = abandon + 2; i < rejoin; i += 2) {
+                const f = (i - abandon) / (rejoin - abandon);
+                for (let axis = 0; axis < 2; axis++)
+                    path[i + axis] = (1 - f) * path[abandon + axis] + f * path[rejoin + axis];
+            }
+        }
+        if (curvesCross(path, 0, path.length)) return;
+        // Stay inside the frozen corridor. Reject a diversion into a fixed
+        // Hydro bed, sea or lake rather than punching through the boundary.
+        function allowed(u: number, v: number): boolean {
+            const gx = u / (256 * SUB), gy = v / (256 * SUB);
+            if (gx < 0 || gx >= cache.W || gy < 0 || gy >= cache.H) return false;
+            const c = Math.floor(gy) * cache.W + Math.floor(gx);
+            return world.elev[c] > 0 && !world.lake?.[c] && !cache.valleyKit?.bed?.(gx, gy);
+        }
+        if (lake) for (let i = 0; i < lake.length; i += 2) {
+            const k = a + abandon + 2 + i;
+            if (Math.abs(l[a] + lake[i] / (scale * cos) - l[k]) > 128 ||
+                Math.abs(l[a + 1] + lake[i + 1] / scale - l[k + 1]) > 128) return;
+        }
+        for (let i = 4; i < 30; i += 2) {
+            const u = l[a] + path[i] / (scale * cos), v = l[a + 1] + path[i + 1] / scale;
+            if (Math.abs(u - l[a + i]) > 128 || Math.abs(v - l[a + i + 1]) > 128 || !allowed(u, v)) return;
+            velocity[i] = u;
+            velocity[i + 1] = v;
+        }
+        const { line: active, middle } = roundChannel(channel, radius);
+        if (curvesCross(active, 0, active.length)) return;
+        if (lake) {
+            ({ line: lake, middle: lakeMiddle } = roundChannel(lake, radius));
+            if (curvesCross(lake, 0, lake.length) || curvesCross(active, 0, active.length, lake)) return;
+            // Recheck both banks after interpolation. A chord between two
+            // valid knots can still pass too close to the active channel.
+            const gap = (2.6 * radius) ** 2;
+            for (let i = 0; i < lake.length; i += 2)
+                if (curveDistance2(active, 0, active.length, lake[i], lake[i + 1]) < gap) return;
+            for (let i = 0; i < active.length; i += 2)
+                if (curveDistance2(lake, 0, lake.length, active[i], active[i + 1]) < gap) return;
+        }
+        function project(p: Float64Array): Float32Array | undefined {
+            const line = new Float32Array(p.length);
+            for (let i = 0; i < p.length; i += 2) {
+                line[i] = l[a] + p[i] / (scale * cos);
+                line[i + 1] = l[a + 1] + p[i + 1] / scale;
+                if (!allowed(line[i], line[i + 1])) return;
+            }
+            return line;
+        }
+        const curve = project(active), pond = lake && project(lake);
+        if (!curve || (lake && !pond)) return;
+        l.set(velocity.subarray(4, 30), a + 4);
+        l[j + 1] = Math.min(1, mobility);
+        (chunk.curves ??= new Map()).set(j, curve);
+        const survey = chunk.meanders ??= { bends: 0, cutoffs: 0 };
+        const point = (p: Float32Array, i: number) => ({ gx: p[i] / (256 * SUB), gy: p[i + 1] / (256 * SUB) });
+        survey.bends++;
+        if (pond) {
+            (chunk.oxbows ??= new Map()).set(j, pond);
+            survey.cutoffs++;
+            survey.oxbow ??= point(pond, lakeMiddle);
+        }
+        survey.bend ??= point(curve, middle);
+    }
+
     function restoreRivers(cache: MesoCache, chunk: MesoChunk, block: RiverBlock): void {
         const { lines: knots, ground } = block;
         const n = CORE_SIZE ** 2;
@@ -1483,7 +1968,7 @@
         const lines = chunk.lines = new Float32Array(knots.length / STORED_STRIDE * STRIDE);
         const left = chunk.cx * CORE_SIZE, top = chunk.cy * CORE_SIZE;
         if (!lines.length) return;
-        // Reserve 8 cells on each side (knots extend at most 4, radius at most 1).
+        // Reserve 8 cells on each side (knots extend at most 4, banks at most 2).
         // A page covers 8x8 cells. Only occupied pages need per-cell list heads.
         const pages = new Uint32Array(BED_COLS * BED_COLS);
         const rects = new Uint16Array(knots.length / STORED_STRIDE * 4);
@@ -1514,10 +1999,21 @@
             for (let k = j + 5; k < j + STRIDE; k += 2) {
                 const u = lines[k] / 256 - left, v = lines[k + 1] / 256 - top;
                 if (Math.abs(u - x) > 4 || Math.abs(v - y) > 4) throw Error('河段坐标越界');
+            }
+            migrateBend(cache, chunk, j, id, knots[src + 1]);
+            const old = chunk.oxbows?.get(j);
+            const curve = chunk.curves?.get(j), active = curve ?? lines;
+            for (let k = curve ? 0 : j + 5, end = curve ? curve.length : j + STRIDE; k < end; k += 2) {
+                const u = active[k] / 256 - left, v = active[k + 1] / 256 - top;
                 xmin = Math.min(xmin, u); xmax = Math.max(xmax, u);
                 ymin = Math.min(ymin, v); ymax = Math.max(ymax, v);
             }
-            const radius = lines[j + 4] / 256;
+            if (old) for (let k = 0; k < old.length; k += 2) {
+                const u = old[k] / 256 - left, v = old[k + 1] / 256 - top;
+                xmin = Math.min(xmin, u); xmax = Math.max(xmax, u);
+                ymin = Math.min(ymin, v); ymax = Math.max(ymax, v);
+            }
+            const radius = Math.max(lines[j + 4] / 256, valleyWidth(lines[j + 2]));
             const x0 = Math.floor(xmin - radius) + 8, x1 = Math.floor(xmax + radius) + 8;
             const y0 = Math.floor(ymin - radius) + 8, y1 = Math.floor(ymax + radius) + 8;
             rects[cursor++] = x0; rects[cursor++] = x1;
@@ -1550,43 +2046,96 @@
         const page = pages[(row >> 3) * BED_COLS + (col >> 3)];
         return page ? page + (row & 7) * 8 + (col & 7) : 0;
     }
-    function localBedDepth(chunk: MesoChunk, x: number, y: number): number {
+    function valleyWidth(rank: number): number {
+        return 1 + Math.min(1, rank / 190);
+    }
+
+    function curveDistance2(
+        l: Float32Array | Float64Array, start: number, end: number, x: number, y: number, cos = 1
+    ): number {
+        let distance2 = Infinity;
+        for (let k = start; k < end - 2; k += 2) {
+            const dx = (l[k + 2] - l[k]) * cos, dy = l[k + 3] - l[k + 1];
+            const px = (x - l[k]) * cos, py = y - l[k + 1];
+            const t = Math.max(0, Math.min(1, (dx * px + dy * py) / (dx * dx + dy * dy || 1)));
+            distance2 = Math.min(distance2, (px - t * dx) ** 2 + (py - t * dy) ** 2);
+        }
+        return distance2;
+    }
+    function localBedDepth(chunk: MesoChunk, x: number, y: number, ground: number, totalY: number, profile?: MesoSample): number {
         const beds = chunk.beds;
         if (!beds) return 0;
         const col = Math.floor(x) - chunk.cx * CORE_SIZE + 8, row = Math.floor(y) - chunk.cy * CORE_SIZE + 8;
         let link = beds.heads[bedCell(beds.pages, col, row)];
         if (!link) return 0;
         const l = chunk.lines;
-        let depth = 0;
+        let depth = 0, fill = 0, cos = 0;
         for (; link; link = beds.links[link + 1]) {
             const j = beds.links[link], radius = l[j + 4];
-            for (let k = j + 5; k < j + STRIDE - 2; k += 2) {
-                const dx = l[k + 2] - l[k], dy = l[k + 3] - l[k + 1];
-                const px = x * 256 - l[k], py = y * 256 - l[k + 1];
-                const t = Math.max(0, Math.min(1, (dx * px + dy * py) / (dx * dx + dy * dy || 1)));
-                const f = Math.max(0, 1 - ((px - t * dx) ** 2 + (py - t * dy) ** 2) / (radius * radius));
-                depth = Math.max(depth, f * f * l[j + 3] / 100);
+            const curve = l[j + 1] ? chunk.curves?.get(j) : undefined, active = curve ?? l;
+            const first = curve ? 0 : j + 5, end = curve ? curve.length : j + STRIDE;
+            const distance2 = curveDistance2(active, first, end, x * 256, y * 256);
+            const f = Math.max(0, 1 - distance2 / (radius * radius));
+            let cut = f * f * l[j + 3] / 100;
+            if (l[j] > 0) {
+                // The stored width describes the whole valley, not the wetted
+                // thalweg. Concentrate the incision under the bankfull channel.
+                const width = l[j] * 2.5;
+                cos ||= Math.max(0.15, Math.sin(Math.PI * y / totalY));
+                const local = distance2 < (2.1 * width / cos) ** 2
+                    ? curveDistance2(active, first, end, x * 256, y * 256, cos) : Infinity;
+                const bed = Math.max(0, 1 - local / (width * width));
+                cut = 0.75 * cut + 0.25 * bed * bed * l[j + 3] / 100;
+                const mobility = l[j + 1];
+                if (mobility) {
+                    // Reduce local relief on the active floodplain. Sediment
+                    // fills hollows and builds low levees outside the channel.
+                    const plain = Math.max(0, 1 - distance2 / (4 * radius * radius));
+                    const bank = Math.max(0, 1 - Math.abs(Math.sqrt(local) / width - 1.1));
+                    const level = mobility * plain * plain * Math.max(-1.5, Math.min(2, 0.55 * ground));
+                    fill = Math.max(fill, 0.65 * mobility * bank + Math.max(0, -level));
+                    cut += Math.max(0, level);
+                    const lake = chunk.oxbows?.get(j);
+                    if (lake) {
+                        const d2 = curveDistance2(lake, 0, lake.length, x * 256, y * 256, cos);
+                        const basin = Math.max(0, 1 - d2 / (width * width));
+                        cut += Math.min(3, l[j + 3] / 250) * basin * basin;
+                    }
+                }
+            }
+            depth = Math.max(depth, cut);
+            if (profile && profile.valleyProfile !== undefined) {
+                // A broad valley follows the same spline as its narrow riverbed. At
+                // junctions the deepest connected reach wins, so depth never stacks.
+                const rank = l[j + 2], width = 256 * valleyWidth(rank);
+                if (distance2 >= width * width) continue;
+                const t = 1 - Math.sqrt(distance2) / width;
+                const strength = Math.min(1, rank / 180);
+                profile.valleyProfile = Math.max(profile.valleyProfile, strength * t * t * (2 - t));
             }
         }
-        return depth;
+        return depth - fill;
     }
 
     // Evaluate the frozen cross-section once. Overlapping tributaries take the
     // deepest profile, never the sum. Adjacent owners cover banks across a face.
-    function bedDepth(cache: MesoCache, x: number, y: number): number {
+    function bedDepth(cache: MesoCache, x: number, y: number, ground: number, profile?: MesoSample): number {
         const cx = Math.floor(x / CORE_SIZE), cy = Math.floor(y / CORE_SIZE);
-        let depth = 0;
-        const x0 = x - cx * CORE_SIZE < 3 ? cx - 1 : cx;
-        const x1 = Math.min(cache.totalSubX, (cx + 1) * CORE_SIZE) - x < 3 ? cx + 1 : cx;
-        const y0 = cy && y - cy * CORE_SIZE < 3 ? cy - 1 : cy;
-        const y1 = cy + 1 < cache.chunksY && (cy + 1) * CORE_SIZE - y < 3 ? cy + 1 : cy;
+        let depth = -Infinity;
+        // Broad banks can extend another subcell beyond the narrow bed across a chunk face.
+        const reach = profile?.valleyProfile !== undefined ? 4 : 3;
+        const x0 = x - cx * CORE_SIZE < reach ? cx - 1 : cx;
+        const x1 = Math.min(cache.totalSubX, (cx + 1) * CORE_SIZE) - x < reach ? cx + 1 : cx;
+        const y0 = cy && y - cy * CORE_SIZE < reach ? cy - 1 : cy;
+        const y1 = cy + 1 < cache.chunksY && (cy + 1) * CORE_SIZE - y < reach ? cy + 1 : cy;
         for (let b = y0; b <= y1; b++) for (let a = x0; a <= x1; a++) {
             const col = wrapCoord(a, cache.chunksX);
             const chunk = getChunk(cache, col, b);
             const u = x + (a < 0 ? cache.totalSubX : a >= cache.chunksX ? -cache.totalSubX : 0);
-            depth = Math.max(depth, localBedDepth(chunk, u, y));
+            const local = localBedDepth(chunk, u, y, ground, cache.totalSubY, profile);
+            if (local) depth = Math.max(depth, local);
         }
-        return depth;
+        return depth === -Infinity ? 0 : depth;
     }
 
     // Helpers only see immutable inputs. The renderer owns the LRU, saved river
@@ -1664,19 +2213,19 @@
         predictions: WeakMap<Region, number[]>;
         ready: Map<number, ChunkResult>;
         local: number;
-        waiting?: { key: number; owner: object; wake: () => void; timeout: ReturnType<typeof setTimeout> } | undefined;
+        waiting?: { key: number; owner: object; wake: (ready: boolean) => void; timeout: ReturnType<typeof setTimeout> } | undefined;
         last: Map<Worker, number>;
         timer?: ReturnType<typeof setTimeout>;
     }
     let pool: HelperPool | undefined;
-    let parallel: { spawn: () => Worker; regions: (owner: object) => Region[]; count: number; wake: (() => void) | undefined; compiled?: (() => WebAssembly.Module | undefined) | undefined } | undefined;
+    let parallel: { spawn: () => Worker; regions: (owner: object) => Region[]; count: number; wake: ((ready: boolean) => void) | undefined; compiled?: (() => WebAssembly.Module | undefined) | undefined } | undefined;
     const stats = { started: 0, sent: 0, used: 0, local: 0, failed: 0, inputBytes: 0, joined: 0, timedOut: 0, adjacent: 0, reclaimed: 0, rescued: 0 };
     function takeParallelStats(): typeof stats {
         const result = { ...stats };
         stats.started = stats.sent = stats.used = stats.local = stats.failed = stats.inputBytes = stats.joined = stats.timedOut = stats.adjacent = stats.reclaimed = stats.rescued = 0;
         return result;
     }
-    function enableParallel(spawn: () => Worker, regions: (owner: object) => Region[], cores: number, wake?: () => void,
+    function enableParallel(spawn: () => Worker, regions: (owner: object) => Region[], cores: number, wake?: (ready: boolean) => void,
         compiled?: () => WebAssembly.Module | undefined): void {
         if (cores >= 6) parallel = { spawn, regions, wake, compiled, count: cores >= 16 && wake ? 4 : cores >= 12 ? 3 : cores >= 10 ? 2 : 1 };
     }
@@ -1693,12 +2242,14 @@
             parallel = undefined;
         }
     }
-    function resumeWaiting(p: HelperPool): void {
+    function resumeWaiting(p: HelperPool, ready = false): void {
         const waiting = p.waiting;
         if (!waiting) return;
         clearTimeout(waiting.timeout);
         p.waiting = undefined;
-        waiting.wake();
+        // Only the requested result can use a priority continuation.
+        // A timeout, cancellation or failed helper must take a normal turn.
+        waiting.wake(ready);
     }
 
     // Only predict land within the part of the block that intersects this tile.
@@ -1794,6 +2345,10 @@
             if (!first) break;
             const [head, priority] = first;
             const last = p.last.get(worker);
+            // During a cold wait, reduce the next tile's penalty only when
+            // it directly follows the current tile's last unassigned block.
+            // Other candidates keep the usual locality and ordering scores.
+            const cold = priority === 0 && !cache.chunks.size && p.helpers.length >= 3;
             let key = head, best = -Infinity, adjacent = false, examined = 0;
             for (const [candidate, position] of keys) {
                 const later = position !== priority;
@@ -1806,7 +2361,8 @@
                 }
                 // The land score spans 0..16. A shared halo covers about a
                 // third of the padded block. Preserve scan order on ties.
-                const score = chunkLoad(cache, candidate) + (near ? 5 : 0) - 2 * examined - (later ? 6 : 0);
+                const penalty = cold && examined === 1 ? 1 : 6;
+                const score = chunkLoad(cache, candidate) + (near ? 5 : 0) - 2 * examined - (later ? penalty : 0);
                 if (score > best) { key = candidate; adjacent = near; best = score; }
                 if (++examined >= p.helpers.length) break;
             }
@@ -1823,7 +2379,7 @@
                 // A timeout may have started a sliced local build. Its next slice
                 // can still adopt this complete result instead of finishing twice.
                 if (!cache.chunks.has(key)) p.ready.set(key, data);
-                if (p.waiting?.key === key) resumeWaiting(p);
+                if (p.waiting?.key === key) resumeWaiting(p, p.ready.has(key));
                 scheduleChunks(p);
             };
             stats.sent++;
@@ -2169,8 +2725,17 @@
     const rows = new Float64Array(4);
     const cols = new Float64Array(4);
 
+    // Positive cubic B-spline weights soften the D8 routing grid without extrapolating
+    // discharge beyond the four sampled cells. Only the terrain detail pass opts in.
+    function smoothOrder(a: number, b: number, c: number, d: number, t: number): number {
+        const u = 1 - t;
+        return (a * u * u * u + b * (4 - 6 * t * t + 3 * t * t * t) +
+            c * (4 - 6 * u * u + 3 * u * u * u) + d * t * t * t) / 6;
+    }
+
     function sampleMeso(cache: MesoCache, gx: number, gy: number, out?: MesoSample, heightOnly = false): MesoSample {
         const res: MesoSample = out ?? { deltaH: 0, order: 0, gradX: 0, gradY: 0 };
+        if (res.valleyProfile !== undefined) res.valleyProfile = 0;
         const wx = wrapCoord(gx, cache.W);
         const wy = clampY(gy, cache.H);
 
@@ -2185,8 +2750,9 @@
         // Keep the exact feathered sampler for seams, poles and partial final chunks.
         const cx = Math.floor(ix0 / CORE_SIZE), cy = Math.floor(iy0 / CORE_SIZE);
         const lx = ix0 - cx * CORE_SIZE, ly = iy0 - cy * CORE_SIZE;
-        const margin = FEATHER_SUB + 2;
-        const interior = ix0 >= 0 && iy0 >= 0 && lx > FEATHER_SUB && ly > FEATHER_SUB &&
+        const border = FEATHER_SUB + (res.valleyProfile !== undefined ? 1 : 0);
+        const margin = border + 2;
+        const interior = ix0 >= 0 && iy0 >= 0 && lx > border && ly > border &&
             lx + margin < CORE_SIZE && ly + margin < CORE_SIZE &&
             ix0 + margin < cache.totalSubX && iy0 + margin < cache.totalSubY;
         const chunk = interior ? getChunk(cache, cx, cy) : null;
@@ -2200,10 +2766,13 @@
                     z[start + 2] * INV_DELTA_QUANT, z[start + 3] * INV_DELTA_QUANT, fx);
             }
             const cell = Math.floor(wy) * cache.W + Math.floor(wx);
-            // The 4x4 interior test also excludes all adjacent river owners (< 3 subcells).
-            const cut = cache.world.lake?.[cell] || cache.world.elev[cell] <= 0 ? 0 : localBedDepth(chunk, wx * SUB, wy * SUB);
-            res.deltaH = cubic(rows[0], rows[1], rows[2], rows[3], fy) - cut;
+            // The interior test excludes adjacent river owners, including wider banks.
+            const ground = cubic(rows[0], rows[1], rows[2], rows[3], fy);
+            const cut = cache.world.lake?.[cell] || cache.world.elev[cell] <= 0 ? 0
+                : localBedDepth(chunk, wx * SUB, wy * SUB, ground, cache.totalSubY, res);
+            res.deltaH = ground - cut;
             res.gradX = res.gradY = res.order = 0;
+            if (res.valleyOrder !== undefined) res.valleyOrder = 0;
             return res;
         }
         for (let j = 0; j < 4; j++) {
@@ -2225,9 +2794,15 @@
         }
         for (let i = 0; i < 4; i++) cols[i] = cubic(heights[i], heights[i + 4], heights[i + 8], heights[i + 12], fy);
         const cell = Math.floor(wy) * cache.W + Math.floor(wx);
-        const cut = cache.world.lake?.[cell] || cache.world.elev[cell] <= 0 ? 0 : bedDepth(cache, wx * SUB, wy * SUB);
-        res.deltaH = cubic(rows[0], rows[1], rows[2], rows[3], fy) - cut;
+        const ground = cubic(rows[0], rows[1], rows[2], rows[3], fy);
+        const cut = cache.world.lake?.[cell] || cache.world.elev[cell] <= 0 ? 0 : bedDepth(cache, wx * SUB, wy * SUB, ground, res);
+        res.deltaH = ground - cut;
         res.order = (orders[5] * (1 - fx) + orders[6] * fx) * (1 - fy) + (orders[9] * (1 - fx) + orders[10] * fx) * fy;
+        if (res.valleyOrder !== undefined) {
+            for (let i = 0; i < 16; i += 4)
+                orders[i] = smoothOrder(orders[i], orders[i + 1], orders[i + 2], orders[i + 3], fx);
+            res.valleyOrder = smoothOrder(orders[0], orders[4], orders[8], orders[12], fy);
+        }
         res.gradX = SUB * 0.5 * ((cols[2] - cols[0]) * (1 - fx) + (cols[3] - cols[1]) * fx);
         res.gradY = SUB * 0.5 * ((rows[2] - rows[0]) * (1 - fy) + (rows[3] - rows[1]) * fy);
         return res;
@@ -2235,59 +2810,77 @@
 
     function visitStreamChunks(
         cache: MesoCache, x0: number, y0: number, s: number, w: number, h: number,
-        visit?: (lines: Float32Array, x: number, ix: number) => void
+        sx: number, visit?: (chunk: MesoChunk, x: number, ix: number) => void
     ): void {
-        const left = Math.floor((x0 - 2 * s) * SUB) - 5, right = Math.ceil((x0 + (w + 2) * s) * SUB) + 5;
+        const left = Math.floor((x0 - 2 * sx) * SUB) - 5, right = Math.ceil((x0 + (w + 2) * sx) * SUB) + 5;
         const top = Math.max(0, Math.floor((y0 - 2 * s) * SUB) - 5);
         const bottom = Math.min(cache.totalSubY, Math.ceil((y0 + (h + 2) * s) * SUB) + 5);
         for (let y = Math.floor(top / CORE_SIZE); y * CORE_SIZE < bottom; y++) {
             for (let x = left; x < right;) {
                 const ix = wrapCoord(x, cache.totalSubX);
-                const l = getChunk(cache, Math.floor(ix / CORE_SIZE), y).lines;
-                visit?.(l, x, ix);
+                const chunk = getChunk(cache, Math.floor(ix / CORE_SIZE), y);
+                visit?.(chunk, x, ix);
                 x += Math.min(CORE_SIZE - ix % CORE_SIZE, cache.totalSubX - ix);
             }
         }
     }
 
-    function prepareStreams(cache: MesoCache, x: number, y: number, s: number, w: number, h: number): void {
-        visitStreamChunks(cache, x, y, s, w, h);
+    function prepareStreams(cache: MesoCache, x: number, y: number, s: number, w: number, h: number, sx = s): void {
+        visitStreamChunks(cache, x, y, s, w, h, sx);
     }
 
     // Draw each D8 link once. Maximum coverage keeps joins independent of draw order.
-    function streamMask(cache: MesoCache, x0: number, y0: number, s: number, w: number, h: number): Uint8Array {
+    function streamMask(cache: MesoCache, x0: number, y0: number, s: number, w: number, h: number, sx = s): Uint8Array {
         const mask = new Uint8Array(w * h);
         const km = s * (cache.world.cellKm || 36);
-        if (!(km > 0 && km < 0.7)) return mask;
+        if (!(km > 0 && km < 0.7 && sx > 0 && Number.isFinite(sx))) return mask;
         const fade = Math.min(1, (0.7 - km) / 0.25);
         const threshold = 36 + 23 * Math.log2(Math.max(1, km / 0.05));
-        const unit = 1 / (s * SUB);
-        visitStreamChunks(cache, x0, y0, s, w, h, (l, x, ix) => {
-            const shift = (x - ix) * unit - x0 / s - 0.5;
+        const unit = 1 / (s * SUB), unitX = 1 / (sx * SUB);
+        visitStreamChunks(cache, x0, y0, s, w, h, sx, (chunk, x, ix) => {
+            const l = chunk.lines;
+            const shift = (x - ix) * unitX - x0 / sx - 0.5;
             for (let j = 0; j < l.length; j += STRIDE) {
                 const excess = l[j + 2] - threshold;
                 if (excess <= 0) continue;
                 const t = Math.min(1, excess / 36), alpha = fade * t * t * (3 - 2 * t);
-                const width = 0.8 + Math.min(0.68, excess * 0.005);
-                for (let k = j + 5; k < j + STRIDE - 2; k += 2) {
-                    stroke(l[k] / 256 * unit + shift, l[k + 1] / 256 * unit - y0 / s - 0.5,
-                        (l[k + 2] - l[k]) / 256 * unit, (l[k + 3] - l[k + 1]) / 256 * unit, width, alpha);
+                const radius = l[j] * unit / 256;
+                const cos = Math.max(0.15, Math.sin(Math.PI * l[j + 6] / (256 * cache.totalSubY)));
+                const radiusX = l[j] * unitX / (256 * cos);
+                const minWidth = 0.8 + Math.min(0.68, excess * 0.005);
+                const width = Math.max(minWidth, radius + 0.5), widthX = Math.max(minWidth, radiusX + 0.5);
+                const curve = chunk.curves?.get(j), active = curve ?? l;
+                for (let k = curve ? 0 : j + 5, end = curve ? curve.length : j + STRIDE; k < end - 2; k += 2) {
+                    stroke(active[k] / 256 * unitX + shift, active[k + 1] / 256 * unit - y0 / s - 0.5,
+                        (active[k + 2] - active[k]) / 256 * unitX, (active[k + 3] - active[k + 1]) / 256 * unit,
+                        width, widthX, alpha);
+                }
+                const lake = chunk.oxbows?.get(j);
+                if (lake) for (let k = 0; k < lake.length - 2; k += 2) {
+                    stroke(lake[k] / 256 * unitX + shift, lake[k + 1] / 256 * unit - y0 / s - 0.5,
+                        (lake[k + 2] - lake[k]) / 256 * unitX, (lake[k + 3] - lake[k + 1]) / 256 * unit,
+                        Math.max(0.9, 1.15 * radius + 0.5), Math.max(0.9, 1.15 * radiusX + 0.5),
+                        alpha * Math.min(1, 0.15 / km));
                 }
             }
         });
 
-        function stroke(ax: number, ay: number, vx: number, vy: number, width: number, alpha: number): void {
+        function stroke(ax: number, ay: number, vx: number, vy: number, width: number, widthX: number, alpha: number): void {
             if (vx === 0 && vy === 0) return;
-            const xMin = Math.max(0, Math.ceil(ax + Math.min(0, vx) - width));
-            const xMax = Math.min(w - 1, Math.floor(ax + Math.max(0, vx) + width));
+            const xMin = Math.max(0, Math.ceil(ax + Math.min(0, vx) - widthX));
+            const xMax = Math.min(w - 1, Math.floor(ax + Math.max(0, vx) + widthX));
+            if (xMin > xMax) return;
+            const aspect = width / widthX;
+            vx *= aspect;
             for (
                 let py = Math.max(0, Math.ceil(ay + Math.min(0, vy) - width));
                 py <= Math.min(h - 1, ay + Math.max(0, vy) + width);
                 py++
             ) {
                 for (let px = xMin; px <= xMax; px++) {
-                    const u = Math.max(0, Math.min(1, ((px - ax) * vx + (py - ay) * vy) / (vx * vx + vy * vy)));
-                    const coverage = width - Math.hypot(px - ax - u * vx, py - ay - u * vy);
+                    const dx = (px - ax) * aspect;
+                    const u = Math.max(0, Math.min(1, (dx * vx + (py - ay) * vy) / (vx * vx + vy * vy)));
+                    const coverage = width - Math.hypot(dx - u * vx, py - ay - u * vy);
                     if (coverage > 0)
                         mask[py * w + px] = Math.max(
                             mask[py * w + px],
@@ -2297,6 +2890,18 @@
             }
         }
         return mask;
+    }
+
+    // Read diagnostics without building a new chunk or changing LRU order.
+    function chunkBudget(cache: MesoCache, gx: number, gy: number): {
+        cx: number; cy: number; cellMeters: number; sediment: SedimentBudget | undefined; meanders?: BendSurvey;
+    } | undefined {
+        const cx = Math.floor(wrapCoord(gx, cache.W) / CHUNK_CELLS);
+        const cy = Math.floor(clampY(gy, cache.H) / CHUNK_CELLS);
+        const chunk = cache.chunks.get(cy * cache.chunksX + cx);
+        if (!chunk) return;
+        return { cx, cy, cellMeters: (cache.world.cellKm || 36) * 1000 / SUB,
+            sediment: chunk.sediment && { ...chunk.sediment }, ...(chunk.meanders && { meanders: chunk.meanders }) };
     }
 
     const api: MesoTerrainApi = {
@@ -2322,6 +2927,7 @@
         extractChannels,
         streamMask,
         sampleSlice,
+        chunkBudget,
         prepareStreams,
         sampleMeso
     };

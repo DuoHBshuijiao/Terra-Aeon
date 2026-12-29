@@ -110,6 +110,33 @@ test("meso_erode: equal-height outlets and isolated fixed cells preserve D8 rout
     }
 });
 
+test('meso_erode: all 256 flood neighbourhoods preserve ties and fixed outlets across reused buffers', () => {
+    const wasm = loadMesoTerrain(true);
+    const js = loadMesoTerrain(false);
+    const w = 5, h = 5, center = 12;
+    const { elev, runoff, sinkMask } = makeSyntheticGrid(w, h);
+    const offsets = [1, w + 1, w, w - 1, -1, -w - 1, -w, 1 - w];
+    for (let mask = 0; mask < 256; mask++) {
+        // The first outlet reaches all its free neighbours at the same level.
+        // D8 has no downhill link that could hide an incorrect flood parent.
+        elev.fill(20);
+        sinkMask.fill(1);
+        elev[center] = -0;
+        offsets.forEach((offset, dir) => {
+            if (mask & (1 << dir)) {
+                sinkMask[center + offset] = 0;
+                elev[center + offset] = -1;
+            }
+        });
+        const args = [elev, runoff, sinkMask, w, h, { iterations: 0 }];
+        const actual = wasm.runMesoErode(...args);
+        const expected = js.runMesoErode(...args);
+        assert.ok(wasm.isWasmBound(), 'unexpected fallback on flood mask ' + mask);
+        assert.deepEqual(actual.receiver, expected.receiver, 'flood mask ' + mask);
+        assert.deepEqual(actual.outOrder, expected.outOrder, 'flow order ' + mask);
+    }
+});
+
 test('MesoTerrain: transferred chunks publish on demand across the seam and respect saved river beds', async (t) => {
     const mt = loadMesoTerrain(true);
     const wasm = new WebAssembly.Module(fs.readFileSync(wasmPath));
@@ -270,6 +297,41 @@ test('MesoTerrain: demand goes first and heavier visible dependencies start befo
     assert.equal(cache.chunks.size, 0);
 });
 
+test('MesoTerrain: a cold tile can overlap its last light fringe with a heavy successor', (t) => {
+    const mt = loadMesoTerrain(true);
+    const W = 128, H = 16, owner = {};
+    const elev = Float32Array.from({ length: W * H }, (_, i) => {
+        const x = i % W;
+        return x < 48 || x >= 64 || x === 50 ? 400 : -100;
+    });
+    const cache = mt.createCache({ W, H, cellKm: 20, elev });
+    const regions = [
+        { x0: 12, y0: 2, w: 256, h: 40, s: 0.2 },
+        { x0: 65, y0: 2, w: 50, h: 40, s: 0.2 }
+    ];
+    const tasks = new Map(), wakes = [];
+    mt.enableParallel(() => ({
+        postMessage(key) {
+            if (typeof key !== 'number') return;
+            assert.ok(!tasks.has(key));
+            tasks.set(key, this);
+        },
+        terminate() {}
+    }), () => regions, 12, (ready) => wakes.push(ready));
+    t.after(() => mt.stopParallel());
+    assert.equal(mt.sampleSlice(cache, owner, Infinity, () => mt.sampleMeso(cache, 8, 8)), false);
+    const reply = (cx) => tasks.get(cx).onmessage({ data: { chunk: { cx, cy: 0 } } });
+    assert.deepEqual([...tasks.keys()], [0, 1, 2]);
+    reply(2);
+    assert.deepEqual([...tasks.keys()], [0, 1, 2, 4]);
+    reply(1);
+    assert.deepEqual([...tasks.keys()], [0, 1, 2, 4, 3]);
+    assert.deepEqual(wakes, []);
+    reply(0);
+    assert.deepEqual(wakes, [true]);
+    assert.equal(cache.chunks.size, 0);
+});
+
 test('MesoTerrain: cancelling a wait preserves the late block and only a wide backlog admits a fourth helper', (t) => {
     t.mock.timers.enable({ apis: ['setTimeout'] });
     const mt = loadMesoTerrain(true);
@@ -293,7 +355,10 @@ test('MesoTerrain: cancelling a wait preserves the late block and only a wide ba
         };
         workers.push(worker);
         return worker;
-    }, () => regions, 16, () => wakes++);
+    }, () => regions, 16, (ready) => {
+        assert.equal(ready, false);
+        wakes++;
+    });
     t.after(() => mt.stopParallel());
     let result;
     const sample = who => mt.sampleSlice(cache, who, Infinity, () => { result = mt.sampleMeso(cache, 8, 8); });
@@ -472,7 +537,10 @@ test('MesoTerrain: timing out the cold demand keeps siblings and wakes local wor
             if (typeof data === 'number') tasks.set(data, this);
         },
         terminate() { stopped++; }
-    }), () => [{ x0: 2, y0: 1, w: 256, h: 50, s: 0.2 }], 16, () => wakes++);
+    }), () => [{ x0: 2, y0: 1, w: 256, h: 50, s: 0.2 }], 16, (ready) => {
+        assert.equal(ready, false);
+        wakes++;
+    });
     t.after(() => mt.stopParallel());
     let result;
     const sample = (x) => mt.sampleSlice(cache, owner, Infinity, () => { result = mt.sampleMeso(cache, x, 8); });
@@ -949,10 +1017,19 @@ test("MesoTerrain: interior samples, feathering and partial chunks match the ori
     const cache = meso.createCache({ W, H, elev, erodibility, seed: 42 }, { localRunoff, strikeCos2, strikeSin2 });
     const coords = [-0.01, 0, 0.125, 0.22, 8.3, 15.749, 15.78, 15.999, 16, 16.2, 16.99, 17, 18.9, 19];
     const samples = [];
+    const detail = { deltaH: 0, order: 0, gradX: 0, gradY: 0, valleyOrder: 0 };
+    let smoothed = false;
     for (const y of coords) for (const x of coords) {
         const { deltaH, order, gradX, gradY } = meso.sampleMeso(cache, x, y);
         samples.push(deltaH, order, gradX, gradY);
+        meso.sampleMeso(cache, x, y, detail);
+        assert.deepEqual([detail.deltaH, detail.order, detail.gradX, detail.gradY], [deltaH, order, gradX, gradY]);
+        assert.ok(detail.valleyOrder >= 0 && detail.valleyOrder <= 255);
+        if (Math.abs(detail.valleyOrder - order) > 0.1) smoothed = true;
     }
+    assert.ok(smoothed, "valley profiles must soften the routing grid");
+    meso.sampleMeso(cache, 8.3, 8.3, detail, true);
+    assert.equal(detail.valleyOrder, 0, "height-only reuse must not retain the previous channel");
     assert.equal(cache.chunks.size, 4);
     const hash = require("node:crypto").createHash("sha256").update(Float64Array.from(samples)).digest("hex");
     assert.equal(hash, "dc863e6ee22d794bbe5e7a4c6b020f7d65e99f246d09e4775359065aa7111982");
@@ -997,6 +1074,15 @@ test("M3: Hydro crossing survives separate chunks, wrap, tile split and LOD; lak
         const dy=Math.round(a.step[p]/mt.PAD_SIZE);
         assert.equal(a.step[p]-dy*mt.PAD_SIZE,1);
         assert.equal(b.order[p-255+dy*256],a.order[p]);
+        // Follow the same broad valley on both sides of an internal face and the world seam.
+        const center = (Math.floor(p / 256) + 0.5 + dy * 0.5) / 16;
+        const profile = (x, y, fast) => mt.sampleMeso(cache, x, y, { valleyProfile: 0 }, fast).valleyProfile;
+        for (const fast of [true, false]) {
+            const left = profile(edge - 1e-6, center, fast);
+            const right = profile(edge + 1e-6, center, fast);
+            assert.ok(left > 0.25 && Math.abs(left - right) < 0.001, 'valley profile must cross the seam');
+            assert.equal(profile(edge + 2.5, 10.5, fast), 0);
+        }
         const s=0.005;
         const mask=mt.streamMask(cache,edge-0.5,12,s,200,200);
         assert.ok(mask.some(v=>v>100));
@@ -1061,6 +1147,20 @@ test("M3.2: stored cross-section follows the drawn bend and never stacks at a co
     // Both the full sampler and the height-only interior path must visit overlapping beds.
     for (const dy of [-1, -0.75, -0.2, 0, 0.2, 0.8, 1]) {
         assert.equal(mt.sampleMeso(cache, 129 / 16, (128.75 + dy) / 16, undefined, true).deltaH, sample(dy));
+    }
+    // The wider valley tracks the same curve even outside the riverbed, without
+    // changing the bed depth, double-counting a junction or retaining a previous hit.
+    const out = { valleyProfile: 0 };
+    for (const heightOnly of [true, false]) {
+        for (const [x, y] of [[128.5, 128.5], [129, 128.75], [129.5, 128.5]]) {
+            mt.sampleMeso(cache, x / 16, y / 16, out, heightOnly);
+            assert.equal(out.valleyProfile, 1);
+        }
+        mt.sampleMeso(cache, 129 / 16, 129.55 / 16, out, heightOnly);
+        assert.equal(out.deltaH, 6);
+        assert.ok(out.valleyProfile > 0 && out.valleyProfile < 1);
+        mt.sampleMeso(cache, 129 / 16, 131 / 16, out, heightOnly);
+        assert.equal(out.valleyProfile, 0);
     }
     const { pages, heads, links } = cache.chunks.get(0).beds;
     assert.ok(pages.byteLength + heads.byteLength + links.byteLength < 8192, 'two rivers need only local pages');

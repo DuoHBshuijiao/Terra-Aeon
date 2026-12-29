@@ -11,8 +11,12 @@
         };
     }
     // Metres on the ground; the symbol stays legible at atlas scale.
+    function riverWidthMetres(q) {
+        q = Math.max(1, q);
+        return Math.max(5, q < 20000 ? 2.1 * Math.sqrt(q) : 297 * Math.pow(q / 20000, 0.3));
+    }
     function riverWidthPixels(metres, metresPerPixel) {
         return Math.max(metres / metresPerPixel, 0.55 + 0.84 * Math.log1p(metres / 25));
     }
-    G.Hydro = { riverWidthPixels, riverVertexKey, riverCutCells, riverSourceKey, uniqueRiverEdits, simulate, runoffSeasons, riverBend, bendPhase, riverTerrain, constrainRiverBends, simpleRiverGuide, Heap: HeapHyd, mountainLakeSurface, bindLakeGeometry, authoredLakeSpills, authoredLakePreview, bindPriorityFlood, bindPriorityFloodFallback, floodToOutlets, floodToOutletsMasked, bindRunoff, bindRunoffFallback, accumulateRunoff };
+    G.Hydro = { riverWidthMetres, riverWidthPixels, riverVertexKey, riverCutCells, riverSourceKey, uniqueRiverEdits, simulate, runoffSeasons, riverBend, bendPhase, riverTerrain, constrainRiverBends, simpleRiverGuide, Heap: HeapHyd, mountainLakeSurface, bindLakeGeometry, authoredLakeSpills, authoredLakePreview, bindPriorityFlood, bindPriorityFloodFallback, floodToOutlets, floodToOutletsMasked, bindRunoff, bindRunoffFallback, accumulateRunoff };
 })(typeof self !== 'undefined' ? self : this);
