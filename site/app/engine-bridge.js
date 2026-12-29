@@ -615,7 +615,7 @@
         if (mode !== 'edit')
             await leaveEditor();
         if (overview && DeepMap.layer) DeepMap.surface();
-        if (overview || mode !== 'map' || (topicKey && topicKey !== app.topic()))
+        if (overview || mode !== 'map')
             app.leaveGlobe?.();
         document.body.classList.toggle('atlas-overview', overview);
         if (overview || mode !== 'map') releaseMapPanel();
@@ -623,6 +623,12 @@
             Timeline.close(true);
         if (mode === 'map' && topicKey)
             chooseTopic(topicKey, season);
+        if (mode === 'map' && !overview && !DeepMap.layer) {
+            if (app.planetTheme() && !app.tool && !window.Evidence?.isOpen)
+                app.presentMap();
+            else app.leaveGlobe();
+            publishControls();
+        }
         if (mode === 'history' && !Timeline.on) {
             if (app.data?.info.hasHistory === false) {
                 void Studio.buildHistoryCopy().catch(error => send('error', { message: error.message }));
@@ -811,6 +817,18 @@
             recordAction(command.op, command.key);
             return;
         }
+        if (action === 'map-view') {
+            if (!app.data || getMode() !== 'map' || !['planet', 'flat'].includes(command.view)) return;
+            releaseMapPanel();
+            if (command.view === 'planet') {
+                if (DeepMap.layer) DeepMap.surface();
+                if (!app.planetTheme()) chooseTopic('terrain');
+            }
+            app.presentMap(command.view);
+            publishMode();
+            publishControls();
+            return;
+        }
         if (action === 'tool') {
             useTool(command.tool);
             return;
@@ -908,6 +926,10 @@
         }
         if (action === 'zoom') {
             const id = { in: 'zin', out: 'zout', fit: 'zfit' }[command.direction];
+            if (id && !byId('globeWrap').hidden) {
+                byId('globeFrame')?.contentWindow?.postMessage({ type: 'globe-zoom', direction: command.direction }, location.origin);
+                return;
+            }
             if (id && app.data)
                 byId(id).click();
             return;

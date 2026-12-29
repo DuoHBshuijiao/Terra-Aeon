@@ -90,7 +90,7 @@
             if(type==='globe-magic-view'){
                 const next=e.data.options;
                 picked=null; probe++; sites.value='';
-                info.textContent=''; $('globe-coordinates').textContent='';
+                info.textContent='';
                 if(next.theme==='magic'){
                     Object.assign(state,next);
                     mode.value=state.mode;
@@ -154,7 +154,7 @@
             controls.target.copy(center);
             camera.position.copy(center).addScaledVector(normal,p.kind==='wind'?3.15:2.78);
             controls.update();
-            $('globe-coordinates').textContent=Math.abs(p.lat).toFixed(2)+'° '+(p.lat>=0?'N':'S')+' · '+Math.abs(p.lon).toFixed(2)+'° '+(p.lon>=0?'E':'W');
+            sky?.pick(p.lon,p.lat);
             const detail=p.kind==='realm'?p.category+' · '+(p.span ? '约 '+p.span.toLocaleString('zh-CN')+' km' : p.area.toLocaleString('zh-CN')+' km²'):p.degree+' 条灵脉';
             read(p.lon,p.lat,p.span ? detail : p.name+' · '+detail);
             draw();
@@ -165,9 +165,7 @@
         };
         sites.title='定位时暂停自转、关闭昼夜光照，可在下方重新开启';
         legend(); showTheme();
-        sky?.resetCamera();
-        // 初次进入先展示日照全图，保留天体时间与自转控制。
-        if ($('globe-day-night').checked) $('globe-day-night').click();
+        // 初次挂载沿用球体的日照和观测地点，只有主动探访才改变取景。
         if (state.theme!=='terrain') selectTheme(state.theme);
         return {
             pick(lon,lat){ if (!panel.hidden){sites.value=''; read(lon,lat);draw();} },

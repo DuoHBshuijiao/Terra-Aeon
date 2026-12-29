@@ -148,3 +148,205 @@ html[data-theme] body.globe-page {
   .switch-row input { appearance: auto; }
   .switch-row input::before { display: none; }
 }
+/* 天文时间按世界日展示，数值框也适用于超过 24 小时的日长。 */
+#globe-clock { padding-bottom: 6px; margin-bottom: 14px; border-bottom: 1px solid var(--g-line); }
+#globe-clock .control-note { margin: 4px 0 8px; font-size: 12px; line-height: 1.6; }
+#globe-lod { margin-top: 8px; padding-top: 12px; border-top: 1px solid var(--g-line); }
+#globe-lod .section-heading { margin-bottom: 8px; gap: 4px 8px; font-size: 14px; }
+#globe-ground-distance { font-weight: 600; white-space: nowrap; }
+#globe-lod-level { font-size: 12px; color: var(--g-ink-3); }
+#globe-lod .control-note { font-size: 12px; line-height: 1.6; margin-bottom: 4px; }
+.ground-anchors button:active { background: var(--g-tint); color: var(--g-accent); }
+.time-reset, :is(.season-anchors, .ground-anchors) button, #globe-clear-site {
+  color: var(--g-accent);
+  border: none;
+  background: transparent;
+  padding: 5px;
+  border-radius: var(--control-radius);
+  font-size: 13px;
+}
+.time-reset:hover, :is(.season-anchors, .ground-anchors) button:hover { background: var(--g-plate-3); }
+:is(.season-anchors, .ground-anchors) {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  padding: 3px;
+  border-radius: var(--control-radius);
+  background: var(--g-plate-2);
+}
+:is(.season-anchors, .ground-anchors) button { min-height: 32px; color: var(--g-ink-2); }
+:is(.season-anchors, .ground-anchors) button[aria-current="true"] { color: var(--g-accent); font-weight: 600; background: var(--g-plate); }
+.time-label, #globe-locate { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.time-label { margin-top: 10px; }
+.time-label > span { flex: 1; font-size: 12px; color: var(--g-ink-3); }
+#globe-clock input:is([type="text"],[type="number"]) {
+  width: 72px;
+  min-width: 0;
+  background: var(--g-plate-2);
+  border: 1px solid var(--g-line);
+  color: var(--g-ink);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  padding: 4px;
+  border-radius: 7px;
+}
+#globe-clock input[type="range"] {
+  display: block; width: 100%; margin: 3px 0; height: 20px; accent-color: var(--g-accent); cursor: pointer;
+}
+#globe-clock .field { margin: 8px 0; }
+#globe-locate { gap: 6px; }
+#globe-locate label { flex: 1; min-width: 0; display: flex; align-items: center; gap: 4px; white-space: nowrap; }
+#globe-clock #globe-locate input { flex: 1; min-height: 34px; width: 100%; }
+#globe-clock #globe-locate input::-webkit-inner-spin-button { appearance: none; }
+#globe-locate button { min-height: 34px; padding: 5px 12px; }
+#globe-clock-note { color: var(--g-accent); }
+#globe-clock-note:empty { display: none; }
+#globe-clock .switch-row { min-height: 38px; }
+.playback-row > div { flex: 1; min-width: 0; }
+.playback-row #globe-time { margin: 0; font-size: 14px; }
+.playback-row .globe-action { min-width: 60px; padding-inline: 12px; }
+#globe-observer {
+  position: absolute;
+  right: var(--ui-gap);
+  bottom: var(--ui-gap);
+  width: min(268px, 100% - 2 * var(--ui-gap));
+  z-index: 4;
+  color: #fafcff;
+  background: rgb(13 23 36 / 92%);
+  border: 1px solid #ffffff38;
+  border-radius: 16px;
+  padding: 10px 16px 14px;
+  box-shadow: 0 5px 24px #0003;
+  font-size: 13px;
+  pointer-events: none;
+}
+#globe-observer .section-heading { align-items: center; }
+#globe-observer strong { font-weight: 500; color: #91f3e2; }
+#globe-clear-site { pointer-events: auto; font-size: 20px; color: inherit; line-height: 1; width: 32px; margin-right: -8px; }
+#globe-clear-site:hover { background: #ffffff26; }
+#globe-observer dl { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; margin: 6px 0 10px; }
+#globe-observer dt, #globe-observer small { color: #bac7d9; font-size: 12px; }
+#globe-observer dd { margin: 0; font-weight: 600; font-size: 16px; }
+.observer-duration { display: flex; align-items: center; gap: 12px; margin: 0 0 9px; }
+.observer-duration meter { flex: 1; width: 0; height: 10px; }
+.observer-duration meter::-webkit-meter-bar { background: #43526a; border: 0; }
+.observer-duration meter::-webkit-meter-optimum-value { background: #ffd064; }
+
+#globe-season-panel[hidden], #globe-season-key[hidden], #globe-season-site[hidden] { display: none; }
+#globe-season-key {
+  display: flex;
+  justify-content: space-between;
+  padding: 6px 0 8px;
+  margin: 0;
+  font-size: 12px;
+}
+#globe-season-key span::before {
+  content: '';
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 5px;
+  vertical-align: baseline;
+  border-radius: 3px;
+  background: var(--key-color);
+  box-shadow: inset 0 0 0 1px #0002;
+}
+#globe-season-site {
+  border-top: 1px solid #ffffff26;
+  padding-top: 8px;
+  margin: 8px 0;
+  color: #c2eee7;
+  font-size: 13px;
+  line-height: 1.6;
+  white-space: pre-line;
+}
+#globe-travel { grid-template-columns: repeat(3, 1fr); margin-top: 7px; }
+#globe-travel [aria-pressed="true"] { background: var(--g-plate); color: var(--g-accent); font-weight: 600; }
+#globe-flight-options { padding-top: 8px; }
+#globe-flight-options label {
+    display: grid;
+    grid-template-columns: 38px minmax(64px, 1fr) 52px;
+    gap: 6px;
+    align-items: center;
+    min-height: 32px;
+    font-size: 13px;
+}
+#globe-flight-options input { min-width: 0; width: 100%; accent-color: var(--g-accent); }
+#globe-flight-options output { text-align: right; font-variant-numeric: tabular-nums; }
+#globe-flight-hud:not([hidden]) {
+    position: absolute;
+    z-index: 5;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 16px;
+    top: var(--ui-gap);
+    left: 50%;
+    transform: translateX(-50%);
+    width: max-content;
+    max-width: calc(100% - 32px);
+    padding: 7px 9px 7px 16px;
+    color: #edf5ff;
+    background: rgb(10 22 36 / 86%);
+    border: 1px solid #ffffff38;
+    border-radius: 13px;
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.5;
+    pointer-events: none;
+}
+#globe-flight-mode { color: #93e9dc; }
+#globe-flight-hud .flight-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+#globe-flight-hud button { pointer-events: auto; color: inherit; background: #ffffff16; border: 0; padding: 7px 10px; border-radius: 7px; cursor: pointer; }
+#globe-flight-hud button:hover, #globe-weather-open[aria-pressed="true"] { background: #ffffff30; }
+#globe-flight-hud button:focus-visible { outline-color: #a3c9ff; }
+#globe-flight-exit kbd { font: inherit; font-size: 11px; color: #c9d7ec; }
+@media (max-width: 1060px) {
+    #globe-flight-hud:not([hidden]) { flex-direction: column; left: 14px; transform: none; align-items: start; padding: 10px; }
+}
+body.globe-sidebar-collapsed #globe-flight-hud:not([hidden]) { top: calc(var(--ui-gap) + 56px); }
+#globe-river-sites:not([hidden]) { display: flex; align-items: center; gap: 6px; margin: 8px 0; font-size: 13px; }
+#globe-river-sites .globe-action { padding: 5px 12px; min-height: 30px; margin: 0; font-size: 13px; }
+#globe-river-sites [hidden] { display: none; }
+#globe-flight-hud span { white-space: nowrap; }
+#globe-habitat-field[hidden] { display: none; }
+
+/* 飞行状态栏的天气入口与图层、天体共用侧栏滚动和键盘焦点。 */
+body.globe-flat #globe-weather-section, #globe-weather-section [hidden] { display: none; }
+/* 侧栏定位保留 16px 前距，留在节外以免上一个按钮露出。 */
+#globe-weather-section { margin-top: 16px; padding-top: 0; font-size: 13px; }
+#globe-weather-section .section-heading { align-items: center; gap: 4px 8px; }
+#globe-weather-section small { font-size: 12px; font-weight: 400; color: var(--g-ink-3); }
+#globe-weather-section .control-note { margin: 4px 0 6px; }
+#globe-weather-section .time-reset { min-height: 32px; }
+#globe-weather-section button:disabled { color: var(--g-ink-3); opacity: 1; background: transparent; }
+#globe-weather-current { font-size: 18px; font-weight: 600; color: var(--g-accent); }
+#globe-weather-report { padding-top: 4px; }
+#globe-weather-report .weather-observations { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 8px; }
+#globe-weather-strength { display: grid; grid-template-columns: 4.5em 1fr 3em; gap: 10px; align-items: center; min-height: 32px; font-size: 14px; }
+#globe-weather-intensity { min-width: 0; width: 100%; margin: 0; accent-color: var(--g-accent); }
+#globe-weather-value { text-align: right; }
+#globe-weather-anchor { color: var(--g-ink-2); }
+#globe-weather-forecast { width: 100%; table-layout: fixed; margin: 8px 0 2px; border-collapse: collapse; }
+#globe-weather-forecast caption { padding: 10px 0 4px; border-top: 1px solid var(--g-line); text-align: left; font-weight: 600; }
+#globe-weather-forecast small { float: right; }
+#globe-weather-forecast :is(td, th) { text-align: left; padding: 4px 0; }
+#globe-weather-forecast th { font-size: 12px; font-weight: 400; color: var(--g-ink-3); }
+#globe-weather-forecast th:first-child { width: 17%; }
+#globe-weather-forecast th:nth-child(2) { width: 32%; }
+#globe-weather-forecast th:nth-child(3) { width: 36%; }
+#globe-weather-forecast td:nth-child(3) { word-spacing: .65em; }
+#globe-weather-forecast :is(td, th):last-child { text-align: right; }
+#globe-weather-forecast td { border-top: 1px solid var(--g-line); }
+
+/* The projection switch shares the existing rail at every zoom level. */
+.globe-page .globe-rail { width: min(408px, 100vw - 2 * var(--ui-gap)); }
+.globe-rail #globe-projection[aria-pressed="true"] { background: var(--ui-hover, rgba(70,120,150,.14)); }
+#globe-map-layers summary { cursor: pointer; font-size: 14px; padding: 8px 0; }
+#globe-map-layers [hidden], #globe-map-layers[hidden], #globe-labels-toggle[hidden] { display: none !important; }
+#globe-map-switches .switch-row { min-height: 36px; }
+body.globe-flat #globe { left: 0; }
+body.globe-flat .globe-sidebar { bottom: auto; max-height: calc(100vh - 100px); }
+body.globe-flat :is(.playback-row, #globe-season-note, #globe-lod, #globe-flight-hud, #globe-place-labels, #celestial-settings,
+    #celestial-status, [data-globe-section="celestial-settings"], #globe-season-panel,
+    #globe-layers-section > :not(h2):not([for="globe-theme"]):not(#globe-map-layers), #globe > :not(canvas)) { display: none !important; }

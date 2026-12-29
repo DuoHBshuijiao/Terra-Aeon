@@ -1,5 +1,7 @@
 import * as THREE from 'three';
-import {celestialScales,motionAt,orbitPosition,simulationClock,displaySpinAngle,satelliteSpinAngle,satelliteSpinPeriod} from './globe-motion.js';
+import {createTimeControls,readView} from './globe-time.js';
+import {createSolarOverlay} from './globe-solar-overlay.js';
+import {celestialScales,motionAt,orbitPosition,displaySpinAngle,satelliteSpinAngle,satelliteSpinPeriod} from './globe-motion.js';
 import {solarLightingGLSL,ringLightingGLSL,ringShadowGLSL,solarAngularRadius} from './globe-lighting.js';
 import {createStarMaterial,createStarGlow,stellarRotationPerDisplayHour} from './globe-star.js';
 import {createRingGeometry,createRingMaterial,createOrbitMaterial} from './globe-rings.js';
@@ -8,6 +10,7 @@ import {createGlobeEnvironment} from './globe-environment.js';
 import {createGlobeRelief,reliefLightingGLSL} from './globe-relief.js';
 import {cloudShadowGLSL} from './globe-environment.js';
 import {naturalSurfaceLightingGLSL} from './globe-surface-lighting.js';
+import {createSeasonalClimate,seasonGLSL,bindSeasonControls} from './globe-seasons.js';
 
 // Keep the same Standard-material BRDF and saved stellar direction. Companion
 // planets receive no blue studio ambient light on their unilluminated side.
@@ -46,24 +49,17 @@ export function createCelestial({scene,planet,camera,controls,mount,payload,name
   const group=new THREE.Group();scene.add(group);
   const moonGroup=new THREE.Group(),systemGroup=new THREE.Group();group.add(moonGroup,systemGroup);
   const labels=document.createElement('div');labels.id='celestial-labels';mount.appendChild(labels);
-  const savedKey=`world-atlas-celestial:${payload.gridDigest}:${config.seed}`;
+  const overlay=createSolarOverlay(spin);
+  const savedKey='world-atlas-celestial:v3:'+payload.viewSignature;
+  const legacyKey=`world-atlas-celestial:${payload.gridDigest}:${config.seed}`;
   if(config.mainRing.enabled&&config.satellites.length)throw new Error('主世界星环与卫星互斥');
-  const initial={hours:0,speed:1,physical:false,dayNight:true,orbits:true,ring:config.mainRing.enabled,focus:'world'};
-  let stored=null;
-  try{stored=JSON.parse(localStorage.getItem(savedKey));}catch{}
-  const state={...initial};
-  if(stored&&stored.schema==='world-atlas-celestial-view-v2'){
-    for(const key of ['physical','dayNight','orbits','ring'])if(typeof stored[key]==='boolean')state[key]=stored[key];
-    if(Number.isFinite(stored.hours)&&stored.hours>=0)state.hours=stored.hours;
-    if([.25,1,config.rotationPeriodHours,config.rotationPeriodHours*7].includes(stored.speed))state.speed=stored.speed;
-    if(window.parent===window&&['world','moons','system'].includes(stored.focus))state.focus=stored.focus;
-  }
+  const state=readView(config,savedKey,legacyKey);
   state.ring=state.ring&&config.mainRing.enabled;
   if(state.physical&&state.focus==='system')state.focus='world';
   if(!config.satellites.length&&state.focus==='moons')state.focus='world';
   let scale=celestialScales(config,state.physical,state.focus);
-  let disposed=false,playing=true,animation=null,lastFrame=0,failures=0,pendingAssets=0,completedAssets=0;
-  const clock=simulationClock(state.hours),textures=new Map(),bitmaps=new Set(),assetControllers=new Set(),owned=new Set(),assetFailures=[];
+  let disposed=false,failures=0,pendingAssets=0,completedAssets=0;
+  const textures=new Map(),bitmaps=new Set(),assetControllers=new Set(),owned=new Set(),assetFailures=[];
   const eventController=new AbortController();
   const starPosition=new THREE.Vector3(),starUniform={value:starPosition};
   const angularRadius=solarAngularRadius(config,config.star.physicalMainOrbitKm);
@@ -72,6 +68,7 @@ export function createCelestial({scene,planet,camera,controls,mount,payload,name
   const ringUniforms={atlasRingTexture:{value:null},atlasRingTextureReady:{value:0},atlasRingEnabled:{value:0},
     atlasRingCenter:{value:new THREE.Vector3()},atlasRingNormal:{value:new THREE.Vector3()},atlasRingInner:{value:config.mainRing.innerRadiusRatio},atlasRingOuter:{value:config.mainRing.outerRadiusRatio}};
   const nightUniform={value:state.dayNight?1:0},terrainUniform={value:1};
+  const climate=createSeasonalClimate(payload.climate);
   const relief=createGlobeRelief({payload,north:new THREE.Vector3(0,1,0).applyQuaternion(axis.quaternion),draw});
   planet.material.onBeforeCompile=shader=>{
     Object.assign(shader.uniforms,solarUniforms,ringUniforms,relief.uniforms,surfaceUniforms,environment.cloudUniforms,{atlasDayNight:nightUniform,atlasTerrain:terrainUniform});
@@ -79,13 +76,19 @@ export function createCelestial({scene,planet,camera,controls,mount,payload,name
     // only: its radial world position is its normal. Keep one varying.
     shader.vertexShader='varying vec3 atlasPosition;varying vec2 atlasReliefUv;\n'+shader.vertexShader.replace('#include <begin_vertex>',
       '#include <begin_vertex>\natlasPosition=(modelMatrix*vec4(transformed,1.0)).xyz;atlasReliefUv=uv;');
-    shader.fragmentShader=solarLightingGLSL+ringLightingGLSL+ringShadowGLSL+reliefLightingGLSL+cloudShadowGLSL+'\nuniform sampler2D atlasWaterTexture;\n'+naturalSurfaceLightingGLSL+'\nvarying vec3 atlasPosition;uniform float atlasDayNight;uniform float atlasTerrain;uniform float atlasNaturalSurface;\n'+shader.fragmentShader.replace('#include <opaque_fragment>',
-      `if(atlasDayNight>0.5){
-       vec3 atlasN=normalize(atlasPosition),atlasV=normalize(cameraPosition-atlasPosition),atlasToStar=atlasStarPosition-atlasPosition;
+    shader.fragmentShader=solarLightingGLSL+ringLightingGLSL+ringShadowGLSL+reliefLightingGLSL+cloudShadowGLSL+'\nuniform sampler2D atlasWaterTexture;\n'+naturalSurfaceLightingGLSL+seasonGLSL+'\nvarying vec3 atlasPosition;uniform float atlasDayNight;uniform float atlasTerrain;uniform float atlasNaturalSurface;\n'+shader.fragmentShader.replace('#include <opaque_fragment>',
+      `bool atlasIsNatural=atlasTerrain>.5&&atlasNaturalSurface>.5;
+       float atlasLiquid=0.;
+       if(atlasIsNatural){
+         atlasLiquid=clamp(texture2D(atlasWaterTexture,atlasReliefUv).r,0.,1.);
+         atlasSeasonalLight(outgoingLight,atlasLiquid,atlasSeasonalSurface(atlasReliefUv),0.,atlasReliefUv);
+       }
+       if(atlasDayNight>0.5 && !(atlasIsNatural&&atlasSeasonView>=2.)){
+       vec3 atlasN=normalize(atlasPosition),atlasV=normalize(cameraPosition-atlasPosition),atlasToStar=atlasStarPosition;
        float atlasStarDistance=length(atlasToStar);vec3 atlasSun=atlasToStar/atlasStarDistance;
        float atlasDay=dot(atlasN,atlasSun);
-       if(atlasTerrain>.5&&atlasNaturalSurface>.5){
-         outgoingLight=atlasNaturalSurfaceLight(diffuseColor.rgb,atlasN,atlasV,atlasSun,atlasStarDistance,atlasReliefUv);
+       if(atlasIsNatural){
+         outgoingLight=atlasSurfaceLight(outgoingLight,atlasN,atlasV,atlasSun,atlasStarDistance,atlasReliefUv,atlasLiquid,atlasReliefNormal(atlasN));
        }else{
          float atlasDirect=atlasSolarDiffuse(atlasDay);
          float atlasTransmission=atlasDirect>0.0?atlasRingTransmission(atlasPosition,atlasSun,atlasStarDistance):1.0;
@@ -115,7 +118,7 @@ export function createCelestial({scene,planet,camera,controls,mount,payload,name
   const mainOrbit=new THREE.LineLoop(new THREE.BufferGeometry(),orbitMaterial());
   mainOrbit.renderOrder=-1;
   mainOrbit.name='main-world-orbit';group.add(mainOrbit);owned.add(mainOrbit);
-  const environment=createGlobeEnvironment({scene,axis,spin,camera,mount,identity:payload.gridDigest,
+  const environment=createGlobeEnvironment({scene,axis,spin,camera,mount,climate,config,identity:payload.gridDigest,
     naturalSurface:payload.naturalSurface,gridDigest:payload.gridDigest,solar:solarUniforms,ring:ringUniforms,dayNight:nightUniform,draw,anisotropy,maxTextureSize});
   function displayName(definition){return names?.get('celestial:'+definition.id)||celestialDisplayName(definition.name,definition.id);}
   function label(definition){const node=document.createElement('span');node.textContent=displayName(definition);
@@ -182,7 +185,7 @@ export function createCelestial({scene,planet,camera,controls,mount,payload,name
   }
   function save(){
     if(disposed)return;
-    try{localStorage.setItem(savedKey,JSON.stringify({schema:'world-atlas-celestial-view-v2',...state,hours:clock.hours}));}
+    try{(window.PlanetPreferences ?? localStorage).setItem(savedKey,JSON.stringify({schema:'world-atlas-celestial-view-v3',...state,hours:clock.hours}));}
     catch{status.textContent='天体显示设置未能保存；世界生成记录仍保留原始天体参数。';}
   }
   function updateLabels(){
@@ -191,7 +194,8 @@ export function createCelestial({scene,planet,camera,controls,mount,payload,name
     camera.updateMatrixWorld();scene.updateMatrixWorld();
     const right=new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld,0);
     const visibleMesh=mesh=>{for(let node=mesh;node;node=node.parent)if(!node.visible)return false;return true;};
-    const occluding=[planet,star,...all.map(item=>item.mesh)].filter(visibleMesh).map(mesh=>({mesh,
+    // The P1 mesh hides the overview sphere but must still occlude labels.
+    const occluding=[planet,star,...all.map(item=>item.mesh)].filter(mesh=>mesh===planet||visibleMesh(mesh)).map(mesh=>({mesh,
       sphere:new THREE.Sphere(mesh.getWorldPosition(new THREE.Vector3()),mesh.geometry.parameters.radius*mesh.getWorldScale(new THREE.Vector3()).x)}));
     const sight=new THREE.Ray(),hit=new THREE.Vector3(),placements=[];sight.origin.copy(camera.position);
     for(const {mesh,label:node} of [...all,{mesh:star,label:starLabel}]){
@@ -200,7 +204,7 @@ export function createCelestial({scene,planet,camera,controls,mount,payload,name
       const anchor=center.clone().addScaledVector(right,radius).project(camera);
       let ancestor=mesh,visible=true;while(ancestor){if(!ancestor.visible){visible=false;break;}ancestor=ancestor.parent;}
       const pixelRadius=Math.abs(anchor.x-position.x)*bounds.width/2;
-      visible=visible&&(state.focus!=='system'||mesh===star)&&pixelRadius>=1&&position.z>=-1&&position.z<=1&&Math.abs(position.x)<=1&&Math.abs(position.y)<=1;
+      visible=visible&&!exploring&&(state.focus!=='system'||mesh===star)&&pixelRadius>=1&&position.z>=-1&&position.z<=1&&Math.abs(position.x)<=1&&Math.abs(position.y)<=1;
       const direction=center.clone().sub(camera.position),distance=direction.length();direction.normalize();
       sight.direction.copy(direction);
       if(visible&&occluding.some(item=>item.mesh!==mesh&&sight.intersectSphere(item.sphere,hit)
@@ -232,10 +236,46 @@ export function createCelestial({scene,planet,camera,controls,mount,payload,name
       node.dataset.side=left?'left':'right';
     }
   }
+  const fixedNormal=new THREE.Vector3();
+  let draggedSite=null;
+  const localUp=new THREE.Vector3();
+  function center(){
+    spin.updateWorldMatrix(true,false);
+    const p=camera.position.clone().sub(controls.target).transformDirection(spin.matrixWorld.clone().invert());
+    return {lon:THREE.MathUtils.radToDeg(Math.atan2(-p.z,p.x)),lat:THREE.MathUtils.radToDeg(Math.asin(THREE.MathUtils.clamp(p.y,-1,1)))};
+  }
+  let exploring=false;
+  function trackSite(){
+    if(exploring||clock.dragging)return;
+    if(!clock.fixed){
+      if(!controls.enableRotate){
+        controls.enableRotate=true;
+        camera.up.set(0,1,0);
+        controls.update();
+      }
+      return;
+    }
+    // Reconstruct north and zenith in the rotating frame. Integrating the
+    // angular velocity instead would accumulate drift on seeks and reversals.
+    const lat=THREE.MathUtils.degToRad(state.site.lat),lon=THREE.MathUtils.degToRad(state.site.lon);
+    const distance=camera.position.distanceTo(controls.target);
+    spin.updateWorldMatrix(true,false);
+    fixedNormal.set(Math.cos(lat)*Math.cos(lon),Math.sin(lat),-Math.cos(lat)*Math.sin(lon)).transformDirection(spin.matrixWorld);
+    if(draggedSite===state.site)camera.up.copy(localUp);
+    else camera.up.set(-Math.sin(lat)*Math.cos(lon),Math.cos(lat),Math.sin(lat)*Math.sin(lon));
+    camera.up.transformDirection(spin.matrixWorld);
+    controls.enableRotate=false;
+    controls.target.set(0,0,0);
+    camera.position.copy(fixedNormal).multiplyScalar(distance);
+    camera.lookAt(controls.target);
+    camera.updateMatrixWorld();
+  }
   function motion(){
     const value=motionAt(config,clock.hours,state.physical,scale);
     spin.rotation.y=value.spin;starPosition.set(...value.star);sunlight.position.copy(starPosition);
+    climate.update(value.phase);
     environment.update(clock.hours);
+    seasonControls.showSite(state.site);
     star.position.copy(starPosition);
     star.rotation.y=clock.hours*stellarRotationPerDisplayHour;
     mainOrbit.position.copy(star.position);
@@ -251,8 +291,9 @@ export function createCelestial({scene,planet,camera,controls,mount,payload,name
       item.solar.atlasSolarTangent.value=Math.tan(item.solar.atlasSolarAngularRadius.value);
     });
     updateRings();
-    const minute=Math.floor(value.hour%1*60);
-    ui('globe-time').textContent=`第${value.day}日 ${String(Math.floor(value.hour)).padStart(2,'0')}:${String(minute).padStart(2,'0')}`;
+    trackSite();
+    overlay.update(value,state.site,state.guides,state.focus==='world');
+    clock.render(value);
   }
   function updateRings(){
     for(const [index,item] of ringBodies.entries()){
@@ -281,10 +322,12 @@ export function createCelestial({scene,planet,camera,controls,mount,payload,name
     const halfFov=Math.max(1e-3,Math.atan(Math.tan(camera.fov*Math.PI/360)*Math.min(1,safeAspect)));
     const distance=radius*(state.focus==='world'?1.07:1.12)/Math.sin(halfFov);
     const orientation=direction?.clone()||new THREE.Vector3(0,state.focus==='world'?.5:.6,1);
+    if(!clock.fixed)camera.up.set(0,1,0);
     controls.target.copy(center);camera.position.copy(center).add(orientation.normalize().multiplyScalar(distance));
-    camera.far=Math.max(100,distance*8);camera.updateProjectionMatrix();controls.maxDistance=Math.max(5.5,distance*2);controls.update();draw();
+    camera.far=Math.max(100,distance*8);camera.updateProjectionMatrix();controls.maxDistance=Math.max(5.5,distance*2);controls.update();trackSite();draw();
   }
   function apply(reframe=true){
+    if(state.focus!=='world'&&state.mode!=='free')clock.release();
     moonGroup.visible=config.satellites.length>0;systemGroup.visible=!state.physical;
     if(mainRing)mainRing.visible=state.ring;
     ringUniforms.atlasRingEnabled.value=mainRing?.visible?1:0;
@@ -307,37 +350,19 @@ export function createCelestial({scene,planet,camera,controls,mount,payload,name
     if(reframe)frameCamera();else draw();
     save();
   }
-  let hostVisible=true;
-  function schedule(){if(playing&&hostVisible&&!document.hidden&&!disposed&&animation===null)animation=requestAnimationFrame(animate);}
-  function animate(now){
-    animation=null;if(!playing||!hostVisible||document.hidden||disposed)return;
-    clock.tick(now,state.speed);
-    if(now-lastFrame>=1000/30){lastFrame=now;motion();draw();}
-    schedule();
-  }
-  function event(id,type,handler){ui(id)?.addEventListener(type,handler,{signal:eventController.signal});}
-  event('globe-play','click',()=>{
-    playing=!playing;clock.suspend();ui('globe-play').textContent=playing?'暂停':'播放';ui('globe-play').setAttribute('aria-pressed',String(playing));
-    if(!playing){
-      if(animation!==null)cancelAnimationFrame(animation);animation=null;
-      motion();draw();save();
-    }
-    schedule();
+  const clock=createTimeControls({
+    config,state,signal:eventController.signal,save,center,
+    redraw(){motion();draw();},
+    focusWorld(){state.focus='world';apply();}
   });
-  const speedOptions=ui('globe-speed').options;
-  speedOptions[2].value=String(config.rotationPeriodHours);speedOptions[3].value=String(config.rotationPeriodHours*7);
-  ui('globe-speed').value=String(state.speed);
-  event('globe-speed','change',event=>{state.speed=Number(event.target.value);clock.suspend();save();});
-  event('globe-time-reset','click',()=>{clock.reset();motion();draw();save();});
+  function event(id,type,handler){ui(id)?.addEventListener(type,handler,{signal:eventController.signal});}
+  const seasonControls=bindSeasonControls(climate,environment,eventController.signal,draw);
   event('globe-orbits','click',()=>{state.orbits=!state.orbits;apply(false);});
   for(const [id,key] of [['globe-day-night','dayNight'],['globe-ring','ring']])
     event(id,'change',event=>{state[key]=event.target.checked;apply(false);});
   event('globe-scale','change',event=>{state.physical=event.target.value==='physical';if(state.physical&&state.focus==='system')state.focus='world';apply();});
   event('globe-focus','change',event=>{state.focus=event.target.value;apply();});
   event('globe-show-moons','click',()=>{state.focus='moons';apply();});
-  document.addEventListener('visibilitychange',()=>{
-    clock.suspend();if((document.hidden||!hostVisible)&&animation!==null){cancelAnimationFrame(animation);animation=null;}else if(!document.hidden&&hostVisible)schedule();
-  },{signal:eventController.signal});
 
   async function bitmap(asset,taskSignal){
     if(!asset||!['png','jpeg'].includes(asset.format)||!Number.isInteger(asset.width)||!Number.isInteger(asset.height)
@@ -425,10 +450,11 @@ export function createCelestial({scene,planet,camera,controls,mount,payload,name
     }
   }
   function dispose(){
-    if(disposed)return;save();disposed=true;playing=false;eventController.abort();
-    if(animation!==null)cancelAnimationFrame(animation);animation=null;
+    if(disposed)return;save();disposed=true;eventController.abort();
+    overlay.dispose();
     for(const item of assetControllers)item.abort();queue.length=0;
     environment.dispose();
+    climate.dispose();
     relief.dispose();
     for(const texture of textures.values())texture.dispose();textures.clear();
     for(const image of bitmaps)image.close();bitmaps.clear();
@@ -438,38 +464,88 @@ export function createCelestial({scene,planet,camera,controls,mount,payload,name
   }
   // Register before starting any optional network or decode work.
   window.addEventListener('pagehide',dispose);
-  apply();ui('globe-play').textContent='暂停';ui('globe-play').setAttribute('aria-pressed','true');schedule();queueMicrotask(()=>{worker();worker();});
-  function prepareFrame(){environment.refresh();const focal=mount.clientHeight/(2*Math.tan(camera.fov*Math.PI/360));
+  apply();queueMicrotask(()=>{worker();worker();});
+  function refreshSky(){
+    environment.refresh();
+    const distant=state.focus!=='world'||camera.position.lengthSq()>1.1**2;
+    star.visible=distant;
+    mainOrbit.visible=distant&&state.orbits;
+    // The near sky and cloud pass own the horizon in flight. Distant
+    // display-scale bodies otherwise clip into strips at metre-scale near
+    // planes. Keep their orbits and lighting live for the return to space.
+    const skyBodies=!exploring||distant;
+    moonGroup.visible=skyBodies&&config.satellites.length>0;
+    systemGroup.visible=skyBodies&&!state.physical;
+    for(const item of planets)item.orbit.visible=distant&&config.extraPlanetsEnabled&&state.orbits;
+    for(const item of moons)item.orbit.visible=distant&&state.orbits;
+  }
+  function prepareFrame(now){
+    // A local front can still be crossing the observer while the calendar
+    // is paused. Share this frame's uniforms with sky, shadows and ground.
+    if(environment.weather.tick(now))draw();
+    if(clock.fixed)trackSite();refreshSky();const focal=mount.clientHeight/(2*Math.tan(camera.fov*Math.PI/360));
     relief.refresh(focal/Math.sqrt(Math.max(.001,camera.position.lengthSq()-1)),terrainUniform.value>.5);}
-  return{spin,starPosition,updateLabels,prepareFrame,frameCamera,dispose,restoreTextures(){
+  return{spin,starPosition,updateLabels,prepareFrame,frameCamera,dispose,overlay,pauseFree:clock.pauseFree,refreshSky,
+    weather:environment.weather,
+    weatherSite:center,
+    get fixedSite(){return clock.fixed?state.site:null;},
+    setExploring(value,moved=false){
+      exploring=value;
+      if(moved&&clock.fixed){
+        const location=center();
+        clock.pick(location.lon,location.lat);
+      }
+    },
+    climateStats:(lon,lat)=>({...climate.diagnostics(lon,lat),environment:environment.diagnostics()}),
+    drawClouds:environment.drawClouds,
+    climateBytes:climate.bytes+environment.diagnostics().cloudCover.estimatedMipBytes+environment.cloudPassBytes,
+    terrainUniforms:{...solarUniforms,...ringUniforms,...relief.uniforms,...surfaceUniforms,...environment.cloudUniforms,
+      atlasDayNight:nightUniform,atlasTerrain:terrainUniform},
+    restoreTextures(){
     environment.restoreTextures?.();
+    climate.restore();
     relief.restoreTextures?.();
     for(const texture of textures.values())texture.needsUpdate=true;
   },refreshNames(){starLabel.textContent=displayName(config.star);
-    for(const item of all)item.label.textContent=displayName(item.definition);updateLabels();draw();},setTheme:key=>{terrainUniform.value=key==='terrain'?1:0;environment.setTheme(key);},
+    for(const item of all)item.label.textContent=displayName(item.definition);updateLabels();draw();},setTheme:key=>{terrainUniform.value=key==='terrain'?1:0;seasonControls.setTheme(key);},
     occluders:()=>[star,...all.map(item=>item.mesh)].filter(mesh=>{
       for(let node=mesh;node;node=node.parent)if(!node.visible)return false;
       return true;
     }),
     viewportChanged(previousAspect){
+      if(exploring){environment.resize();return;}
       if(!Number.isFinite(previousAspect)||previousAspect<=0||!Number.isFinite(camera.aspect)||camera.aspect<=0||!Number.isFinite(camera.position.length())){
         frameCamera();environment.resize();return;
       }
-      const ratio=Math.min(1,previousAspect)/Math.min(1,camera.aspect);
+      const ratio=state.focus==='world'&&camera.position.length()<1.5?1:Math.min(1,previousAspect)/Math.min(1,camera.aspect);
       camera.position.sub(controls.target).multiplyScalar(ratio).add(controls.target);
       controls.maxDistance=Math.max(5.5,camera.position.distanceTo(controls.target)*2);controls.update();environment.resize();
     },
-    setHostVisible(visible){
-      hostVisible=Boolean(visible);
-      if(!hostVisible){
-        clock.suspend();
-        if(animation!==null){cancelAnimationFrame(animation);animation=null;}
-      }else{
-        clock.suspend();
-        schedule();
+    setHostVisible:clock.setHostVisible,
+    get worldView(){return state.focus==='world';},
+    startDrag(){clock.setDragging(true);},
+    endDrag(moved){
+      if(moved&&clock.fixed){
+        const next=center(),previous=state.site;
+        // Preserve the camera bearing when crossing a pole. In solar mode
+        // the new longitude can also change the inertial orientation.
+        const up=camera.up.clone().transformDirection(spin.matrixWorld.clone().invert());
+        clock.pick(next.lon,next.lat);
+        if(state.site!==previous){
+          draggedSite=state.site;
+          localUp.copy(up);
+        }
       }
+      clock.setDragging(false);
+      if(moved){trackSite();draw();}
     },
-    resetCamera(){state.focus='world';apply();},showMoons(direction=null){if(!moons.length)return;state.focus='moons';apply(false);frameCamera(direction);},diagnostics:()=>({playing,simulationHours:clock.hours,rotation:spin.rotation.y,
+    get fixed(){return clock.fixed;},
+    get dragging(){return clock.dragging;},
+    get playing(){return state.playing;},
+    pick:clock.pick,locate:clock.locate,
+    resetCamera(){clock.release(true);state.focus='world';apply();},
+    showMoons(direction=null){if(!moons.length)return;state.focus='moons';apply(false);frameCamera(direction);},
+    diagnostics:()=>({playing:state.playing,simulationHours:clock.hours,rotation:spin.rotation.y,
       sceneIdentity:payload.celestialScene?{worldGridDigest:payload.celestialScene.worldGridDigest,baseAstronomySha256:payload.celestialScene.baseAstronomySha256,sceneSha256:payload.celestialScene.sceneSha256}:null,
     physical:state.physical,focus:state.focus,dayNight:state.dayNight,orbits:state.orbits,ring:Boolean(mainRing?.visible),planetsVisible:config.extraPlanetsEnabled&&!state.physical,
     environment:environment.diagnostics(),relief:relief.diagnostics(),

@@ -2,8 +2,17 @@
  * 数据改由主页面通过 postMessage 传入本次推演的自然地表、地形法线与专题纹理。 */
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { createSettlements } from './globe-settlements.js';
+import { createCartography } from './globe-cartography.js';
+import { createMercator } from './globe-mercator.js';
+import { angularSpan, editorView, syncEditor } from './globe-view.js';
+import { createQuality } from './globe-quality.js';
+import { installProfile } from './globe-profile.js';
+import { createTerrain } from './globe-terrain.js';
 import { createCelestial } from './globe-celestial.js';
+import { bindWeatherUI } from './globe-weather-ui.js';
 import { createNaturalSurface } from './globe-surface.js';
+import { bindGlobeDrag } from './globe-drag.js';
 
 const SYLLABLES = ['艾', '弥', '洛', '瑟', '诺', '塔', '维', '兰', '伊', '索', '纳', '雅', '卢', '希', '尔', '珀'];
 const TEXTURES = ['rock-1', 'rock-2', 'rock-3', 'ice-1', 'ice-2', 'barren-1', 'barren-2', 'gas-1', 'gas-2'];
@@ -106,7 +115,7 @@ async function start(data) {
   themeSelect.replaceChildren(new Option('自然地表', 'terrain'), ...Object.entries(data.themes).map(([k, t]) => new Option(t.label, k)));
 
   const mount = document.getElementById('globe');
-  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'low-power' });
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
   renderer.outputColorSpace = THREE.SRGBColorSpace; mount.appendChild(renderer.domElement);
   let disposeGlobe = () => {
     if (disposed) return;
@@ -120,6 +129,16 @@ async function start(data) {
   const scene = new THREE.Scene(), b0 = mount.getBoundingClientRect();
   const initAspect = b0.width > 0 && b0.height > 0 ? b0.width / b0.height : 16 / 9;
   const camera = new THREE.PerspectiveCamera(38, initAspect, 0.01, 100); camera.position.set(0, 0.25, 3.4);
+  const mercator = createMercator({ renderer, draw });
+  const app = window.parent.app;
+  let activeTheme = 'terrain', baseTexture = null;
+  const settlements = createSettlements(window.parent, data.terrain, draw);
+  const cartography = createCartography({
+    app, terrain: data.terrain, settlements, draw, report: text => { status.textContent = text; },
+    limit: Math.min(3072, renderer.capabilities.maxTextureSize),
+    anisotropy: renderer.capabilities.getMaxAnisotropy()
+  });
+  window.globeCartographyStats = cartography.diagnostics;
   const controls = new OrbitControls(camera, renderer.domElement); controls.enablePan = false; controls.minDistance = 1.08; controls.maxDistance = 5.5; controls.enableDamping = false;
   const material = new THREE.MeshBasicMaterial(), planet = new THREE.Mesh(new THREE.SphereGeometry(1, 256, 128), material); scene.add(planet);
   naturalSurface = createNaturalSurface({ payload, draw, maxTextureSize: renderer.capabilities.maxTextureSize });
@@ -160,6 +179,7 @@ async function start(data) {
     gridToggle.checked = graticule.visible = !!m?.app?.aux?.grid;
     if (key === lastSteps) return;
     lastSteps = key;
+    graticule.userData.step = { lon, lat };
     const gp = [];
     const band = Math.ceil(90 / lat) - 1, meridian = Math.ceil(180 / lon) - 1;
     for (let i = -band; i <= band; i++) {
@@ -188,7 +208,7 @@ async function start(data) {
   const places = (data.places || []).map(p => { const el = document.createElement('span'); el.className = 'place ' + p.kind; el.textContent = p.name; labelLayer.appendChild(el); return { ...p, el, v: globePoint(p.lon, p.lat) }; });
   const tmp = new THREE.Vector3(), camDir = new THREE.Vector3();
   function updatePlaces() {
-    if (mount.classList.contains('globe-labels-hidden')) { labelLayer.hidden = true; return; } labelLayer.hidden = false;
+    if (cartography.overview || mount.classList.contains('globe-labels-hidden')) { labelLayer.hidden = true; return; } labelLayer.hidden = false;
     planet.updateWorldMatrix(true, false); const w = mount.clientWidth, h = mount.clientHeight, dist = camera.position.length();
     const px = h / (Math.tan(camera.fov * Math.PI / 360) * Math.sqrt(Math.max(.001, dist * dist - 1)));
     if (focusSelect.value !== 'world' || px < 270) {
@@ -201,19 +221,28 @@ async function start(data) {
     overview.style.display = 'none';
     const boxes = [];
     for (const p of places) {
-      tmp.copy(p.v).applyMatrix4(planet.matrixWorld); camDir.copy(camera.position).sub(tmp);
+      tmp.copy(p.v).multiplyScalar(terrain?.active ? 1 + terrain.elevation(p.v) : 1).applyMatrix4(planet.matrixWorld); camDir.copy(camera.position).sub(tmp);
       const facing = tmp.dot(camDir.normalize());
       const show = facing > 0.25 && (p.kind === 'state' || dist < 2.6 || (p.major && px > 460)) && (!globeMagic || globeMagic.visible(p, dist));
       if (!show) { p.el.style.display = 'none'; continue; }
       tmp.project(camera); const x = (tmp.x + 1) / 2 * w, y = (1 - tmp.y) / 2 * h + (p.kind === 'wind' ? 17 : p.kind === 'realm' ? 27 : 0);
       const bw = p.name.length * (p.kind === 'state' ? 14 : 12) + 18, bh = 23;
-      if (x < bw / 2 || x > w - bw / 2 || y < bh / 2 || y > h - bh / 2 || boxes.length > px / 26) { p.el.style.display = 'none'; continue; }
+      if (tmp.z < -1 || tmp.z > 1 || x < bw / 2 || x > w - bw / 2 || y < bh / 2 || y > h - bh / 2 || boxes.length > px / 26) { p.el.style.display = 'none'; continue; }
       if (boxes.some(b => x - bw / 2 < b[2] && x + bw / 2 > b[0] && y - bh / 2 < b[3] && y + bh / 2 > b[1])) { p.el.style.display = 'none'; continue; }
       boxes.push([x - bw / 2, y - bh / 2, x + bw / 2, y + bh / 2]);
       p.el.style.display = ''; p.el.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px) translate(-50%,-50%)`; p.el.style.opacity = Math.min(1, (facing - 0.25) * 4).toFixed(2);
     }
   }
   let queued = false, hostVisible = latestHostVisible, contextLost = false, rafId = 0;
+  let updateWeatherUI;
+  const quality = createQuality();
+  const travelling = () => Boolean(terrain?.travelling || (celestial?.worldView && celestial.dragging));
+  const playing = () => Boolean(celestial?.worldView && celestial.playing);
+  function adaptResolution(now) {
+    const motion = travelling();
+    const ratio = quality.sample(now, motion || playing(), !motion);
+    if (Math.abs(renderer.getPixelRatio()-ratio)>.001) renderer.setPixelRatio(ratio);
+  }
   function draw() {
     if (queued || !hostVisible || document.hidden || contextLost || disposed) return;
     queued = true;
@@ -221,60 +250,253 @@ async function start(data) {
       queued = false;
       rafId = 0;
       if (!hostVisible || document.hidden || contextLost || disposed) return;
-      celestial?.prepareFrame();
+      const topic = activeTheme === 'terrainMap' ? 'terrain' :
+        activeTheme === 'terrain' || activeTheme === 'magic' ? null : activeTheme;
+      const chartView = topic ? currentView() : null;
+      if (chartView) settlements?.chart(chartView);
+      cartography.update(topic, chartView, mount.clientWidth, mount.clientHeight, mercator.active);
+      material.map = cartography.overview || baseTexture;
+      if (mercator.active) {
+        updateWeatherUI?.();
+        mercator.render(material.map, cartography);
+        return;
+      }
+      const now = performance.now();
+      adaptResolution(now);
+      celestial?.prepareFrame(now);
+      terrain?.prepare(now);
+      updateWeatherUI?.();
+      if (terrain?.active) celestial.refreshSky();
+      if (quality.moving && !travelling() && !playing()) draw();
       if (celestial && graticule.visible) {
         gridMaterial.uniforms.sunlight.value.copy(celestial.starPosition);
         gridMaterial.uniforms.dayNight.value = daylight.checked ? 1 : 0;
       }
-      renderer.render(scene, camera);
+      celestial?.drawClouds?.(renderer);
+      if (!terrain?.renderWater(scene)) renderer.render(scene, camera);
+      terrain?.rendered();
       celestial?.updateLabels();
       updatePlaces();
     });
   }
-  function resize() { const { width, height } = mount.getBoundingClientRect(); if (width <= 0 || height <= 0) return; const prev = camera.aspect; camera.aspect = width / height; camera.updateProjectionMatrix(); celestial?.viewportChanged(prev); renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2)); renderer.setSize(width, height, false); draw(); }
+  function resize() { const { width, height } = mount.getBoundingClientRect(); if (width <= 0 || height <= 0) return; const prev = camera.aspect; camera.aspect = width / height; camera.updateProjectionMatrix(); celestial?.viewportChanged(prev); quality.reset(); renderer.setPixelRatio(quality.display()); renderer.setSize(width, height, false); draw(); }
   const namesStub = { get: () => undefined, applyLabels() {}, attachEditor() {}, destroy() {} };
   celestial = createCelestial({ scene, planet, camera, controls, mount, payload, names: namesStub, draw, surfaceUniforms: naturalSurface.uniforms, anisotropy: renderer.capabilities.getMaxAnisotropy(), maxTextureSize: renderer.capabilities.maxTextureSize });
   if (celestial) {
     celestial.spin.add(graticule);
+    window.globeClimateStats = celestial.climateStats;
+    if (data.terrain) {
+      try {
+        // Snow-free albedo needs a different material key. Dates never enter the key.
+        const signature = data.climate ? viewSignature + '-seasonal' : viewSignature;
+        terrain = createTerrain({ terrain: data.terrain, cartography, settlements, quality, signature, renderer, camera, controls, celestial, planet, graticule, draw, click: selectPoint });
+        window.globeTerrainStats = terrain.diagnostics;
+        window.globeReplayRoad = terrain.replayRoad;
+        window.globeReplayLandscape = terrain.replayLandscape;
+      } catch (error) {
+        console.warn('球面高程不可用，保留基础球面', error);
+      }
+    }
     if (!hostVisible) celestial.setHostVisible?.(false);
+  }
+  const projection = document.getElementById('globe-projection');
+  const note = document.querySelector('.globe-gesture-note');
+  const centerRay = new THREE.Raycaster();
+  const centerPixel = new THREE.Vector2();
+  function currentView() {
+    if (mercator.active) return mercator.view();
+    if (!celestial?.worldView) return null;
+    camera.updateMatrixWorld();
+    planet.updateWorldMatrix(true, false);
+    centerRay.setFromCamera(centerPixel,camera);
+    const hit = terrain?.active && terrain.pick(centerRay);
+    const up = planet.worldToLocal(camera.position.clone()).normalize();
+    const lon = hit ? hit.lon : THREE.MathUtils.radToDeg(Math.atan2(-up.z, up.x));
+    const lat = hit ? hit.lat : THREE.MathUtils.radToDeg(Math.asin(THREE.MathUtils.clamp(up.y,-1,1)));
+    const height = terrain?.centerClearance() || (camera.position.length()-1);
+    const slant = hit && terrain.exploring ? camera.position.distanceTo(
+      planet.localToWorld(globePoint(lon,lat).multiplyScalar(1+terrain.elevation(globePoint(lon,lat))))) : height;
+    return {lon, lat, span: angularSpan(camera.fov, Math.max(.0000001,slant))};
+  }
+  const removeProfile = terrain?.compareElevation ? installProfile(terrain.compareElevation, currentView,
+    (spec, points) => mercator.active ? null : terrain.inspectSection(spec, points)) : null;
+  function frameView(view) {
+    if (!celestial || !view) return;
+    terrain?.endTravel();
+    if (celestial.fixed || !celestial.worldView) celestial.resetCamera();
+    // Hold the selected meridian until the user explicitly resumes playback.
+    celestial.pauseFree();
+    planet.updateWorldMatrix(true,false);
+    const local = globePoint(view.lon, THREE.MathUtils.clamp(view.lat,-89.99999,89.99999));
+    const radial = local.clone().transformDirection(planet.matrixWorld);
+    celestial.frameCamera(radial);
+    const maxDistance = camera.position.length();
+    const distance = 1 + (terrain?.elevation(local) || 0) + view.span/angularSpan(camera.fov,1);
+    const north = new THREE.Vector3(0,1,0).transformDirection(planet.matrixWorld);
+    camera.up.copy(north);
+    camera.position.copy(radial).multiplyScalar(Math.min(maxDistance,distance));
+    camera.lookAt(0,0,0);
+    camera.updateMatrixWorld();
+    draw();
   }
   function frameMapCenter() {
     let m;
     try { m = window.parent.app?.map; } catch (_) { return; }
-    if (!m?.W || !m.H || !celestial) return;
-    const [x,y] = m.toGrid(m.vw / 2, m.vh / 2);
-    if (!Number.isFinite(x + y)) return;
-    if (focusSelect.value !== 'world') celestial.resetCamera();
-    planet.updateWorldMatrix(true, false);
-    const direction = globePoint(x / m.W * 360 - 180, THREE.MathUtils.clamp(90 - y / m.H * 180, -89.99, 89.99));
-    celestial.frameCamera(direction.transformDirection(planet.matrixWorld));
+    const view = editorView(m, mount.clientHeight);
+    if (!view) return;
+    if (mercator.active) mercator.enter(view);
+    else frameView(view);
   }
+  window.globeSyncMap = () => {
+    const map = window.parent.app?.map;
+    if (map?.d) syncEditor(map,currentView(),mount.clientHeight);
+  };
+  window.globeMapView = currentView;
+  let restoreNatural = false;
+  function toggleProjection() {
+    const flat = !mercator.active;
+    if (flat) {
+      const view = currentView();
+      terrain?.endTravel();
+      terrain?.suspend();
+      celestial?.setHostVisible(false);
+      restoreNatural = themeSelect.value === 'terrain';
+      if (restoreNatural) {
+        themeSelect.value = 'terrainMap';
+        selectTheme('terrainMap');
+      }
+      themeSelect.querySelector('[value="terrain"]').disabled = true;
+      mercator.enter(view || {});
+      renderer.setPixelRatio(quality.display());
+    } else {
+      const view = mercator.view();
+      mercator.leave();
+      themeSelect.querySelector('[value="terrain"]').disabled = false;
+      if (restoreNatural && themeSelect.value === 'terrainMap') {
+        themeSelect.value = 'terrain';
+        selectTheme('terrain');
+      }
+      celestial?.setHostVisible(hostVisible && !contextLost && !mercator.active);
+      frameView(view);
+    }
+    chartControls.querySelector('details').open = flat;
+    document.body.classList.toggle('globe-flat',flat);
+    projection.setAttribute('aria-pressed',String(flat));
+    projection.textContent = flat ? '三维' : '平面图';
+    projection.title = flat ? '在当前位置切换到三维星球' : '切换到墨卡托平面图';
+    note.textContent = flat ? '墨卡托投影 · 拖动平移 · 滚轮缩放' : '拖动旋转 · 滚轮或双指缩放';
+    draw();
+  }
+  projection.addEventListener('click',toggleProjection);
+  const chartControls = document.getElementById('globe-map-layers');
+  const chartSeason = document.getElementById('globe-map-season');
+  const chartSwitches = document.getElementById('globe-map-switches');
+  const labelToggle = document.getElementById('globe-labels-toggle');
+  function syncMapControls(key) {
+    const visible = key !== 'terrain' && key !== 'magic';
+    labelToggle.hidden = visible;
+    chartControls.hidden = !visible;
+    if (!visible) return;
+    chartSeason.parentElement.hidden = app.tab !== 'season';
+    chartSeason.value = String(app.season);
+    const switches = [...app.seasonOverlays(), ...app.planetLayers()];
+    chartSwitches.replaceChildren(...switches.map(({key, label, on}) => {
+      const row = document.createElement('label');
+      row.className = 'switch-row';
+      const title = document.createElement('span');
+      title.textContent = label;
+      const input = document.createElement('input');
+      input.type = 'checkbox';
+      input.setAttribute('role','switch');
+      input.dataset.layer = key;
+      input.checked = !!on;
+      row.append(title,input);
+      return row;
+    }));
+  }
+  chartSeason.addEventListener('change', () => {
+    app.setPlanetSeason(Number(chartSeason.value));
+    draw();
+  });
+  chartSwitches.addEventListener('change', e => {
+    const key = e.target.dataset.layer;
+    if (app.seasonOverlays().some(item => item.key === key)) app.toggleSeasonOverlay(key);
+    else app.setPlanetLayer(key,e.target.checked);
+    draw();
+  });
   const themeTextures = new Map();
   let loadEpoch = 0;
   async function selectTheme(key) {
     const epoch = ++loadEpoch;
-    // 主页面只发送专题 label，位图按需经 globe-magic.js 的 loadAtlasTheme 懒加载；epoch 防快速切换时旧加载覆盖新专题。
-    if (key !== 'terrain' && !data.themes[key].bitmap) {
+    cloudControl.parentElement.hidden = key !== 'terrain';
+    if (key === 'magic' && !data.themes[key].bitmap) {
       status.textContent = '正在生成' + data.themes[key].label + '…';
       try { await window.loadAtlasTheme(data, key); }
       catch (err) { if (epoch === loadEpoch) status.textContent = '专题载入失败，请切换后重试'; return; }
       if (epoch !== loadEpoch) return;
     }
-    if (key === 'terrain') { const t = await naturalSurface.load(); if (epoch !== loadEpoch) return; t.anisotropy = renderer.capabilities.getMaxAnisotropy(); material.map = t; naturalSurface.setTheme(key); celestial?.setTheme(key); }
-    else { let t = themeTextures.get(key); if (!t) { t = new THREE.Texture(data.themes[key].bitmap); t.colorSpace = THREE.SRGBColorSpace; t.flipY = false; t.wrapS = THREE.RepeatWrapping; t.anisotropy = renderer.capabilities.getMaxAnisotropy(); t.needsUpdate = true; themeTextures.set(key, t); }
-      material.map = t; naturalSurface.setTheme(key); celestial?.setTheme(key); }
+    if (key === 'magic') {
+      if (!themeTextures.has(key)) {
+        const t = new THREE.Texture(data.themes[key].bitmap);
+        t.colorSpace = THREE.SRGBColorSpace;
+        t.flipY = false;
+        t.wrapS = THREE.RepeatWrapping;
+        t.needsUpdate = true;
+        themeTextures.set(key, t);
+      }
+      baseTexture = themeTextures.get(key);
+    } else {
+      const t = await naturalSurface.load();
+      if (disposed || epoch !== loadEpoch) return;
+      t.anisotropy = renderer.capabilities.getMaxAnisotropy();
+      baseTexture = t;
+    }
+    activeTheme = key;
+    syncMapControls(key);
+    cartography.reset();
+    material.map = baseTexture;
+    naturalSurface.setTheme(key);
+    celestial?.setTheme(key);
     material.needsUpdate = true; status.textContent = ''; draw();
   }
   controls.addEventListener('change', draw);
   const resizeObserver = new ResizeObserver(resize);
   resizeObserver.observe(mount);
-  document.addEventListener('visibilitychange', draw);
+  const onPageVisibility = () => {
+    if (document.hidden) {
+      cartography.reset();
+      terrain?.suspend();
+    }
+    else draw();
+  };
+  document.addEventListener('visibilitychange', onPageVisibility);
   const onHostVisibility = e => {
-    if (!isTrustedParent(e) || !e.data || e.data.type !== 'globe-visibility') return;
+    if (!isTrustedParent(e) || !e.data) return;
+    if (e.data.type === 'globe-theme') {
+      const key = e.data.key;
+      if (themeSelect.value !== key && (key === 'terrain' || Object.hasOwn(data.themes,key))) {
+        themeSelect.value = key;
+        themeSelect.dispatchEvent(new Event('change'));
+      } else if (key === activeTheme) {
+        syncMapControls(key);
+        draw();
+      }
+      return;
+    }
+    if (e.data.type === 'globe-zoom') {
+      const direction = e.data.direction;
+      if (mercator.active) mercator.zoom(direction);
+      else if (direction === 'fit') document.getElementById('globe-reset').click();
+      else terrain?.zoomBy(direction === 'in' ? .5 : 2);
+      return;
+    }
+    if (e.data.type !== 'globe-visibility') return;
     const returning = !hostVisible && e.data.visible;
     hostVisible = Boolean(e.data.visible);
-    celestial?.setHostVisible?.(hostVisible && !contextLost);
+    celestial?.setHostVisible?.(hostVisible && !contextLost && !mercator.active);
     if (!hostVisible) {
+      cartography.reset();
+      terrain?.suspend();
       if (rafId) { cancelAnimationFrame(rafId); rafId = 0; queued = false; }
     } else if (!contextLost) {
       syncGrid();
@@ -287,6 +509,8 @@ async function start(data) {
   const onContextLost = e => {
     e.preventDefault();
     contextLost = true;
+    cartography.reset();
+    terrain?.suspend();
     if (rafId) { cancelAnimationFrame(rafId); rafId = 0; queued = false; }
     celestial?.setHostVisible?.(false);
     status.textContent = 'WebGL 图形上下文已断开，正在尝试恢复（如仍黑屏请关闭重开球体）…';
@@ -298,21 +522,40 @@ async function start(data) {
     naturalSurface?.restoreTextures?.();
     celestial?.restoreTextures?.();
     material.needsUpdate = true;
-    if (hostVisible) celestial?.setHostVisible?.(true);
+    if (hostVisible && !mercator.active) celestial?.setHostVisible?.(true);
     resize();
     draw();
   };
   renderer.domElement.addEventListener('webglcontextlost', onContextLost, false);
   renderer.domElement.addEventListener('webglcontextrestored', onContextRestored, false);
+  const unbindDrag = bindGlobeDrag(renderer.domElement, camera, celestial, draw, selectPoint, terrain);
+  const weatherEvents = new AbortController();
   disposeGlobe = () => {
     if (disposed) return;
     disposed = true;
     if (rafId) { cancelAnimationFrame(rafId); rafId = 0; queued = false; }
     resizeObserver.disconnect();
-    document.removeEventListener('visibilitychange', draw);
+    document.removeEventListener('visibilitychange', onPageVisibility);
     window.removeEventListener('message', onHostVisibility);
     renderer.domElement.removeEventListener('webglcontextlost', onContextLost, false);
     renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored, false);
+    unbindDrag();
+    weatherEvents.abort();
+    delete window.globeWeatherStats;
+    projection.removeEventListener('click',toggleProjection);
+    clearInterval(watchMap);
+    removeProfile?.();
+    cartography.dispose();
+    settlements?.dispose();
+    delete window.globeCartographyStats;
+    mercator.dispose();
+    delete window.globeSyncMap;
+    delete window.globeMapView;
+    delete window.globeClimateStats;
+    terrain?.dispose();
+    delete window.globeTerrainStats;
+    delete window.globeReplayRoad;
+    delete window.globeReplayLandscape;
     celestial?.dispose?.();
     naturalSurface?.dispose?.();
     for (const tex of themeTextures.values()) {
@@ -332,24 +575,112 @@ async function start(data) {
   };
   window.removeEventListener('pagehide', earlyDispose);
   window.addEventListener('pagehide', disposeGlobe);
-  themeSelect.addEventListener('change', e => selectTheme(e.target.value).catch(err => status.textContent = '纹理加载失败：' + err.message));
+  // The editor can change layers or a season without moving the camera.
+  const watchMap = setInterval(() => {
+    if (!document.hidden && hostVisible && !contextLost && cartography.changed()) {
+      syncMapControls(activeTheme);
+      draw();
+    }
+  }, 300);
+  themeSelect.addEventListener('change', e => {
+    restoreNatural = false;
+    app?.selectPlanetTheme?.(e.target.value);
+    selectTheme(e.target.value).catch(err => status.textContent = '纹理加载失败：' + err.message);
+  });
   gridToggle.addEventListener('change', e => { graticule.visible = e.target.checked; draw(); });
   const cloudControl = document.getElementById('globe-clouds');
-  cloudControl.addEventListener('change', () => { celestial?.setTheme(themeSelect.value); draw(); });
-  themeSelect.addEventListener('change', () => { cloudControl.parentElement.hidden = themeSelect.value !== 'terrain'; });
-  const lt = document.getElementById('globe-labels-toggle');
-  lt.addEventListener('click', () => { const hidden = mount.classList.toggle('globe-labels-hidden'); lt.setAttribute('aria-pressed', String(!hidden)); lt.textContent = hidden ? '显示标签' : '隐藏标签'; draw(); });
-  const coords = document.getElementById('globe-coordinates'), ray = new THREE.Raycaster(); let ps = null;
-  renderer.domElement.addEventListener('pointerdown', e => { ps = { x: e.clientX, y: e.clientY }; });
-  renderer.domElement.addEventListener('pointerup', e => {
-    if (!ps || Math.hypot(e.clientX - ps.x, e.clientY - ps.y) > 5) return;
-    const b = renderer.domElement.getBoundingClientRect(); ray.setFromCamera(new THREE.Vector2((e.clientX - b.left) / b.width * 2 - 1, 1 - (e.clientY - b.top) / b.height * 2), camera);
-    const hit = ray.intersectObject(planet)[0]; if (hit) { const la = hit.uv.y * 180 - 90, lo = hit.uv.x * 360 - 180; globeMagic?.pick(lo, la); coords.textContent = `${Math.abs(la).toFixed(2)}° ${la >= 0 ? 'N' : 'S'} · ${Math.abs(lo).toFixed(2)}° ${lo >= 0 ? 'E' : 'W'}`; }
+  // A local forecast and the cloud display are separate choices. Restore
+  // the previous display on return to automatic unless explicitly edited.
+  let savedCloud = null;
+  cloudControl.addEventListener('change', () => {
+    savedCloud = null;
+    celestial?.setTheme(themeSelect.value);
+    draw();
+  }, { signal: weatherEvents.signal });
+  if (celestial?.weather) {
+    const weather = celestial.weather;
+    const drops = document.getElementById('globe-precipitation');
+    const site = () => terrain?.weatherSite || celestial.fixedSite || celestial.weatherSite();
+    const isGround = () => Boolean(terrain?.exploring && celestial.worldView && !mercator.active &&
+      activeTheme === 'terrain' && celestial.terrainUniforms.atlasSeasonView.value === 0);
+    function getStats(lon, lat) {
+      if (lon === undefined && lat === undefined) ({lon,lat} = site());
+      const state = weather.diagnostics();
+      const current = weather.sample(lon, lat);
+      // Future samples are queried on demand. Never seek the live calendar
+      // or mutate the uniforms used to render the current weather.
+      const forecast = current ? Array.from({length:6}, (_, i) => weather.sample(lon, lat, i + 1)) : [];
+      return {...state,lon,lat,current,forecast,ground:isGround(),
+        cloudOpacity:celestial.terrainUniforms.atlasCloudOpacity.value,precipitationEnabled:drops?.checked !== false};
+    }
+    function setWeather(mode, intensity, reanchor = true) {
+      if (disposed || (mode !== 'auto' && !isGround())) return false;
+      const anchor = !reanchor && weather.diagnostics().anchor;
+      const {lon,lat} = anchor || site();
+      if (weather.setLocal(lon, lat, mode, intensity, performance.now()) === false) return false;
+      if (mode !== 'auto') {
+        savedCloud ??= cloudControl.value;
+        cloudControl.value = '1';
+      } else if (savedCloud !== null) {
+        cloudControl.value = savedCloud;
+        savedCloud = null;
+      }
+      celestial.setTheme(activeTheme);
+      draw();
+      return true;
+    }
+    window.globeWeatherStats = getStats;
+    updateWeatherUI = bindWeatherUI({getStats, setWeather, isGround, signal:weatherEvents.signal});
+  }
+  labelToggle.addEventListener('click', () => { const hidden = mount.classList.toggle('globe-labels-hidden'); labelToggle.setAttribute('aria-pressed', String(!hidden)); labelToggle.textContent = hidden ? '显示标签' : '隐藏标签'; draw(); });
+  const ray = new THREE.Raycaster(); let ps = null;
+  renderer.domElement.addEventListener('pointerdown', e => {
+    if (e.pointerType === 'touch') ps = { x: e.clientX, y: e.clientY };
   });
-  document.getElementById('globe-reset').addEventListener('click', () => { celestial?.resetCamera(); frameMapCenter(); });
+  renderer.domElement.addEventListener('pointerup', e => {
+    if (e.pointerType !== 'touch') return;
+    const start = ps;
+    ps = null;
+    if (start && Math.hypot(e.clientX - start.x, e.clientY - start.y) <= 5) selectPoint(e);
+  });
+  function selectPoint(e) {
+    if (focusSelect.value !== 'world') return;
+    camera.updateMatrixWorld();
+    planet.updateWorldMatrix(true, false);
+    const b = renderer.domElement.getBoundingClientRect(); ray.setFromCamera(new THREE.Vector2((e.clientX - b.left) / b.width * 2 - 1, 1 - (e.clientY - b.top) / b.height * 2), camera);
+    if (terrain?.active) {
+      const point = terrain.pick(ray);
+      if (point) {
+        globeMagic?.pick(point.lon, point.lat);
+        celestial.pick(point.lon, point.lat);
+      }
+      return;
+    }
+    const hit = ray.intersectObject(planet)[0];
+    if (hit) {
+      const la = hit.uv.y * 180 - 90, lo = hit.uv.x * 360 - 180;
+      globeMagic?.pick(lo, la);
+      celestial?.pick(lo, la);
+    }
+  }
+  document.getElementById('globe-reset').addEventListener('click', () => {
+    if (mercator.active) return mercator.zoom('fit');
+    terrain?.endTravel();
+    celestial?.resetCamera();
+  });
   resize();
-  await selectTheme('terrain');
-  frameMapCenter();
+  // Enter natural rendering when the user starts a flight or a walk.
+  document.getElementById('globe-travel')?.addEventListener('click', e => {
+    if (e.target.closest('[data-travel="fly"],[data-travel="walk"]') && themeSelect.value !== 'terrain') {
+      themeSelect.value = 'terrain';
+      themeSelect.dispatchEvent(new Event('change'));
+    }
+  }, true);
+  const initial = Object.hasOwn(data.themes,data.themeKey) ? data.themeKey : 'terrain';
+  themeSelect.value = initial;
+  cloudControl.parentElement.hidden = initial !== 'terrain';
+  await selectTheme(initial);
+  if (!celestial?.fixed && celestial?.worldView) frameMapCenter();
   if (data.magic) globeMagic = window.mountGlobeMagic({ world: data, places, planet, camera, controls, sky: celestial, draw, textures: themeTextures });
   window.WorldAtlasMapLoading?.ready();
   parent.postMessage({ type: 'globe-ready' }, TARGET_ORIGIN);

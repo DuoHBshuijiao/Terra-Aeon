@@ -30,7 +30,7 @@
         ['3', '行政与聚落', [['country', '国家'], ['province', '省份与城市'], ['roads', '陆路与水路']]],
         ['4', '世界推演', [['check', '检查世界'], ['history', '生成历史']]],
     ];
-    const mapTools = [['globe', '球体', 'i-globe'], ['route', '路线', 'i-route'], ['measure', '测距', 'i-measure'], ['marker', '标签与图钉', 'i-marker'], ['inscribe', '沿线嵌字', 'i-draft'], ['style', '底图样式', 'i-style'], ['hover', '悬浮信息', 'i-hover'], ['info', '星球档案', 'i-info'], ['layers', '辅助图层', 'i-layers']];
+    const mapTools = [['globe', '星球地图', 'i-globe'], ['route', '路线', 'i-route'], ['measure', '测距', 'i-measure'], ['marker', '标签与图钉', 'i-marker'], ['inscribe', '沿线嵌字', 'i-draft'], ['style', '底图样式', 'i-style'], ['hover', '悬浮信息', 'i-hover'], ['info', '星球档案', 'i-info'], ['layers', '辅助图层', 'i-layers']];
     const worldActs = [['export', '保存到文件', 'i-export'], ['saveAs', '另存为', 'i-save'], ['exportPack', '完整数据包', 'i-archive'], ['viewport', '快速截屏 PNG', 'i-png'], ['png', '导出地图', 'i-png'], ['reseed', '换一颗星球', 'i-dice']];
     const historyTools = [['tlPowerBtn', '国力', 'g-steps'], ['tlWar', '战事', 'g-burst'], ['tlRiverBtn', '国统兴衰', 'g-waves'], ['tlWonders', '奇观榜', 'g-ring'], ['tlPeople', '我的人物', 'g-head'], ['tlRows', '脉络', 'g-tally'], ['tlPrefix', '简写国名', 'g-diamond']];
     const codeOf = (groups, key) => { for (const [g, , list] of groups) {
@@ -53,6 +53,7 @@
     let homeInfo = null;
     let controls = null, lastRolls = '';
     let job = null;
+    let enterGeneratedMap = false;
     let progress = { active: false };
     let failure = null;
     let draft = null;
@@ -653,7 +654,11 @@
         if (controls?.deep) return [...deepTopics(controls.deep), deepCities(controls.deep)];
         const groups = [topicGroups[0], topicGroups[2], topicGroups[1], topicGroups[3]];
         const jumps = el('nav', { class: 'topic-jumps', 'aria-label': '专题分组' });
-        const out = [jumps];
+        const planet = !!controls?.tools?.globe;
+        const view = el('div', { class: 'd-seg', role: 'group', 'aria-label': '地图视图' },
+            el('button', { type: 'button', 'aria-pressed': String(planet), data: { view: 'planet' } }, '星球地图'),
+            el('button', { type: 'button', 'aria-pressed': String(!planet), data: { view: 'flat' } }, '平面制图'));
+        const out = [view, jumps];
         for (const [g, title, list] of groups) {
             const items = list.filter(([k]) => k !== 'magic' || controls?.magic);
             const rows = items.map(([k, label], i) => el('div', { class: 'topic-line' },
@@ -1232,7 +1237,11 @@
             return;
         if ((job?.action === 'create' || job?.action === 'import') && !job.started)
             return;
-        const destination = job?.destination;
+        // Engine-initiated opens have no shell job. Consume their intent
+        // once; later preview/rename notifications must not dismiss tools.
+        const generated = enterGeneratedMap && !progress.active && mode === 'map' && nativeMode === 'map';
+        if (!progress.active) enterGeneratedMap = false;
+        const destination = job?.destination ?? (generated ? 'map' : null);
         world = data;
         job = null;
         failure = null;
@@ -1363,7 +1372,7 @@
             renderStrip();
             const rollKey = JSON.stringify(controls.rolls || null), rollsChanged = rollKey !== lastRolls;
             lastRolls = rollKey;
-            if (mode !== 'overview' && (['tools', 'history', 'steps'].includes(tabs[mode]) || mode === 'map' && tabs.map === 'topics' && (deepChanged || magicChanged || rollsChanged || (seasonal() || topic === 'koppen') && seasonOverlaysChanged)))
+            if (mode !== 'overview' && (['tools', 'history', 'steps'].includes(tabs[mode]) || mode === 'map' && tabs.map === 'topics' && (oldTools?.globe !== controls.tools?.globe || deepChanged || magicChanged || rollsChanged || (seasonal() || topic === 'koppen') && seasonOverlaysChanged)))
                 renderDrawer();
         }
         else if (msg.type === 'evidence') {
@@ -1428,6 +1437,7 @@
                 syncBootClock();
             }
             if (startedInEngine) {
+                enterGeneratedMap = nativeMode === 'map' && (mode === 'overview' || !world);
                 sheet = false;
                 draft = null;
                 setWorkspace('map');
@@ -1440,6 +1450,7 @@
                 render();
         }
         else if (msg.type === 'stopped') {
+            enterGeneratedMap = false;
             if (msg.unloaded) world = null;
             failure = null;
             progress = { active: false };
@@ -1641,6 +1652,12 @@
             const section = $('topicSection' + d.group);
             if (section) section.scrollIntoView({ block: 'start' });
             if (event.detail === 0) section?.querySelector('button:not(:disabled)')?.focus({ preventScroll: true });
+            return;
+        }
+        if (d.view || d.tool === 'globe') {
+            if (!world || job) return;
+            issue({ action: 'map-view', view: d.view || (controls?.tools?.globe ? 'flat' : 'planet') });
+            setDrawer(false);
             return;
         }
         if (d.topic && controls?.deep) {

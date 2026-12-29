@@ -1242,7 +1242,7 @@ declare let auxOpen: any;
             return;
         }
         if (t === 'globe') {
-            showGlobe(mainDollar('globeWrap').hidden);
+            appMain.presentMap(mainDollar('globeWrap').hidden ? 'planet' : 'flat');
             return;
         }
         if (t === 'history' && appMain.data?.info.hasHistory === false) {
@@ -1320,9 +1320,9 @@ declare let auxOpen: any;
             }
         };
         if (G.Timeline && G.Timeline.on) { go(); return; }
-        const btn: any = document.querySelector('[data-tool="history"]')!;
+        const btn = document.querySelector<HTMLButtonElement>('[data-tool="history"]')!;
         if (btn) btn.click();
-        let tries: any = 0;
+        let tries = 0;
         const iv = setInterval(() => {
             tries++;
             if (G.Timeline && G.Timeline.on && G.Timeline.data) { clearInterval(iv); go(); }
@@ -1365,11 +1365,19 @@ declare let auxOpen: any;
     };
     // ---------- 球体：沿用用户生成器的天体与球面显示（独立页面，按需加载） ----------
     let globeSent = false, globeLoaded = false, globeHadWorld = false, globeGen = 0;
-    function showGlobe(on: boolean) {
+    function showGlobe(on: boolean): void {
         const wrap = mainDollar('globeWrap');
+        let frame = mainDollar('globeFrame') as HTMLIFrameElement | null;
+        if (!on && !wrap.hidden && globeSent) {
+            // Keep the old viewport dimensions until the ground has been picked.
+            (frame?.contentWindow as (Window & { globeSyncMap?: () => void }) | null)?.globeSyncMap?.();
+        }
+        // Both projections request their own visible tiles. Do not schedule
+        // a competing queue for the hidden editor at its previous location.
+        map.planetViewport = on;
+        if (on) map.cancelTiles();
         wrap.hidden = !on;
         document.querySelector('[data-tool=globe]')!.classList.toggle('on', on);
-        let frame = mainDollar('globeFrame') as HTMLIFrameElement | null;
         if (!on) {
             if (frame && frame.contentWindow)
                 frame.contentWindow.postMessage({ type: 'globe-visibility', visible: false }, location.origin);
@@ -1417,84 +1425,88 @@ declare let auxOpen: any;
         const data = new ImageData(bytes, w, h);
         return createImageBitmap(data, { imageOrientation: 'flipY', colorSpaceConversion: 'none' });
     }
-    const globeList = [['terrainMap', 'terrain', '地形与水系'], ['country', 'country', '国家疆域'], ['poi', 'poi', '兴趣点与奇观'], ['koppen', 'koppen', '柯本气候分类'], ['biome', 'biome', '生物群系'], ['culture', 'culture', '文明影响范围']];
-    // 进入球体只加载地表。切换专题时在当前世界按需制图。
-    appMain.globeTheme = async function(key: any, options: any) {
-        const d = appMain.data;
-        if (key === 'magic' && d.magic) return G.MagicMap.globeTexture(appMain, options);
-        const topic = key === 'compo' ? 'compo' : globeList.find((entry: any) => entry[0] === key)?.[1];
-        if (!topic) throw new Error('没有这个球体专题');
-        const tw = topic === 'compo' ? 4096 : 2048, th = tw / 2;
-        const img = await appMain.render({ w: tw, h: th, x0: 0, y0: 0, s: d.W / tw, topic, season: 0, aux: { elev: true, depth: true, lakes: true, snow: true, coast: true,
-            naturals: topic !== 'compo' || appMain.auxForTopic('compo').naturals } });
-        if (appMain.data !== d) {
-            img?.close?.();
-            throw new DOMException('世界已切换', 'AbortError');
-        }
-        const c = document.createElement('canvas');
-        c.width = tw;
-        c.height = th;
-        try {
-            const x: any = c.getContext('2d');
-            if (!x) throw new Error('无法创建球体贴图画布');
-            x.drawImage(img, 0, 0);
-            img.close?.();
-            if (topic === 'terrain' || topic === 'compo' || topic === 'country' || topic === 'poi') {
-                const k = tw / d.W;
-                x.setTransform(k, 0, 0, k, 0, 0);
-                x.lineCap = 'round';
-                x.lineJoin = 'round';
-                if ((topic === 'country' || topic === 'poi') && map.paths?.borders?.country) {
-                    const boundary = map.paths.borders.country;
-                    x.strokeStyle = topic === 'poi' ? 'rgba(80,62,48,.45)' : 'rgba(60,45,38,.85)';
-                    x.lineWidth = (topic === 'poi' ? 1.0 : 1.6) / k;
-                    for (const world of G.MapView.lineCopies(d.W, boundary.west ?? 0, boundary.east ?? d.W, 0, d.W)) {
-                        x.setTransform(k, 0, 0, k, world * tw, 0);
-                        x.stroke(boundary);
-                    }
-                    x.setTransform(k, 0, 0, k, 0, 0);
-                }
-                x.strokeStyle = '#4b8fc6';
-                const rp = map.riverPaths(null);
-                [0, 1].forEach((t: any) => [1, 2, 3, 4].forEach((i: any) => { x.lineWidth = (0.5 + i * 0.3) / k; x.stroke(rp.byTier[t].cls[i]); }));
-                map.strokeMeasuredRivers(x, rp, k);
-                if (topic === 'poi' || topic === 'country') {
-                    x.setTransform(1, 0, 0, 1, 0, 0);
-                    if (G.PoiRender && d.works && d.works.length) {
-                        G.PoiRender.drawWorks(x, { W: d.W, vx: 0, vy: 0, s: k, vw: tw, vh: th, lv: 1, copies: [0] }, d.works, { detailed: topic === 'poi', riverColor: '#4b8fc6' });
-                    }
-                    if (topic === 'poi' && G.MapIcons) {
-                        for (const n of d.naturals || []) {
-                            G.MapIcons.drawNatural(x, n.x * k, n.y * k, n.glyph || 'natPeak', n.col || '#2a7c6f', n.holyRel >= 0, 6.5);
-                        }
-                        for (const w of d.wonders || []) {
-                            if (w.now === 'lost') continue;
-                            const bm = G.DataWonders && G.DataWonders.BASES && G.DataWonders.BASES[w.base];
-                            G.MapIcons.drawWonder(x, w.x * k, w.y * k, (bm && bm.glyph) || 'wPalace', w.now, w.prestige || 70, 7.5);
-                        }
-                    }
-                }
-            }
-            if (topic === 'compo') {
-                x.resetTransform();
-                const symbols = await G.CompoMap.exportSymbols(appMain,tw,0,0,true);
-                if (appMain.data !== d) throw new DOMException('世界已切换', 'AbortError');
-                symbols(x,0,th);
-            }
-            return await createImageBitmap(c, { imageOrientation: 'flipY' });
-        } finally {
-            img.close?.();
-            c.width = 0;
-            c.height = 0;
-        }
+    // The 3D natural surface owns "terrain". All cartographic keys resolve to
+    // the editor's live topic, with the same season, style and layer settings.
+    const planetTopicsMain = new Map<string, string>([
+        ...TOPICS.geo.map(([key]): [string, string] => [key, 'geo']),
+        ...TOPICS.human.map(([key]): [string, string] => [key, 'human']),
+        ['sprecip', 'season'], ['stemp', 'season'], ['smonsoon', 'season'], ['scurrent', 'season'], ['plates', 'plates']
+    ]);
+    appMain.selectPlanetTheme = (key: string): void => {
+        const topic = key === 'terrainMap' ? 'terrain' : key;
+        const tab = planetTopicsMain.get(topic);
+        if (tab && topic !== appMain.topic()) appMain.setTopic(tab, topic);
     };
-    async function sendGlobe(win: Window) {
+    let preferPlanetMain = true;
+    try { preferPlanetMain = (window.PlanetPreferences ?? localStorage).getItem('planet-map-view') !== 'flat'; }
+    catch { /* A session preference still works without persistent settings. */ }
+    function planetThemeMain(): string | null {
+        const topic: string = appMain.topic();
+        if (!planetTopicsMain.has(topic) || (topic === 'magic' && !appMain.data?.magic)) return null;
+        return topic === 'terrain' ? 'terrainMap' : topic;
+    }
+    appMain.planetTheme = planetThemeMain;
+    appMain.setPlanetSeason = (index: number): void => {
+        if (appMain.tab !== 'season' || !Number.isInteger(index) || !SEASONS[index]) return;
+        appMain.season = index;
+        onTopicChange();
+    };
+    appMain.planetLayers = () => AUX.filter(([key]) => TOPIC_AUX.includes(key))
+        .map(([key, label]) => ({ key, label, on: !!appMain.aux[key] }));
+    appMain.setPlanetLayer = (key: string, visible: boolean): void => {
+        if (!TOPIC_AUX.includes(key)) return;
+        appMain.aux[key] = visible;
+        if (!mainDollar('layerPanel').hidden) renderPanelMain();
+        map.refreshRaster();
+        map.draw();
+        renderLegendMain();
+    };
+    function sendPlanetThemeMain(): void {
+        if (!globeSent || mainDollar('globeWrap').hidden) return;
+        const frame = mainDollar('globeFrame') as HTMLIFrameElement | null;
+        frame?.contentWindow?.postMessage({ type: 'globe-theme', key: planetThemeMain() ?? 'terrain' }, location.origin);
+    }
+    appMain.presentMap = (choice?: 'planet' | 'flat'): void => {
+        // Tools and unsupported topics temporarily use the drafting canvas.
+        // Only an explicit choice should replace the preferred scene.
+        if (choice) {
+            preferPlanetMain = choice === 'planet';
+            try { (window.PlanetPreferences ?? localStorage).setItem('planet-map-view', choice); }
+            catch { /* Keep the preference in this session. */ }
+        }
+        const visible = preferPlanetMain && !!appMain.data && !G.DeepMap.layer &&
+            !G.Timeline?.on && !G.Studio?.isOpen && (choice === 'planet' || !!planetThemeMain());
+        if (visible === mainDollar('globeWrap').hidden) showGlobe(visible);
+        if (visible) sendPlanetThemeMain();
+    };
+    // Magic retains its interactive wind texture. The other projections both
+    // composite the live MapView through renderViewportExport.
+    appMain.globeTheme = async function(key: string, options: unknown) {
+        if (key === 'magic' && appMain.data?.magic) return G.MagicMap.globeTexture(appMain, options);
+        throw new Error('没有这个球体专题');
+    };
+    function isGlobeAssets(value: unknown, pixels: number): value is GlobeAssetsWor {
+        if (!value || typeof value !== 'object') return false;
+        const a = value as Partial<GlobeAssetsWor>, t = a.terrain, c = a.climate;
+        if (c !== undefined && (!c || !Number.isInteger(c.width) || c.width < 1 || c.width > 1024
+            || !Number.isInteger(c.height) || c.height < 1 || c.height > 512
+            || !(c.air instanceof Uint8Array) || !(c.surface instanceof Uint8Array)
+            || c.air.length !== 16 * c.width * c.height || c.surface.length !== c.air.length)) return false;
+        return [a.albedo, a.water, a.relief].every(buf => buf instanceof Uint8ClampedArray && buf.length === pixels * 4)
+            && !!t && Number.isInteger(t.width) && t.width > 0 && Number.isInteger(t.height) && t.height > 0
+            && t.elevation instanceof Int16Array && t.elevation.length === t.width * t.height
+            && t.colors instanceof Uint8Array && t.colors.length === 4 * t.elevation.length
+            && (t.ecology === undefined || (t.ecology instanceof Uint8Array && t.ecology.length === 2 * t.elevation.length))
+            && Number.isFinite(t.seed) && Number.isFinite(t.radiusKm) && t.radiusKm > 0;
+    }
+    async function sendGlobe(win: Window): Promise<void> {
         const d = appMain.data;
         if (!d)
             return;
         const myGen = ++globeGen;
-        const w = 4096, h = 2048; // 地表贴图 4K
-        const a = await call('globeAssets', { w, h });
+        const w = 4096, h = 2048; // 全球总览，近景由球体按需分块生成。
+        const a: unknown = await call('globeAssets', { w, h });
+        if (!isGlobeAssets(a, w * h)) throw new Error('球体地表数据不完整');
         const settled = await Promise.allSettled([bitmapFrom(a.albedo, w, h), bitmapFrom(a.water, w, h), bitmapFrom(a.relief, w, h)]);
         const firstErr = settled.find((r): r is PromiseRejectedResult => r.status === 'rejected');
         if (firstErr) {
@@ -1506,23 +1518,28 @@ declare let auxOpen: any;
             for (const img of [albedo, water, relief]) img.close();
             return;
         }
-        const themes: any = {};
+        const themes: Record<string, { label: string }> = {};
         const magic = d.magic && G.MagicMap.globeOptions(appMain);
-        for (const [key, , label] of globeList) themes[key] = { label };
-        themes.compo = {label:'综合地图'};
-        if (magic) themes.magic = {label:'魔法之风'};
-        const lon = (gx: any) => gx / d.W * 360 - 180, lat = (gy: any) => 90 - gy / d.H * 180;
+        for (const key of planetTopicsMain.keys()) {
+            if (key !== 'magic' || magic) themes[key === 'terrain' ? 'terrainMap' : key] = { label: TOPIC_NAME[key] };
+        }
+        const lon = (gx: number) => gx / d.W * 360 - 180, lat = (gy: number) => 90 - gy / d.H * 180;
         const places = magic ? G.MagicMap.globePlaces(appMain) : [];
-        d.countries.forEach((k: any, ki: any) => { if (k.lx !== undefined && (k.lsize || 0) >= 3)
+        d.countries.forEach((k: { lx?: number; ly: number; lsize?: number; short?: string; name: string }, ki: number) => { if (k.lx !== undefined && (k.lsize || 0) >= 3)
             places.push({ name: appMain.names['country:' + ki] || k.short || k.name, kind: 'state', lon: lon(k.lx), lat: lat(k.ly) }); });
-        d.cities.forEach((c: any) => { if (c.capital !== undefined || c.tier === 'metropolis')
+        d.cities.forEach((c: { x: number; y: number; name: string; capital?: number; tier?: string; magicCity?: { legendary?: boolean } }) => { if (c.capital !== undefined || c.tier === 'metropolis')
             places.push({ name: c.name + (c.magicCity?.legendary ? ' · 传说方位' : ''), kind: 'city', major: c.capital !== undefined, lon: lon(c.x), lat: lat(c.y) }); });
-        (d.wonders || []).filter((w: any) => w.now !== 'lost' && w.now !== 'ruin').sort((a: any, b: any) => (b.prestige || 0) - (a.prestige || 0)).slice(0, 14).forEach((w: any) => {
+        const wonders: { x: number; y: number; name: string; legendary?: boolean; now: string; prestige?: number }[] = d.wonders || [];
+        wonders.filter(w => w.now !== 'lost' && w.now !== 'ruin').sort((a, b) => (b.prestige || 0) - (a.prestige || 0)).slice(0, 14).forEach(w => {
             places.push({ name: '◆ ' + w.name + (w.legendary ? ' · 传说方位' : ''), kind: 'city', major: true, lon: lon(w.x), lat: lat(w.y) });
         });
         const c = d.cfg;
-        const msg = { type: 'globe-world', visible: !mainDollar('globeWrap').hidden, name: mainDollar('worldName').textContent, cfg: { seed: c.seed >>> 0, radius: c.radius, day: c.day, retro: c.retro, yearDays: c.yearDays, tilt: c.tilt, moons: c.moons, moonCount: c.moonCount }, albedo, water, relief, themes, places, magic };
-        win.postMessage(msg, location.origin, [albedo, water, relief]);
+        const { terrain, climate } = a;
+        const buffers: Transferable[] = [albedo, water, relief, terrain.elevation.buffer, terrain.colors.buffer];
+        if (terrain.ecology) buffers.push(terrain.ecology.buffer);
+        if (climate) buffers.push(climate.surface.buffer, climate.air.buffer);
+        const msg = { type: 'globe-world', worldKey: appMain.worldKey(), visible: !mainDollar('globeWrap').hidden, name: mainDollar('worldName').textContent, cfg: { seed: c.seed >>> 0, radius: c.radius, day: c.day, retro: c.retro, yearDays: c.yearDays, tilt: c.tilt, moons: c.moons, moonCount: c.moonCount }, albedo, water, relief, terrain, climate, themes, places, magic };
+        win.postMessage({ ...msg, themeKey: planetThemeMain() ?? 'terrain' }, location.origin, buffers);
         globeHadWorld = true;
         globeSent = true;
     }
@@ -1542,14 +1559,19 @@ declare let auxOpen: any;
                 loading?.fail?.('球体数据准备失败：' + err.message);
             });
         }
+        if (e.data.type === 'globe-ready') sendPlanetThemeMain();
         if (e.data.type === 'globe-error') {
             globeSent = false;
             globeHadWorld = false;
+            if (!mainDollar('globeWrap').hidden) {
+                showGlobe(false);
+                toastMain('星球地图载入失败，已切换到平面制图');
+            }
         }
         if (appMain.data?.magic && ['globe-magic-texture','globe-magic-probe'].includes(e.data.type))
             G.MagicMap.globeRequest(appMain,e);
         if (e.data.type === 'globe-close')
-            showGlobe(false);
+            appMain.presentMap('flat');
     });
     const D2R = Math.PI / 180;
     function gc(a: MeasurePoint, b: MeasurePoint) {

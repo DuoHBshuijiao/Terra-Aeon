@@ -3,38 +3,160 @@
 <meta name="color-scheme" content="dark light"><title>球体</title>
 <script src="../../app/globe-shell.js?v=1711r144"></script>
 
-<link rel="stylesheet" href="map-design.css"><link rel="stylesheet" href="globe.css"><link rel="stylesheet" href="globe-extra.css"><link rel="stylesheet" href="globe-theme.css?build=1711r32"><link rel="stylesheet" href="../../app/surfaces.css?v=1711ui6"><link rel="stylesheet" href="../../app/globe-shell.css?v=1711ui6"><link rel="stylesheet" href="globe-magic.css?build=1703r1"></head>
+<link rel="stylesheet" href="map-design.css"><link rel="stylesheet" href="globe.css"><link rel="stylesheet" href="globe-extra.css"><link rel="stylesheet" href="globe-theme.css?build=1711r32"><link rel="stylesheet" href="../../app/surfaces.css?v=1711ui6"><link rel="stylesheet" href="../../app/globe-shell.css?v=1711ui15"><link rel="stylesheet" href="globe-magic.css?build=1703r1"></head>
 <body class="globe-page map-ui">
 <script data-map-loading="globe" src="map-loading.js?build=1711r14"></script>
 <nav id="globe-rail" class="globe-rail" aria-label="地图工具">
   <button id="globe-sidebar-toggle" class="globe-icon-button globe-menu" type="button" data-globe-sidebar-toggle aria-label="收起球面控制栏" aria-controls="globe-sidebar" aria-expanded="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
-  <a id="atlas-link" class="globe-rail-item" href="#" aria-label="返回平面地图"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 5 6-2 6 2 6-2v16l-6 2-6-2-6 2zM9 3v16M15 5v16"/></svg><span>平面图</span></a>
+  <button id="globe-projection" class="globe-rail-item" type="button" aria-pressed="false" title="切换到墨卡托平面图">平面图</button>
+  <a id="atlas-link" class="globe-rail-item" href="#" aria-label="打开平面制图工具" title="打开等距经纬网制图工具"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 5 6-2 6 2 6-2v16l-6 2-6-2-6 2zM9 3v16M15 5v16"/></svg><span>制图</span></a>
   <button class="globe-rail-item" type="button" data-globe-section="globe-layers-section" aria-controls="globe-sidebar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 8 9-5 9 5-9 5zM3 12l9 5 9-5M3 16l9 5 9-5"/></svg><span>图层</span></button>
   <button class="globe-rail-item" type="button" data-globe-section="celestial-settings" aria-controls="globe-sidebar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><ellipse cx="12" cy="12" rx="10" ry="5" transform="rotate(-35 12 12)"/></svg><span>天体</span></button>
-  <button id="globe-reset" class="globe-rail-item globe-reset" type="button" aria-label="复位镜头，回到主世界近景" title="回到主世界近景，保留天体演示时间"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 10a8 8 0 1 1 1 8M4 4v6h6"/></svg><span>复位镜头</span></button>
+  <button id="globe-reset" class="globe-rail-item globe-reset" type="button" aria-label="复位镜头，回到主世界近景" title="回到主世界近景，保留天体演示时间"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 10a8 8 0 1 1 1 8M4 4v6h6"/></svg><span>复位</span></button>
 </nav>
 <aside id="globe-sidebar" class="globe-sidebar" aria-labelledby="globe-world-name">
   <header class="globe-sidebar-heading"><div><h1 id="globe-world-name" data-name-id="world:main" tabindex="-1">星球</h1><p class="globe-gesture-note">拖动旋转 · 滚轮或双指缩放</p></div><button class="globe-icon-button" type="button" data-globe-sidebar-close aria-label="收起球面控制栏"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></header>
   <div id="globe-status" class="globe-live-status" role="status"></div>
-  <div id="globe-coordinates" class="globe-selection" aria-live="polite"></div>
   <div id="celestial-status" class="globe-live-status" role="status"></div>
   <section id="globe-layers-section" class="globe-control-section" aria-labelledby="globe-layers-heading">
     <h2 id="globe-layers-heading" tabindex="-1">地图图层</h2>
-    <label class="field" for="globe-theme">专题着色<select id="globe-theme" aria-label="球体专题"><option value="terrain">地形</option></select></label>
-    <label class="field" for="globe-clouds">地表云层<select id="globe-clouds"><option value="1">原始云量</option><option value="0.32">薄云</option><option value="0">晴空</option></select></label>
+    <label class="field" for="globe-theme">地图专题<select id="globe-theme" aria-label="地图专题"><option value="terrain">地形</option></select></label>
+    <div id="globe-map-layers" hidden>
+      <label class="field" for="globe-map-season" hidden>气候季节<select id="globe-map-season"><option value="0">春分</option><option value="1">夏至</option><option value="2">秋分</option><option value="3">冬至</option></select></label>
+      <details><summary>叠加图层</summary><div id="globe-map-switches"></div></details>
+    </div>
+    <div id="globe-season-panel" hidden>
+      <label class="field" for="globe-season-view">季节地表<select id="globe-season-view">
+        <option value="0">四季变化</option><option value="1">年均对照</option>
+        <option value="2">冰雪覆盖</option><option value="3">植被变化</option><option value="4">水体丰枯</option>
+      </select></label>
+      <div id="globe-season-key" class="control-note" hidden><span></span><span></span><span></span></div>
+    </div>
+    <label class="field" for="globe-clouds">地表云层<select id="globe-clouds"><option value="1">气候云层</option><option value="0.32">薄云</option><option value="0">晴空</option></select></label>
     <button id="globe-labels-toggle" class="globe-action" type="button" aria-pressed="true">隐藏标签</button>
     <label class="switch-row" for="globe-graticule"><span>经纬网 <small id="globe-grid-step">球面角距 30°，近景更清楚</small></span><input type="checkbox" role="switch" id="globe-graticule"></label>
+    <div id="globe-lod" role="group" aria-label="地形与视距" hidden>
+      <div class="section-heading"><span>离地高度 <strong id="globe-ground-distance">—</strong></span><span id="globe-lod-level"></span></div>
+      <p class="control-note" id="globe-terrain-source" hidden></p>
+      <div class="ground-anchors" role="group" aria-label="预设离地高度">
+        <button type="button" data-ground-m="world" title="按窗口大小容纳整颗行星">整球</button>
+        <button type="button" data-ground-m="400000" title="离地 400 千米">区域</button>
+        <button type="button" data-ground-m="8000" title="离地 8 千米">山谷</button>
+        <button type="button" data-ground-m="5" title="离地 5 米">地表</button>
+      </div>
+      <div class="ground-anchors" id="globe-travel" role="group" aria-label="地表探索">
+        <button type="button" data-travel="orbit" aria-pressed="true">俯瞰</button>
+        <button type="button" data-travel="fly" aria-pressed="false" title="从当前位置下降至低空，拖动改变视线">低空飞行</button>
+        <button type="button" data-travel="walk" aria-pressed="false" title="以 1.7 米视高沿地表移动">第一人称</button>
+      </div>
+      <label class="field" id="globe-habitat-field" for="globe-habitat" hidden>自然景观<select id="globe-habitat" title="飞往本世界的代表性群系，保留当前日期和光照设置">
+        <option value="">选择群系飞往…</option>
+      </select></label>
+      <button type="button" id="globe-flyover" class="globe-action" hidden>山谷飞越 · 30 秒</button>
+      <button type="button" id="globe-headland" class="globe-action" hidden>掠过海崖 · 60 秒</button>
+      <div id="globe-city-panel" hidden>
+        <label class="field" for="globe-city">城市探索<select id="globe-city" aria-label="选择城市"></select></label>
+        <div class="ground-anchors"><button type="button" id="globe-city-visit">城市俯瞰</button><button type="button" id="globe-city-tour">沿路进城 · 30 秒</button></div>
+      </div>
+      <p id="globe-flyover-report" class="control-note" role="status" hidden></p>
+      <div id="globe-flight-options" hidden>
+        <label for="globe-bearing">航向 <input id="globe-bearing" type="range" min="0" max="360" step="1" value="0"><output id="globe-bearing-value" for="globe-bearing"></output></label>
+        <label for="globe-pitch">俯仰 <input id="globe-pitch" type="range" min="-90" max="90" step="1" value="0"><output id="globe-pitch-value" for="globe-pitch"></output></label>
+        <label for="globe-throttle">速度 <input id="globe-throttle" type="range" min="-2" max="3" step="1" value="0"><output id="globe-throttle-value" for="globe-throttle">1×</output></label>
+      </div>
+      <div id="globe-river-sites" role="group" aria-label="本区河谷观测点" hidden>
+        <span>本区定位</span>
+        <button class="globe-action" type="button" id="globe-bend" title="从上方查看本区一处迁移河曲">河曲</button>
+        <button class="globe-action" type="button" id="globe-oxbow" title="从上方查看本区一处裁弯遗留的牛轭湖">牛轭湖</button>
+      </div>
+      <label class="field" for="globe-quality">渲染质量<select id="globe-quality">
+        <option value="fast">流畅</option><option value="balanced" selected>均衡 · 自适应</option><option value="native">均衡 · 固定分辨率</option><option value="fine">精细</option>
+      </select></label>
+      <label class="switch-row" for="globe-mountain-shadow"><span>山体投影</span><input type="checkbox" role="switch" id="globe-mountain-shadow" checked></label>
+      <label class="switch-row" for="globe-water-optics" title="近景水面反射、折射与焦散，需开启昼夜光照并选择均衡或更高画质"><span>近景水光</span><input type="checkbox" role="switch" id="globe-water-optics" checked></label>
+      <label class="switch-row" for="globe-finish" title="自然地表的接触阴影、柔光和明暗层次。需开启昼夜光照，选择均衡或更高画质"><span>景观后处理</span><input type="checkbox" role="switch" id="globe-finish" checked></label>
+      <label class="switch-row" for="globe-precipitation" title="控制低空飞行和步行时的雨雪显示，天气模拟和预报继续运行"><span>近地雨雪</span><input type="checkbox" role="switch" id="globe-precipitation" checked></label>
+      <p class="control-note" id="globe-shadow-note">自然地表开启昼夜光照后，山影随太阳移动。流畅模式关闭投影。</p>
+      <label class="field" for="globe-exaggeration">垂直夸张<select id="globe-exaggeration">
+        <option value="1" selected>1 倍（实际比例）</option><option value="2">2 倍</option>
+        <option value="4">4 倍</option><option value="8">8 倍</option>
+      </select></label>
+      <p id="globe-gesture-hint" class="control-note">滚轮缩放至地表，选择低空飞行或第一人称环顾四周。</p>
+    </div>
   </section>
   
+  <button class="globe-action" type="button" id="globe-survey" hidden>同址地形对照</button>
+
+  <section id="globe-weather-section" class="globe-control-section" aria-labelledby="globe-weather-heading">
+    <div class="section-heading">
+      <h2 id="globe-weather-heading" tabindex="-1">当地天气 <small>模拟</small></h2>
+      <button id="globe-weather-auto" type="button" class="time-reset" disabled>恢复自动</button>
+    </div>
+    <p id="globe-weather-note" class="control-note">在自然地表的「四季变化」中进入低空飞行或第一人称，即可查看和设置天气。</p>
+    <div id="globe-weather-report" hidden>
+      <div class="section-heading"><strong id="globe-weather-current"></strong><span>当地太阳时 <span id="globe-weather-time"></span></span></div>
+      <p class="control-note" id="globe-weather-position"></p>
+      <div class="weather-observations">
+        <span id="globe-weather-wind"></span><span id="globe-weather-cloud"></span><span id="globe-weather-visibility"></span>
+      </div>
+    </div>
+    <label class="field" for="globe-weather">天气设置<select id="globe-weather" disabled>
+      <option value="auto">自动</option><option value="clear">晴</option>
+      <option value="cirrus">卷云</option><option value="cumulus">积云</option>
+      <option value="stratocumulus">层积云</option><option value="overcast">阴天</option>
+      <option value="rain">雨</option><option value="snow">雪</option><option value="shower">强对流阵雨</option>
+    </select></label>
+    <label id="globe-weather-strength" for="globe-weather-intensity" hidden>降水强度
+      <input id="globe-weather-intensity" type="range" min="0.1" max="1" step="0.05" value="0.7" disabled>
+      <output id="globe-weather-value" for="globe-weather-intensity">70%</output>
+    </label>
+    <div class="section-heading" id="globe-weather-manual" hidden>
+      <span id="globe-weather-anchor"></span>
+      <button id="globe-weather-apply" type="button" class="time-reset" title="将已设置的天气移至当前位置">移到这里</button>
+    </div>
+    <p class="control-note" id="globe-weather-effects" hidden></p>
+    <table id="globe-weather-forecast" hidden>
+      <caption>未来 6 小时 <small>降水为相对强度</small></caption>
+      <thead><tr><th scope="col">太阳时</th><th scope="col">天气</th><th scope="col">风向与风速 (m/s)</th><th scope="col">降水</th></tr></thead>
+      <tbody></tbody>
+    </table>
+  </section>
+
 <section id="celestial-settings" class="globe-control-section" aria-labelledby="celestial-heading">
-  <div class="section-heading"><h2 id="celestial-heading" tabindex="-1">天体与时间</h2><span class="inventory"></span></div>
+  <div class="section-heading"><h2 id="celestial-heading" tabindex="-1">天体与时间</h2><button type="button" class="time-reset" id="globe-time-reset" title="回到春分零时，解除当地太阳时锁定">重置时间</button></div>
+  <div id="globe-clock">
+    <p class="control-note" id="globe-periods"></p>
+    <div class="season-anchors" role="group" aria-label="北半球节气">
+      <button type="button" data-season="0">春分</button><button type="button" data-season="1">夏至</button>
+      <button type="button" data-season="2">秋分</button><button type="button" data-season="3">冬至</button>
+    </div>
+    <div class="time-label"><label for="globe-date">年内日期</label><span id="globe-year"></span>
+      <label>第 <input id="globe-day-input" type="number" min="1" step="1" aria-label="年内日序"> 日</label></div>
+    <input id="globe-date" type="range" min="1" step="1" aria-label="年内日期">
+    <div class="time-label"><label id="globe-hour-label" for="globe-hour">本初平均时</label><span id="globe-day-length"></span>
+      <input id="globe-hour-input" type="text" maxlength="5" autocomplete="off" aria-label="时刻，小时和分钟" placeholder="时:分"></div>
+    <input id="globe-hour" type="range" min="0" step="1" aria-labelledby="globe-hour-label">
+    <label class="field" for="globe-speed">时间流速<select id="globe-speed"></select></label>
+    <label class="field" for="globe-mode">观察方式<select id="globe-mode">
+      <option value="free">自由观察</option><option value="fixed">固定地点 · 看一天</option><option value="solar">固定当地太阳时 · 看全年</option>
+    </select></label>
+    <form id="globe-locate">
+      <label>纬度<input id="globe-lat" type="number" step="any" min="-90" max="90" required placeholder="北为正"></label>
+      <label>经度<input id="globe-lon" type="number" step="any" min="-180" max="180" required placeholder="东为正"></label>
+      <button class="globe-action" type="submit" title="将经纬度设为固定观测点">定位</button>
+    </form>
+    <p class="control-note" id="globe-mode-note"></p>
+    <p class="control-note" id="globe-clock-note" role="status"></p>
+    <label class="switch-row" for="globe-day-night"><span>昼夜光照</span><input id="globe-day-night" type="checkbox" role="switch" checked></label>
+    <label class="switch-row" for="globe-solar-guides"><span>日照辅助线</span><input id="globe-solar-guides" type="checkbox" role="switch"></label>
+    <p class="control-note" id="globe-subsolar"></p>
+    <p class="control-note" id="globe-guide-key" hidden>白线为晨昏线，金点为太阳直射点。金色和蓝紫色分别表示当前赤纬下的极昼和极夜范围。</p>
+  </div>
+  <div class="section-heading"><h2>取景与轨道</h2><span class="inventory"></span></div>
   <label class="field" for="globe-focus">取景<select id="globe-focus"><option value="world">主世界近景</option><option value="moons">卫星总览</option><option value="system">恒星系统示意</option></select></label>
   <button id="globe-show-moons" class="globe-action moon-overview" type="button" aria-describedby="globe-moons-note"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><ellipse cx="12" cy="12" rx="10" ry="5" transform="rotate(-35 12 12)"/></svg><span>查看全部卫星</span></button>
   <p id="globe-moons-note" class="control-note">查看全部卫星及其轨道。</p>
   <div id="celestial-controls">
-    <label class="field" for="globe-speed">时间流速<select id="globe-speed"><option value="0.25">15 分钟 / 秒</option><option value="1">1 小时 / 秒</option><option value="24">1 日 / 秒</option><option value="168">7 日 / 秒</option></select></label>
-    <button type="button" class="globe-action" id="globe-time-reset" title="将天体演示时间归零，保留当前取景">重置演示时间</button>
-    <label class="switch-row" for="globe-day-night"><span>昼夜光照</span><input id="globe-day-night" type="checkbox" role="switch" checked></label>
     <button id="globe-orbits" class="globe-action orbit-toggle" type="button" aria-pressed="true">隐藏轨道</button>
     
     <label class="field" for="globe-scale">天体比例<select id="globe-scale" aria-describedby="scale-help celestial-scale-note"><option value="schematic">压缩示意</option><option value="physical">主世界与卫星真比例</option></select></label>
@@ -42,11 +164,31 @@
     <p id="celestial-scale-note" class="control-note"></p>
   </div>
 </section>
-  <p class="globe-note">云层贴图：<a href="https://www.solarsystemscope.com/textures/" target="_blank" rel="noreferrer">Solar System Scope</a> · <a href="cloud-texture-license.txt" target="_blank" rel="noreferrer">CC BY 4.0 · 已缩放并转为灰度</a></p>
+  <p class="globe-note" id="globe-season-note">四季地表随年内日期变化。云层由风场、水汽、降水和地形共同生成。</p>
   <div class="playback-row">
-    <div><label for="globe-time">天体演示时间</label><output id="globe-time" aria-live="off"></output><p class="control-note">播放或暂停不会改变文明历史。</p></div>
+    <div><output id="globe-time" aria-label="天体演示时间" aria-live="off"></output><p class="control-note">不改变文明历史</p></div>
+    <button id="globe-reverse" class="globe-action" type="button" aria-label="反向播放" aria-pressed="false" title="切换正向或反向播放">正向</button>
     <button id="globe-play" class="globe-action primary" type="button" aria-pressed="true">暂停</button>
   </div>
 </aside>
-<main id="globe" tabindex="0" aria-label="世界球体，可拖动旋转和缩放"></main>
-<script src="globe-sidebar.js"></script><script src="globe-magic.js?build=1711r13"></script><script type="module" src="globe-bundle.js?build=1711r14"></script></body></html>
+<main id="globe" tabindex="0" aria-label="世界球体，可拖动旋转和缩放">
+  <div id="globe-flight-hud" hidden>
+    <strong id="globe-flight-mode"></strong><span id="globe-flight-position"></span>
+    <span id="globe-flight-motion"></span>
+    <div class="flight-actions">
+      <button type="button" id="globe-weather-open" data-globe-section="globe-weather-section" aria-controls="globe-sidebar" title="查看未来 6 小时预报，设置当地天气">天气</button>
+      <button type="button" id="globe-flight-exit" title="返回当前位置上方的俯瞰视角">俯瞰 <kbd>Esc</kbd></button>
+    </div>
+  </div>
+  <section id="globe-observer" aria-label="当地日照与季节" hidden>
+    <div class="section-heading"><strong id="globe-coordinates"></strong><button id="globe-clear-site" type="button" aria-label="关闭并解除定点">×</button></div>
+    <dl>
+      <div><dt>当地太阳时</dt><dd id="globe-local-hour"></dd></div><div><dt>太阳高度</dt><dd id="globe-altitude"></dd></div>
+      <div><dt>日出</dt><dd id="globe-sunrise"></dd></div><div><dt>日落</dt><dd id="globe-sunset"></dd></div>
+    </dl>
+    <div class="observer-duration"><span id="globe-daylight"></span><meter id="globe-day-meter" min="0" max="1" aria-label="白昼占比"></meter></div>
+    <p id="globe-season-site" hidden></p>
+    <small>按本初日统计，升落为当地真太阳时<br>采用几何地平线，未计折射及地形遮挡</small>
+  </section>
+</main>
+<script src="globe-sidebar.js"></script><script src="globe-magic.js?build=1711r144"></script><script type="module" src="globe-bundle.js?build=1711r167"></script></body></html>
