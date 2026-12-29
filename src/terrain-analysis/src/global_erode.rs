@@ -1,62 +1,18 @@
 use std::cell::RefCell;
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
 use std::f64::consts::PI;
 
 const DX: [isize; 8] = [1, 1, 0, -1, -1, -1, 0, 1];
 const DY: [isize; 8] = [0, 1, 1, 1, 0, -1, -1, -1];
 
-#[derive(Clone, Copy)]
-struct HeapEntry {
-    idx: u32,
-    val: f32,
-}
-
+// Flood always supplies sanitized heights. Sort the float bits first, then
+// the cell index, preserving the original tie break even for signed zero.
 #[inline]
-fn less(a: HeapEntry, b: HeapEntry) -> bool {
-    a.val < b.val || (a.val == b.val && a.idx < b.idx)
-}
-
-fn heap_push(heap: &mut Vec<HeapEntry>, entry: HeapEntry) {
-    heap.push(entry);
-    let mut i = heap.len() - 1;
-    while i > 0 {
-        let p = (i - 1) >> 1;
-        if !less(heap[i], heap[p]) {
-            break;
-        }
-        heap.swap(i, p);
-        i = p;
-    }
-}
-
-fn heap_pop(heap: &mut Vec<HeapEntry>) -> Option<HeapEntry> {
-    if heap.is_empty() {
-        return None;
-    }
-    let top = heap[0];
-    let last = heap.pop().unwrap();
-    if !heap.is_empty() {
-        heap[0] = last;
-        let n = heap.len();
-        let mut i = 0;
-        loop {
-            let l = (i << 1) + 1;
-            if l >= n {
-                break;
-            }
-            let r = l + 1;
-            let best = if r < n && less(heap[r], heap[l]) {
-                r
-            } else {
-                l
-            };
-            if !less(heap[best], heap[i]) {
-                break;
-            }
-            heap.swap(i, best);
-            i = best;
-        }
-    }
-    Some(top)
+fn flood_key(idx: usize, val: f32) -> u64 {
+    let bits = if val == 0.0 { 0 } else { val.to_bits() };
+    let ordered = if bits >> 31 != 0 { !bits } else { bits ^ 0x8000_0000 };
+    ((ordered as u64) << 32) | idx as u64
 }
 
 #[inline]
@@ -84,13 +40,14 @@ fn clamp_f64(v: f64, lo: f64, hi: f64) -> f64 {
 
 #[inline]
 fn wrap_x(x: isize, w: usize) -> usize {
-    let wi = w as isize;
-    let m = x % wi;
-    (if m < 0 { m + wi } else { m }) as usize
+    // All callers use adjacent columns or a radius smaller than w.
+    if x < 0 { (x + w as isize) as usize }
+    else if x as usize >= w { x as usize - w }
+    else { x as usize }
 }
 
 /// 经度环绕、两极钳制的可分离盒滤波（近似高斯挠曲低通滤波）。
-fn box_blur(src: &[f32], tmp: &mut [f32], dst: &mut [f32], w: usize, h: usize, radius: usize, passes: usize) {
+fn box_blur(src: &[f32], tmp: &mut [f32], dst: &mut [f32], sums: &mut [f32], w: usize, h: usize, radius: usize, passes: usize) {
     dst.copy_from_slice(src);
     if radius == 0 || passes == 0 || w == 0 || h == 0 {
         return;
@@ -115,18 +72,27 @@ fn box_blur(src: &[f32], tmp: &mut [f32], dst: &mut [f32], w: usize, h: usize, r
                 tmp[row + x] = sum * inv_x;
             }
         }
-        for x in 0..w {
-            let mut sum = 0.0f32;
-            for dy in -(ry as isize)..=(ry as isize) {
-                let yy = dy.clamp(0, (h - 1) as isize) as usize;
-                sum += tmp[yy * w + x];
+        // Update the same sliding sum in each column, visiting contiguous
+        // rows instead of striding across the full height for every column.
+        sums.fill(0.0);
+        for dy in -(ry as isize)..=(ry as isize) {
+            let row = dy.max(0) as usize * w;
+            for (sum, &value) in sums.iter_mut().zip(&tmp[row..row + w]) {
+                *sum += value;
             }
-            dst[x] = sum * inv_y;
-            for y in 1..h {
-                let rem = (y as isize - 1 - ry as isize).clamp(0, (h - 1) as isize) as usize;
-                let add = (y as isize + ry as isize).clamp(0, (h - 1) as isize) as usize;
-                sum += tmp[add * w + x] - tmp[rem * w + x];
-                dst[y * w + x] = sum * inv_y;
+        }
+        for x in 0..w {
+            dst[x] = sums[x] * inv_y;
+        }
+        for y in 1..h {
+            let rem = (y - 1).saturating_sub(ry) * w;
+            let add = (y + ry).min(h - 1) * w;
+            let prev = &tmp[rem..rem + w];
+            let next = &tmp[add..add + w];
+            let out = &mut dst[y * w..(y + 1) * w];
+            for x in 0..w {
+                sums[x] += next[x] - prev[x];
+                out[x] = sums[x] * inv_y;
             }
         }
     }
@@ -165,7 +131,7 @@ struct GlobalErode {
     blur_tmp: Vec<f32>,
     blur_out: Vec<f32>,
     tmp_elev: Vec<f32>,
-    heap: Vec<HeapEntry>,
+    heap: BinaryHeap<Reverse<u64>>,
 }
 
 impl GlobalErode {
@@ -285,6 +251,9 @@ impl GlobalErode {
         if dt == 0.0 { return; }
         // 径流和输沙以 900 km² 为一个参考格，输出预算转回 m·km²。
         let area_scale = (cell_km_f / 30.0).powi(2);
+        let diagonals: Vec<f64> = self.cos_lat.iter()
+            .map(|&cos| (cell_km_f * cos).hypot(cell_km_f))
+            .collect();
 
         for step in 0..steps {
             self.load_delta.fill(0.0);
@@ -318,7 +287,7 @@ impl GlobalErode {
                             let ny = y as isize + DY[d];
                             if ny < 0 || ny >= h as isize { continue; }
                             if self.out_elev[ny as usize * w + wrap_x(x as isize + DX[d], w)] > 0.0 {
-                                heap_push(&mut self.heap, HeapEntry { idx: i as u32, val: z });
+                                self.heap.push(Reverse(flood_key(i, z)));
                                 break;
                             }
                         }
@@ -342,7 +311,7 @@ impl GlobalErode {
                             if is_local_min {
                                 self.visited[i] = 1;
                                 self.filled[i] = z;
-                                heap_push(&mut self.heap, HeapEntry { idx: i as u32, val: z });
+                                self.heap.push(Reverse(flood_key(i, z)));
                             }
                         }
                     }
@@ -357,17 +326,17 @@ impl GlobalErode {
                 }
                 self.visited[low] = 1;
                 self.filled[low] = self.out_elev[low];
-                heap_push(&mut self.heap, HeapEntry { idx: low as u32, val: self.filled[low] });
+                self.heap.push(Reverse(flood_key(low, self.filled[low])));
             }
-            while let Some(top) = heap_pop(&mut self.heap) {
-                let i = top.idx as usize;
-                self.stack.push(top.idx);
+            while let Some(Reverse(key)) = self.heap.pop() {
+                let i = key as u32 as usize;
+                self.stack.push(i as u32);
                 let y = i / w;
                 let x = i - y * w;
                 let z_cur = self.filled[i];
                 let dx_km = cell_km_f * self.cos_lat[y];
                 let dy_km = cell_km_f;
-                let diag_km = dx_km.hypot(dy_km);
+                let diag_km = diagonals[y];
 
                 for d in 0..8 {
                     let ny = y as isize + DY[d];
@@ -396,7 +365,7 @@ impl GlobalErode {
                         z_cur + 1e-3
                     };
                     self.filled[nb] = f_nb;
-                    heap_push(&mut self.heap, HeapEntry { idx: nb as u32, val: f_nb });
+                    self.heap.push(Reverse(flood_key(nb, f_nb)));
                 }
             }
 
@@ -412,7 +381,6 @@ impl GlobalErode {
                     } else {
                         self.q[i] = 0.0;
                     }
-                    self.sed_flux[i] = 0.0;
                 }
             }
 
@@ -434,8 +402,9 @@ impl GlobalErode {
                 let erod = clamp_f64(self.erodibility[i] as f64, 0.25, 1.85);
                 let veg = clamp_f64(self.veg_protect[i] as f64, 0.25, 1.0);
                 let dist = (self.receiver_dist[i] as f64).max(1.0);
-                self.alpha[i] = (k_base_f * erod * (1.18 - 0.58 * veg) * self.polar_damp[y]
+                let a = (k_base_f * erod * (1.18 - 0.58 * veg) * self.polar_damp[y]
                     * dt * q_eff.powf(m_exp_f) * 30.0 / dist).min(4.0);
+                self.alpha[i] = a / (1.0 + a);
             }
 
             // 5. 当步隐式坡降 (n=1) 与净输沙交替迭代。填洼面只参与建图，随后复用为试算高程。
@@ -465,12 +434,13 @@ impl GlobalErode {
                         let dep = if g_dep_f > 0.0 {
                             (incoming * g_dep_f / (self.q[i] + g_dep_f * area)).min(180.0 * dt)
                         } else { 0.0 };
-                        (dep - a / (1.0 + a) * (drop + dep).max(0.0))
+                        (dep - a * (drop + dep).max(0.0))
                             .max(-650.0 * dt).max(-0.999 * z)
                     };
                     self.filled[i] = (z + dz) as f32;
+                    if !upstream_first { continue; }
                     let outgoing = (incoming - dz * area).max(0.0);
-                    if upstream_first && rec >= 0 { self.sed_flux[rec as usize] += outgoing; }
+                    if rec >= 0 { self.sed_flux[rec as usize] += outgoing; }
                     if commit {
                         self.out_elev[i] = self.filled[i];
                         self.load_delta[i] += dz as f32;
@@ -489,7 +459,7 @@ impl GlobalErode {
             // 6. 子步稳定坡面扩散（4 子步 + CFL 钳制）+ 临界休止角热力滑坡 + 冰川 U 谷侧向展宽
             let sub_steps = 4usize;
             let sub_dt = dt / sub_steps as f64;
-            for _ in 0..sub_steps {
+            for sub in 0..sub_steps {
                 self.tmp_elev.copy_from_slice(&self.out_elev);
                 for y in 0..h {
                     let row = y * w;
@@ -528,7 +498,12 @@ impl GlobalErode {
                                 else { 1.0 / (1.0 + self.cos_lat[y].powi(2)) };
                             let wall = cross_x * (z - zl.min(zr)).max(0.0) * wx_base
                                 + (1.0 - cross_x) * (z - zu.min(zd)).max(0.0) * wy_base;
-                            let channel = (self.q[i].ln_1p() / 4.0).min(1.0);
+                            // Discharge is fixed for all four slope passes. The
+                            // transport coefficient is no longer needed until the next flood.
+                            if sub == 0 {
+                                self.alpha[i] = (self.q[i].ln_1p() / 4.0).min(1.0);
+                            }
+                            let channel = self.alpha[i];
                             ice = (glacial_k_f * gl * damp * sub_dt * (0.35 * wall + 60.0 * channel))
                                 .min(240.0 * sub_dt).min(0.15 * z);
                         }
@@ -567,6 +542,7 @@ impl GlobalErode {
                     &self.load_delta,
                     &mut self.blur_tmp,
                     &mut self.blur_out,
+                    &mut self.tmp_elev[..w],
                     w,
                     h,
                     flex_r,

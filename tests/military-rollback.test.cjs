@@ -7,7 +7,7 @@ globalThis.HumanRules = { multiplier: () => 1 };
 globalThis.HumanAnchors = { travelDays: () => 2 };
 require('../site/engine/core/military.js');
 
-function buildFixture(popGroupsByRegion) {
+function buildFixture(popGroupsByRegion, onDeaths) {
     const R = {
         nR: 5,
         off: [0, 0, 1, 3, 5, 7, 8],
@@ -42,6 +42,7 @@ function buildFixture(popGroupsByRegion) {
     const military = globalThis.Military.create({
         R,
         human,
+        onDeaths,
         species: [{ foodNeed: 1.13 }],
         effectsAt: () => ({}),
         cultureAt: () => null,
@@ -225,4 +226,96 @@ test('non-rollback campaign preserves mutations and deactivates journal for subs
     assert.ok(Object.is(f.military.output().summary.lostProduction, midSummary.lostProduction));
     assert.ok(Object.is(f.military.frontierStrength(3), midStrength3));
     assert.ok(Object.is(f.military.frontierStrength(4), midStrength4));
+});
+
+test('campaign effects retain region order, loss callbacks and links across missing effects and reversed battles', () => {
+    const callbacks = [];
+    const groups = [
+        [],
+        ...[24000, 48000, 160000, 24000, 28000].map((population) => [
+            { population, species: 0, culture: 0, religion: 1 },
+            { population: 600, species: 0, culture: 1, religion: 1 }
+        ])
+    ];
+    const { military, food, owner } = buildFixture(groups, (n, g, cause) => {
+        callbacks.push([g.source, g.unit, cause, n, g.remaining]);
+    });
+    const request = {
+        year: 200,
+        attacker: 0,
+        defender: 1,
+        source: 3,
+        target: 4,
+        edge: 2,
+        stage: 6,
+        defenderStage: 6,
+        cohesion: 0.9,
+        defenderCohesion: 0.5
+    };
+    const failed = military.resolve({ ...request, edge: 1 });
+    assert.equal(failed.reason, 'unreachable');
+    const first = military.resolve(request);
+    assert.equal(first.status, 'won');
+    assert.equal(first.id, 'campaign-1');
+    assert.equal(military.campaignById(first.id), first);
+    assert.equal(military.campaignById('campaign-01'), undefined);
+    assert.equal(military.campaignById('campaign-0'), failed);
+    assert.equal(military.output().effects.length, 1);
+    const firstEffect = military.output().effects[0];
+    assert.equal(firstEffect.campaignId, first.id);
+    assert.equal(firstEffect.consequences.controlChanged, true);
+    assert.deepEqual(firstEffect.regions, [3, 4, 2, 1, 5]);
+    assert.ok(callbacks.length > 0 && callbacks.some((entry) => entry[3] === 0));
+    for (let i = 0; i < callbacks.length; i += 3) {
+        const batch = callbacks.slice(i, i + 3);
+        assert.deepEqual(
+            batch.map((entry) => entry[2]),
+            ['combat', 'disease', 'starvation']
+        );
+        for (const entry of batch.slice(1)) assert.deepEqual(entry.slice(0, 2), batch[0].slice(0, 2));
+        assert.equal(batch[0][4] - batch[1][3], batch[1][4]);
+        assert.equal(batch[1][4] - batch[2][3], batch[2][4]);
+    }
+    const saved = structuredClone(firstEffect.exposure);
+    military.endTick();
+    military.beginTick({ year: 210, food, owner });
+    const second = military.resolve({
+        ...request,
+        year: 210,
+        attacker: 1,
+        defender: 0,
+        source: 4,
+        target: 3
+    });
+    const secondEffect = military.output().effects[1];
+    assert.equal(secondEffect.campaignId, second.id);
+    assert.deepEqual(secondEffect.regions, [4, 3, 5, 2]);
+    assert.deepEqual(firstEffect.exposure, saved);
+    for (const [campaign, effect] of [
+        [first, firstEffect],
+        [second, secondEffect]
+    ]) {
+        const list = [...campaign.forces.attacker.groups, ...campaign.forces.defender.groups];
+        const rows = new Map([
+            [campaign.source, false],
+            [campaign.target, true]
+        ]);
+        for (const g of list) if (!rows.has(g.source)) rows.set(g.source, false);
+        assert.deepEqual(
+            effect.exposure,
+            [...rows].map(([region, combat]) => {
+                const local = list.filter((g) => g.source === region);
+                return {
+                    region,
+                    combat,
+                    mobilized: local.reduce((n, g) => n + g.mobilized, 0),
+                    deaths: local.reduce((n, g) => n + g.deaths.combat + g.deaths.disease + g.deaths.starvation, 0)
+                };
+            })
+        );
+    }
+    const changed = secondEffect.consequences.controlChanged;
+    military.setControl(first, first.defender, 'tributary');
+    assert.equal(firstEffect.consequences.controlChanged, false);
+    assert.equal(secondEffect.consequences.controlChanged, changed);
 });

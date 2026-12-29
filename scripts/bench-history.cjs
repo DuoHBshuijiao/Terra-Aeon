@@ -5,6 +5,8 @@
  *
  * Standalone: node scripts/bench-history.cjs --fixture [--large] [--steps] [--borders] [--campaigns] [--transport] [--profile]
  * --campaigns times Military.resolve without the profiling pass's coast counters.
+ * --kernels times the WASM erosion passes and ruler naming in a fixture.
+ * --audit verifies food, transport and (with --kernels) erosion outputs without sampling.
  * --transport-counts also instruments hot calls. Use separately from clean timings.
  * --noise-counts includes transport counters and measures coastal noise and coordinate reuse.
  * Optional HISTORY_REFERENCE points to a matching --fixture report from another build.
@@ -43,6 +45,8 @@ const BASE_URL = process.env.TERRA_URL || 'http://127.0.0.1:18994/';
 const CDP_PORT = Number(process.env.CDP_PORT || 9233);
 const RUNS = Number(process.env.RUNS || 3);
 const DO_PROFILE = process.argv.includes('--profile');
+const TIMED_KERNELS = process.argv.includes('--kernels');
+const AUDIT = process.argv.includes('--audit');
 const PROFILE_OUT = process.env.PROFILE_OUT || path.join(os.tmpdir(), 'terra-p2.cpuprofile');
 const REPORT_OUT = process.env.REPORT_OUT || path.join(os.tmpdir(), 'terra-p2-report.json');
 const TARGET_WORLD_NAME = process.env.TARGET_WORLD_NAME || '杜拉姆星';
@@ -199,20 +203,28 @@ function matchingDigests(runs) {
     return runs.length > 0 && runs.every((r) => !!r.digestSha256 && r.digestSha256 === runs[0].digestSha256);
 }
 
+function checkAudits(samples) {
+    const audits = samples.map(r => r.profileSummary?.audit).filter(Boolean);
+    if (audits.length < 2) return;
+    const [first] = audits;
+    for (const audit of audits.slice(1)) {
+        if (audit.transport !== first.transport || JSON.stringify(audit.food) !== JSON.stringify(first.food))
+            throw new Error('Food or transport profile digest mismatch');
+        if (JSON.stringify(audit.erosion) !== JSON.stringify(first.erosion))
+            throw new Error('Erosion profile digest mismatch');
+    }
+}
+
 function compareFixtures(baseline, candidate) {
     if (JSON.stringify(baseline.cfg) !== JSON.stringify(candidate.cfg))
         throw new Error('Cannot compare different world configurations');
     if (!baseline.runs?.length || !candidate.runs?.length || !matchingDigests([...baseline.runs, ...candidate.runs]))
         throw new Error('History digest mismatch or missing baseline data');
-    const beforeAudit = baseline.profile?.profileSummary?.audit;
-    const afterAudit = candidate.profile?.profileSummary?.audit;
-    if (beforeAudit && afterAudit && (beforeAudit.transport !== afterAudit.transport ||
-        JSON.stringify(beforeAudit.food) !== JSON.stringify(afterAudit.food)))
-        throw new Error('Food or transport profile digest mismatch');
+    checkAudits([...baseline.runs, baseline.profile, ...candidate.runs, candidate.profile].filter(Boolean));
     const comparison = {};
     const keys = ['simulateHumanHistory', 'societyRun', 'historyCore', 'polity', 'roads', 'msgToReady'];
     const runs = [...baseline.runs, ...candidate.runs];
-    for (const key of ['dejureBuild', 'campaigns']) {
+    for (const key of ['dejureBuild', 'campaigns', 'erosion', 'rulers']) {
         if (!runs.some(r => r.calls?.[key] !== undefined || r.ms[key] !== undefined)) continue;
         const count = runs[0].calls?.[key];
         if (!Number.isInteger(count) || count < 1 || runs.some(r => r.calls?.[key] !== count || !Number.isFinite(r.ms[key])))
@@ -372,6 +384,22 @@ async function runFixture(cdp, run, version) {
     const noise = process.argv.includes('--noise-counts');
     const counters = noise || process.argv.includes('--transport-counts');
     const probes = new Map();
+    if (TIMED_KERNELS) {
+        const key = '/core/terrain-evolve.js';
+        const source = fs.readFileSync(path.join(root, key), 'utf8');
+        const start = 'k.global_erode_run(';
+        const stop = 'const bufOut = k.memory.buffer;';
+        const finish = 'return { outElev, outSediment, outErosionRate, outGlacialErosion, budget };';
+        const boundary = source.indexOf(stop);
+        if ([start, stop].some(anchor => source.split(anchor).length !== 2) ||
+            source.indexOf(start) > boundary || source.slice(boundary).split(finish).length !== 2)
+            throw new Error('Missing or ambiguous WASM erosion timing anchors');
+        const before = source.slice(0, boundary).replace(start, 'const started = performance.now(); ' + start);
+        const after = source.slice(boundary).replace(finish,
+            'self.__p2Erosion?.([outElev, outSediment, outErosionRate, outGlacialErosion, budget]); ' + finish);
+        probes.set(key, before +
+            'self.__p2Stats.ms.erosion += performance.now() - started; self.__p2Stats.calls.erosion++; ' + after);
+    }
     if (counters || process.argv.includes('--transport')) {
         const names = counters ? ['society', 'navigation-overland', 'noise'] : ['society'];
         for (const name of names) {
@@ -432,12 +460,15 @@ async function runFixture(cdp, run, version) {
             !r.calls.campaigns || r.calls.campaigns !== runs[0].calls.campaigns || !r.digest.dejureArchive))
             throw new Error('Inconsistent campaign counts or missing de jure archive');
         if (borders && samples.some(r => !r.calls.borderTurns)) throw new Error('Border phase timing failed');
-        if (probes.size && samples.some(r => r.calls.refineTransport !== 1 || !Number.isFinite(r.ms.refineTransport)))
+        if ((counters || process.argv.includes('--transport')) && samples.some(r => r.calls.refineTransport !== 1 || !Number.isFinite(r.ms.refineTransport)))
             throw new Error('Transport refinement timing failed');
+        if (TIMED_KERNELS && samples.some(r => !r.calls.rulers || !r.calls.erosion || !r.ms.rulers || !r.ms.erosion))
+            throw new Error('Missing ruler or WASM erosion measurement');
         if (counters && samples.some(r => !r.calls.fineSearch || !r.calls.fineEdge || !r.calls.checkSegment || !r.calls.coastWarp2))
             throw new Error('Transport counters missing');
         if (noise && samples.some(r => !r.calls.warpN || !r.calls.coastN || !r.calls.warpSphere || !r.calls.textureSphere))
             throw new Error('Coastal noise counters missing');
+        checkAudits(samples);
         const digestsMatch = matchingDigests(samples);
         const report = { browser: version.Browser, cfg, runs, profile, digestsMatch };
         fs.writeFileSync(REPORT_OUT, JSON.stringify(report, null, 2));
@@ -588,13 +619,18 @@ function profileEconomy(worker) {
             noiseKeys.forEach((key, i) => { calls['soc_' + key] = (calls[key] || 0) - initial[i]; });
         if (calls.checkSegment !== undefined) calls.societyCheck = calls.checkSegment - startCheck;
         if (calls.coastWarp2 !== undefined) calls.societyWarp = calls.coastWarp2 - startWarp;
-        calls.societyClearance = calls.coastSamples - before;
+        if (before !== undefined) calls.societyClearance = calls.coastSamples - before;
         const { roads, seaLanes, riverLanes, settlements } = result.hist;
         transport = hash(new TextEncoder().encode(JSON.stringify([roads, seaLanes, riverLanes, settlements, result.roads],
             (_key, v) => ArrayBuffer.isView(v) ? Array.from(v) : v)));
         return result;
     };
-    worker.__p2Audit = async () => ({ food: await Promise.all(food), transport: await transport });
+    const erosion = [];
+    worker.__p2Erosion = arrays => erosion.push(Promise.all(arrays.map(hash)));
+    worker.__p2Audit = async () => ({
+        food: await Promise.all(food), transport: await transport,
+        ...(erosion.length ? { erosion: await Promise.all(erosion) } : {})
+    });
 }
 
 function profileCampaigns(worker, timingOnly = false) {
@@ -636,6 +672,7 @@ function profileCampaigns(worker, timingOnly = false) {
 }
 
 async function main() {
+    if ((AUDIT || TIMED_KERNELS) && !process.argv.includes('--fixture')) throw new Error('--audit and --kernels require --fixture');
     if (!Number.isSafeInteger(RUNS) || RUNS < 1) throw new Error('RUNS must be a positive integer');
     const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'terra-p2-chrome-'));
     const { proc, version } = await launchBrowser(userDataDir);
@@ -887,6 +924,27 @@ async function main() {
             }
 
             if (!hooked) throw new Error(label + ': Worker hook failed');
+            if (TIMED_KERNELS) {
+                const timers = await cdp.send('Runtime.evaluate', {
+                    expression: `(() => {
+                        const { calls, ms } = self.__p2Stats;
+                        calls.rulers = calls.erosion = ms.rulers = ms.erosion = 0;
+                        const original = self.Anthroponymy.rulers;
+                        self.Anthroponymy.rulers = function (...args) {
+                            const start = performance.now();
+                            const result = original.apply(this, args);
+                            ms.rulers += performance.now() - start;
+                            calls.rulers++;
+                            return result;
+                        };
+                        return true;
+                    })()`, returnByValue: true
+                }, sid);
+                if (!timers.result.value) throw new Error(label + ': kernel timer setup failed');
+            }
+            if (AUDIT && !withProfile) {
+                await cdp.send('Runtime.evaluate', { expression: `(${profileEconomy.toString()})(self)` }, sid);
+            }
             if (!withProfile && process.argv.includes('--campaigns')) {
                 const probe = await cdp.send('Runtime.evaluate', {
                     expression: `(${profileCampaigns.toString()})(self, true)`, returnByValue: true
@@ -939,6 +997,9 @@ async function main() {
                     frame?.functionName === 'resolve' && /\/military\.js(?:\?|$)/.test(frame.url));
                 profileSummary.dejure = summarizeProfile(prof.profile, 40, (frame) =>
                     frame?.functionName === 'build' && /\/history\/dejure\.js(?:\?|$)/.test(frame.url));
+            }
+            if (AUDIT || withProfile) {
+                profileSummary ??= {};
                 const audit = await cdp.send('Runtime.evaluate',
                     { expression: 'self.__p2Audit()', awaitPromise: true, returnByValue: true }, sid);
                 if (!audit.result.value?.transport || !audit.result.value.food.length)
@@ -953,7 +1014,9 @@ async function main() {
                 sid
             );
             const wStats = wStatsRes.result.value;
-            if (withProfile && profileSummary.audit.food.length !== wStats?.calls.foodAllocation)
+            if ((AUDIT || withProfile) && TIMED_KERNELS && profileSummary.audit.erosion?.length !== wStats?.calls.erosion)
+                throw new Error(label + ': missing erosion digest');
+            if ((AUDIT || withProfile) && profileSummary.audit.food.length !== wStats?.calls.foodAllocation)
                 throw new Error(label + ': missing food allocation digest');
             if (!wStats?.hasHistory || wStats.readyInfo?.fromSnapshot || wStats.readyInfo?.fromEarthCache ||
                 wStats.calls.societyRun !== 1 || wStats.calls.historyCore !== 1 || wStats.calls.historyApply !== 1)

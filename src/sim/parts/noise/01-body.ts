@@ -364,11 +364,11 @@
     // bounds the sum by 1.228, leaving margin for round-off.
     const SIMPLEX_LIMIT = 1.25;
     // amp：域扭曲幅度（格）；rough：零线附近格下小岬小湾的强度倍数（湖岸多为低平岸，取小一些，不成“云朵边”）
-    function setCoastWarp(A: any, amp: number, rough: number) { if (A && amp > 0)
+    function setCoastWarp(A: ArrayLike<number>, amp: number, rough: number) { if (A && amp > 0)
         CTX.warpAmp.set(A, amp); if (A && rough > 0)
         CTX.roughOf.set(A, rough); }
     const warpOut = [0, 0];
-    function coastWarp(A: any, W: number, H: number, x: number, y: number, amp: number) {
+    function coastWarp(A: ArrayLike<number>, W: number, H: number, x: number, y: number, amp: number) {
         const P = coastProx(A, W, H), sx0 = x - 0.5, sy0 = Math.min(H - 1.001, Math.max(0, y - 0.5)), sx = coastX(sx0, W), xi = sx | 0, tx = sx - xi, xj = xi + 1 === W ? 0 : xi + 1, yi = sy0 | 0, ty = sy0 - yi, yj = Math.min(H - 1, yi + 1);
         const p = (P[yi * W + xi] * (1 - tx) + P[yi * W + xj] * tx) * (1 - ty) + (P[yj * W + xi] * (1 - tx) + P[yj * W + xj] * tx) * ty;
         const f = 1 - Math.abs(p);
@@ -390,7 +390,7 @@
     function setCoastVersion(v: number) { CTX.coastVersion = v >= 2 ? 2 : 1; }
     function coastVersionOf() { return CTX.coastVersion; }
     const SEA_WARP = 0.7;
-    const sea2 = (A: any) => CTX.coastVersion >= 2 && !CTX.roughOf.has(A) && !CTX.warpAmp.has(A);
+    const sea2 = (A: ArrayLike<number>) => CTX.coastVersion >= 2 && !CTX.roughOf.has(A) && !CTX.warpAmp.has(A);
     // 格内坐标无需浮点取余，但必须保留 +W 时的舍入（含向上舍入到 2W 的边界）。
     function coastX(x: number, W: number): number {
         if (x < 0 || x >= W) return ((x % W) + W) % W;
@@ -478,11 +478,19 @@
             const lo = (x / W) * Math.PI * 2, la = (0.5 - y / H) * Math.PI, c = Math.cos(la), k = W / (2 * Math.PI);
             const px = c * Math.cos(lo) * k, py = c * Math.sin(lo) * k, pz = Math.sin(la) * k;
             if (s2) {
-                const n = coastN(px * 0.9, py * 0.9, pz * 0.9) * 0.44 + coastN(px * 2.3 + 5, py * 2.3, pz * 2.3) * 0.26 + coastN(px * 5.7 - 9, py * 5.7, pz * 5.7) * 0.15
+                const n = coastN(px * 0.9, py * 0.9, pz * 0.9) * 0.44 + coastN(px * 2.3 + 5, py * 2.3, pz * 2.3) * 0.26;
+                if (signOnly) {
+                    // The remaining octaves have weight .30. Even the maximum
+                    // roughness cannot change the sign beyond this interval.
+                    const scale = (.1 + .32 * range) * 1.75 * wgt * (1 - Math.abs(t) / .85);
+                    if (Math.abs(t) > scale * (.30 * SIMPLEX_LIMIT - Math.sign(t) * n) + 1e-9)
+                        return t > 0 ? 1 : inlandLift(A, W, H, -1, xi, xj, yi, yj, tx, ty);
+                }
+                const total = n + coastN(px * 5.7 - 9, py * 5.7, pz * 5.7) * 0.15
                     + coastN(px * 13.3 + 3, py * 13.3, pz * 13.3 - 6) * 0.09 + coastN(px * 31 - 4, py * 31 + 2, pz * 31) * 0.06;
                 const ch = 0.5 + 0.5 * coastN(px * 0.075 + 31, py * 0.075, pz * 0.075 - 17); // 海岸性格：波长约十几格
                 const amp = (0.1 + 0.32 * range) * (0.4 + 1.2 * ch);
-                v = 100 * (t + amp * n * wgt * Math.max(0, 1 - Math.abs(t) / 0.85));
+                v = 100 * (t + amp * total * wgt * Math.max(0, 1 - Math.abs(t) / 0.85));
             }
             else {
                 const n = coastN(px * 0.9, py * 0.9, pz * 0.9) * 0.55 + coastN(px * 2.3 + 5, py * 2.3, pz * 2.3) * 0.3 + coastN(px * 5.7 - 9, py * 5.7, pz * 5.7) * 0.15;
@@ -540,20 +548,32 @@
                 lower(sign * T[left + W], sign * T[i + W], sign * T[j + W], sign * T[right + W]),
                 -lower(-sign * T[left + down], -sign * T[i + down], -sign * T[j + down], -sign * T[right + down])
             );
+            return certify(minT, sign, i, j);
+        }
+
+        // A bilinear field reaches both extrema at corners. Negating the
+        // field turns this minimum into a maximum for range and distance.
+        function minimum(field: Float32Array, i: number, j: number, sign: number,
+            l: number, r: number, t: number, b: number): number {
+            const p0 = field[i] * (1 - l) + field[j] * l, p1 = field[i] * (1 - r) + field[j] * r;
+            const q0 = field[i + W] * (1 - l) + field[j + W] * l, q1 = field[i + W] * (1 - r) + field[j + W] * r;
+            return Math.min(sign * (p0 * (1 - t) + q0 * t), sign * (p1 * (1 - t) + q1 * t),
+                sign * (p0 * (1 - b) + q0 * b), sign * (p1 * (1 - b) + q1 * b));
+        }
+        function certify(minT: number, sign: number, i: number, j: number, l = 0, r = 1, t = 0, b = 1): number {
             if (minT > .85 + 1e-9) return sign;
             if (!(minT > 1e-9)) return 2;
-            const minP = Math.max(0, Math.min(sign * P[i], sign * P[j], sign * P[i + W], sign * P[j + W]));
+            const minP = Math.max(0, minimum(P, i, j, sign, l, r, t, b) - 1e-9);
             const weight = Math.max(0, 1 - minP * 1.4);
             if (weight > 0) {
-                const r = ranges ??= coastRange(A, W, H);
-                const range = Math.max(r[i], r[j], r[i + W], r[j + W]);
+                const range = 1e-9 - minimum(ranges ??= coastRange(A, W, H), i, j, -1, l, r, t, b);
                 const amplitude = v2 ? (.1 + .32 * range) * 1.75 : Math.min(.45, .06 + .2 * range) * rough * weight;
                 if (!(minT > SIMPLEX_LIMIT * amplitude * weight * (1 - minT / .85) + 1e-9)) return 2;
             }
             if (sign < 0) {
                 // A submerged cubic can still be raised above zero by inlandLift.
                 const s = distances ??= coastSD(A, W, H);
-                if (!(Math.max(s[i], s[j], s[i + W], s[j + W]) < 1.6 - 1e-9)) return 2;
+                if (!(-minimum(s, i, j, -1, l, r, t, b) < 1.6 - 1e-9)) return 2;
             }
             return sign;
         }
@@ -561,30 +581,78 @@
             const i = y * W + x;
             return signs[i] || (signs[i] = classify(x, y, i));
         }
-        return (_i: number, x: number, y: number): number => {
-            if (CTX !== context || x < 0 || x >= W || y < 0 || y >= H) return 0;
-            const sx = coastX(x - .5, W), sy = Math.min(H - 1.001, Math.max(0, y - .5));
-            const xi = sx | 0, yi = sy | 0, xj = xi + 1 === W ? 0 : xi + 1;
-            const sign = patch(xi, yi);
-            if (sign === 2) return 0;
-            const tx = sx - xi, ty = sy - yi;
-            const p = (P[yi * W + xi] * (1 - tx) + P[yi * W + xj] * tx) * (1 - ty)
-                + (P[(yi + 1) * W + xi] * (1 - tx) + P[(yi + 1) * W + xj] * tx) * ty;
-            const dy = SIMPLEX_LIMIT * amp * Math.min(1, Math.max(0, 1 - Math.abs(p)) * 1.6);
-            const dx = v2 ? dy / Math.max(.35, Math.cos((.5 - y / H) * Math.PI)) : dy;
-            // Include both sides of patch boundaries despite wrap and round-off.
-            // A custom warp beyond the usual footprint uses the full sampler.
-            if (!(dx <= 3 && dy <= 3)) return 0;
-            const x0 = Math.floor(x - .5 - dx - 1e-7), x1 = Math.floor(x - .5 + dx + 1e-7);
-            const y0 = Math.max(0, Math.min(H - 2, Math.floor(y - .5 - dy - 1e-7)));
-            const y1 = Math.max(0, Math.min(H - 2, Math.floor(y - .5 + dy + 1e-7)));
-            for (let row = y0; row <= y1; row++) {
-                for (let col = x0; col <= x1; col++) {
-                    const cx = col < 0 ? col + W : col >= W ? col - W : col;
-                    if (patch(cx, row) !== sign) return 0;
+
+        // Restricted Catmull-Rom cubic on [l, r]. Its Bezier control values
+        // are the endpoints and the two endpoint tangents scaled by (r-l)/3.
+        // The curve is a convex combination of all four, so their minimum
+        // is a lower bound even when the interpolation overshoots.
+        function lowerPart(a: number, b: number, c: number, d: number, l: number, r: number): number {
+            const p = .5 * (c - a), q = .5 * (2 * a - 5 * b + 4 * c - d), s = .5 * (3 * (b - c) + d - a);
+            const start = b + l * (p + l * (q + l * s)), end = b + r * (p + r * (q + r * s));
+            const h = (r - l) / 3;
+            return Math.min(start, end, start + h * (p + l * (2 * q + 3 * l * s)), end - h * (p + r * (2 * q + 3 * r * s)));
+        }
+        function partial(x: number, y: number, sign: number, l: number, r: number, t: number, b: number): number {
+            const i = y * W + x, j = x + 1 === W ? i - x : i + 1;
+            const left = x ? i - 1 : i + W - 1, right = x === W - 2 ? j - W + 1 : j + 1;
+            const up = y ? -W : 0, down = y + 2 < H ? 2 * W : W;
+            // Negative outer weights require upper bounds on rows 0 and 3.
+            const minT = lowerPart(
+                -lowerPart(-sign * T[left + up], -sign * T[i + up], -sign * T[j + up], -sign * T[right + up], l, r),
+                lowerPart(sign * T[left], sign * T[i], sign * T[j], sign * T[right], l, r),
+                lowerPart(sign * T[left + W], sign * T[i + W], sign * T[j + W], sign * T[right + W], l, r),
+                -lowerPart(-sign * T[left + down], -sign * T[i + down], -sign * T[j + down], -sign * T[right + down], l, r),
+                t, b
+            );
+            return certify(minT, sign, i, j, l, r, t, b);
+        }
+        // One unwarped 1/4 x 1/4 tile never crosses an interpolation seam.
+        // Bound all possible warp offsets using the four bilinear corners
+        // and the smaller endpoint cosine. Expand outwards for round-off.
+        function tile(i: number, x: number, y: number): number {
+            const sign = T[i] > 0 ? 1 : -1;
+            const col = Math.floor(x), row = Math.max(0, Math.min(H - 2, Math.floor(y)));
+            const a = row * W + (col < 0 ? W - 1 : col), b = col < 0 || col === W - 1 ? row * W : a + 1;
+            const u = x - col, v = Math.max(0, Math.min(H - 1.001, y)) - row;
+            const w = Math.max(0, Math.min(H - 1.001, y + .25)) - row;
+            const minP = Math.max(0, minimum(P, a, b, sign, u, u + .25, v, w) - 1e-9);
+            const dy = SIMPLEX_LIMIT * amp * Math.min(1, (1 - minP) * 1.6);
+            const pole = y + .625 < H * .5 ? y + .5 : y + .75;
+            const dx = v2 ? dy / Math.max(.35, Math.cos((.5 - pole / H) * Math.PI)) : dy;
+            if (!(dx <= 3 && dy <= 3)) return 2;
+            const x0 = x - dx - 1e-7, x1 = x + .25 + dx + 1e-7;
+            // surfaceRaw clamps at H-1, the bilinear fields at H-1.001.
+            const y0 = Math.max(0, Math.min(H - 1.001, y - dy - 1e-7));
+            const y1 = Math.max(0, Math.min(H - 1, y + .25 + dy + 1e-7));
+            for (let cy = Math.floor(y0); cy <= y1 && cy < H - 1; cy++) {
+                for (let cx = Math.floor(x0); cx <= x1; cx++) {
+                    const px = cx < 0 ? cx + W : cx >= W ? cx - W : cx;
+                    const whole = patch(px, cy);
+                    if (whole === sign) continue;
+                    if (whole !== 2 || partial(px, cy, sign, Math.max(0, x0 - cx), Math.min(1, x1 - cx),
+                        Math.max(0, y0 - cy), Math.min(1, y1 - cy)) !== sign) return 2;
                 }
             }
             return sign;
+        }
+        // Sixteen two-bit results per physical cell. Keep both caches local
+        // to this field/context. A slot collision only discards old results.
+        const slots = Math.min(W * H, 65536), ids = new Uint32Array(slots), tiles = new Uint32Array(slots);
+        return (_i: number, x: number, y: number): number => {
+            if (CTX !== context || !(x >= 0 && x < W && y >= 0 && y < H)) return 0;
+            const ix = (x * 4) | 0, iy = (y * 4) | 0, i = (iy >> 2) * W + (ix >> 2);
+            const slot = i & 65535, shift = ((iy & 3) << 3) | ((ix & 3) << 1);
+            if (ids[slot] !== i) {
+                ids[slot] = i;
+                tiles[slot] = 0;
+            }
+            let value = (tiles[slot] >>> shift) & 3;
+            if (!value) {
+                const result = tile(i, ix * .25 - .5, iy * .25 - .5);
+                value = result === 2 ? 3 : result === 1 ? 1 : 2;
+                tiles[slot] |= value << shift;
+            }
+            return value === 3 ? 0 : value === 1 ? 1 : -1;
         };
     }
     function coastSurface(A: ArrayLike<number>, W: number, H: number, x: number, y: number, view?: boolean) {
@@ -625,7 +693,7 @@
     }
     // 内陆低地（湖底、填平的海平面以下洼地，高程仅 1–2 m）：不夹值三次插值在两侧高地之间会下冲到 0 以下，
     // 冒出一块块“海水”（湖里的浅色斑、平原上带一圈等高线的小坑）。离真正的海超过 1.6 格的地方不可能是海：按到海格的距离抬回陆面（连续，不留接缝）
-    function inlandLift(A: any, W: number, H: number, v: number, xi: number, xj: number, yi: number, yj: number, tx: number, ty: number) {
+    function inlandLift(A: ArrayLike<number>, W: number, H: number, v: number, xi: number, xj: number, yi: number, yj: number, tx: number, ty: number) {
         const S = coastSD(A, W, H), dg = (S[yi * W + xi] * (1 - tx) + S[yi * W + xj] * tx) * (1 - ty) + (S[yj * W + xi] * (1 - tx) + S[yj * W + xj] * tx) * ty;
         return dg > 1.6 ? Math.max(v, Math.min(0.5, (dg - 1.6) * 10)) : v;
     }

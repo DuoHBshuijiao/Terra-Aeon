@@ -262,6 +262,51 @@ test('coast certificates reuse a low shelf across cells and reject a mixed patch
     assert.equal(probe(8 * W + 16, 16, 8.5), 0);
 });
 
+test('quarter-cell certificates separate low shelf edges from the unresolved shore', () => {
+    const { Noise } = loadCore(['noise-core', 'noise']);
+    Noise.setCoastVersion(2);
+    const W = 64;
+    const H = 32;
+    const field = Float32Array.from({ length: W * H }, (_, i) => (i % W < 32 ? 5 : -5));
+    const probe = Noise.coastClearance.signProbe(field, W, H);
+    for (const [x0, expected] of [
+        [30.5, 1],
+        [33.25, -1]
+    ]) {
+        for (const dx of [0.24999999999, 0, 0.125]) {
+            for (const dy of [0, 0.125, 0.24999999999]) {
+                const x = x0 + dx;
+                const y = 16.25 + dy;
+                const sign = probe(16 * W + Math.floor(x), x, y);
+                assert.equal(sign, expected);
+                assert.equal(sign, Math.sign(Noise.coastClearance(field, W, H, x, y)));
+            }
+        }
+    }
+    // Same physical cells, different quarters. Both require a full sample.
+    assert.equal(probe(16 * W + 30, 30.75, 16.25), 0);
+    assert.equal(probe(16 * W + 33, 33.125, 16.25), 0);
+});
+
+test('a bounded coast cache evicts all quarter-cell signs together when cell ids collide', () => {
+    const { Noise } = loadCore(['noise-core', 'noise']);
+    Noise.setCoastVersion(2);
+    const W = 512;
+    const H = 256;
+    const field = Float32Array.from({ length: W * H }, (_, i) => (i < 65536 ? 100 : -100));
+    const probe = Noise.coastClearance.signProbe(field, W, H);
+    for (const row of [64, 192, 64]) {
+        const i = row * W + 128;
+        for (let j = 0; j < 16; j++) {
+            const x = 128 + (j % 4) * 0.25;
+            const y = row + Math.floor(j / 4) * 0.25;
+            const sign = probe(i, x, y);
+            assert.equal(sign, row === 64 ? 1 : -1);
+            assert.equal(sign, Math.sign(Noise.coastClearance(field, W, H, x, y)));
+        }
+    }
+});
+
 test('patch certificates agree with full samples on uneven shelves and wide polar warps', () => {
     const { Noise, NoiseCore } = loadCore(['noise-core', 'noise']);
     const rng = NoiseCore.mulberry32(51917);

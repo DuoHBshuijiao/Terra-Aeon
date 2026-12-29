@@ -227,7 +227,7 @@
       "colonAny": 5
     },
     "src/sim/parts/noise/01-body.ts": {
-      "colonAny": 29,
+      "colonAny": 25,
       "asAny": 2,
       "arrayAny": 1
     },
@@ -419,7 +419,7 @@
       "colonAny": 47
     },
     "src/society/military.ts": {
-      "colonAny": 94,
+      "colonAny": 92,
       "arrayAny": 4
     },
     "src/society/navigation.ts": {

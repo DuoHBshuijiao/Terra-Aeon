@@ -216,18 +216,47 @@ interface PersonNameEngine {
         for (const word of group.words) hanWords.set(word, group.retain);
         for (const sound of group.sounds) hanSounds.set(sound, group.retain);
     }
+    const soundHeads = new Set([...hanSounds.keys()].map((sound) => sound.split(' ')[0]));
     // 同一候选多次出现只判一次。按名、全名、姓末与名首三种边界检查，避免重试冲淡抑制率。
     function retainCandidate(surname: string, given: string, seed: string, background?: string): boolean {
         const full = surname + given;
         let rate = 100;
         for (const word of [given, full, surname.slice(-1) + given[0]]) {
             if (word.length < 2) continue;
-            const sound = [...word].map((ch) => reading(ch)).join(' ');
-            rate = Math.min(rate, hanWords.get(word) ?? 100, hanSounds.get(sound) ?? 100);
+            rate = Math.min(rate, hanWords.get(word) ?? 100);
+            // 谐音表只收完整音节。首音不在表中时，无需取全词读音。
+            let sound = '';
+            for (const ch of word) {
+                const syllable = reading(ch);
+                if (!syllable || (!sound && !soundHeads.has(syllable))) {
+                    sound = '';
+                    break;
+                }
+                sound = sound ? sound + ' ' + syllable : syllable;
+            }
+            if (sound) rate = Math.min(rate, hanSounds.get(sound) ?? 100);
         }
         if (rate === 100) return true;
         const scale = HAN_NAME_CONSTRAINTS.backgroundScale[background ?? ''] ?? 1;
         return hash(seed + '/retain/' + full) % 10000 < rate * scale * 100;
+    }
+
+    // 只缓存本库有读音的单字姓和内置复姓。手填姓可能借用地名库读音，须随查询重算。
+    // 缓存大小由内置词表限定，不随政权、支系或世界数增长。
+    const verseOrders = verses.map(() => new Map<string, readonly string[]>());
+    function verseOrder(surname: string, first: number): readonly string[] {
+        const cache = verseOrders[first];
+        const prior = cache.get(surname);
+        if (prior) return prior;
+        const last = surname.slice(-1);
+        const order: string[] = [];
+        for (let i = 0; i < verses.length; i++) {
+            for (const ch of verses[(first + i) % verses.length]) {
+                if (!surname.includes(ch) && Number.isFinite(pairCost(last, ch))) order.push(ch);
+            }
+        }
+        if (readings.has(last) && (surname.length === 1 || hanRoots.has(surname))) cache.set(surname, order);
+        return order;
     }
 
     // 同一支系固定谱序。先轮换谱句，再逐字取辈，复姓以末字与名衔接。
@@ -240,11 +269,7 @@ interface PersonNameEngine {
     ): string {
         const shift = hash(lineage + '/' + surname);
         const first = shift % verses.length;
-        const order = verses
-            .slice(first)
-            .concat(verses.slice(0, first))
-            .flat()
-            .filter((ch) => !surname.includes(ch) && Number.isFinite(pairCost(surname.slice(-1), ch)));
+        const order = verseOrder(surname, first);
         const known = anchor ? order.indexOf(anchor) : -1;
         const offset = known >= 0 ? known : (shift >>> 8) % verses[first].length;
         // 配偶或手工姓名可能占用谱字。同胞同方向跳过，父辈反向查找。

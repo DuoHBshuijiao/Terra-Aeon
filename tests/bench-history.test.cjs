@@ -339,3 +339,24 @@ test('fixture comparison requires the same input and history before comparing me
     b.cfg.histV--;
     assert.throws(() => compareFixtures(a, b), /configurations/);
 });
+
+test('kernel fixture compares ruler timing and rejects mismatched erosion outputs even without a CPU profile', () => {
+    const report = (ms) => ({
+        cfg: { seed: 12345 },
+        runs: [{
+            digestSha256: 'abc',
+            ms: { simulateHumanHistory: 20, societyRun: 1, historyCore: 10, polity: 4, roads: 1, msgToReady: 30,
+                erosion: ms, rulers: ms / 2 },
+            calls: { erosion: 2, rulers: 34 },
+            profileSummary: { audit: { food: ['f'], transport: 't', erosion: [['e1'], ['e2']] } }
+        }]
+    });
+    const a = report(8), b = report(6);
+    assert.equal(compareFixtures(a, b).erosion.savedMs, 2);
+    assert.equal(compareFixtures(a, b).rulers.savedMs, 1);
+    b.runs[0].calls.rulers--;
+    assert.throws(() => compareFixtures(a, b), /rulers timing/);
+    b.runs[0].calls.rulers++;
+    b.runs[0].profileSummary.audit.erosion[1][0] = 'mutated';
+    assert.throws(() => compareFixtures(a, b), /Erosion profile digest mismatch/);
+});

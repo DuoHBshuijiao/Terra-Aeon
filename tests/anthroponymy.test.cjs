@@ -339,3 +339,52 @@ test('真实世系接入前后，任期、继位、结局和下一次历史随�
     assert.deepEqual(events(now.rows), events(old.rows));
     assert.ok(now.rows.every((r) => r[5].length === 2 && r[1].endsWith('裴' + r[5])));
 });
+
+test('谱序复用保持换朝、同姓分支和跨版本谐音筛选的逐人结果', () => {
+    // e4d2530 的原始序列。第三支与第一支同姓，现行规则还会筛选“范统”。
+    const accessions = [
+        'found', 'brother', 'cousin', 'son', 'grandson', 'nephew', 'regency',
+        'son', 'son', 'brother', 'grandson', 'abdicated', 'son'
+    ];
+    function sequence(histV) {
+        const q = {
+            id: 17,
+            houses: [
+                [0, '范'],
+                [55, '司马'],
+                [88, '范']
+            ],
+            rulers: accessions.map((why, i) => [i * 11, '旧名', '王', i < 5 ? 0 : i < 8 ? 1 : 2, 0, '名', why])
+        };
+        g.Anthroponymy.rulers(q, () => lib, histV, 14);
+        return q.rulers.map((row) => row[1]).join(' ');
+    }
+    const legacy = '范存靖 范存庚 范存义 范真璟 范远寅 司马履健 司马坦松 司马怀友 范望华 范望龄 范统霆 范绵忠 范祚儒';
+    const current = legacy.replace('范统霆', '范统玳');
+    assert.equal(sequence(9), legacy);
+    assert.equal(sequence(12), current);
+    assert.equal(sequence(9), legacy);
+});
+
+test('借用地名读音的手填姓随当前词库重算谱序', () => {
+    const request = {
+        seed: 'probe',
+        surname: '龘',
+        lineage: 'line',
+        background: 'court',
+        anchor: '景',
+        histV: 12,
+        generation: 0
+    };
+    const prior = g.HanToponymy;
+    try {
+        g.HanToponymy = undefined;
+        assert.equal(draw(request).given, '景椿');
+        g.HanToponymy = { reading: () => 'jing3' };
+        assert.equal(draw(request).given, '才椿');
+        g.HanToponymy.reading = () => 'cheng2';
+        assert.equal(draw(request).given, '景椿');
+    } finally {
+        g.HanToponymy = prior;
+    }
+});

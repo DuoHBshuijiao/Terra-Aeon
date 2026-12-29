@@ -99,15 +99,24 @@ interface OverlandRouteOptions {
         // Lazily create the two bounded sign grids within one generation only.
         function detail(field: ArrayLike<number>, i: number, x: number, y: number): number {
             if (active && active === generation && active.version === G.Noise.coastVersionOf()) {
-                const key = field === elev ? 'signs' : 'lakeSigns';
-                if (active[key] === undefined)
-                    active[key] = G.Noise.coastClearance.signProbe?.(field, W, H) ?? null;
-                const sign = active[key]?.(i, x, y);
+                const sea = field === elev;
+                let probe = sea ? active.signs : active.lakeSigns;
+                if (probe === undefined) {
+                    probe = G.Noise.coastClearance.signProbe?.(field, W, H) ?? null;
+                    if (sea) active.signs = probe;
+                    else active.lakeSigns = probe;
+                }
+                const sign = probe?.(i, x, y);
                 if (sign) return sign;
             }
             return G.Noise.coastClearance(field, W, H, x, y, true);
         }
-        const wrap = (x: number) => ((x % W) + W) % W;
+        const wrap = (x: number) => {
+            // Keep the original +W rounding, even when it rounds up to 2W.
+            if (x < 0 || x >= W) return ((x % W) + W) % W;
+            const shifted = x + W;
+            return shifted === 2 * W ? 0 : shifted - W;
+        };
         const index = (x: number, y: number) => Math.floor(y) * W + (x >= 0 && x < W ? Math.floor(x) : wrap(Math.floor(x)));
         const physical = (i: number) => lake[i] ? 2 : elev[i] > 0 ? (landAllowed && !landAllowed(i) ? 3 : 0) : 1;
         const uniform = new Uint8Array(W * H);
