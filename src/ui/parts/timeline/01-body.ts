@@ -319,13 +319,13 @@ declare const G: any;
                     tlApp.map.flyTo(H.cx[k], H.cy[k], Math.max(1.6, Math.min(tlApp.map.zoomRel(), 2.5)));
             }
         });
-        dc.addEventListener('toggle', (e: any) => onFoldToggle(e), true);
+        dc.addEventListener('toggle', onFoldToggle, true);
         const rlc = document.createElement('section');
         rlc.className = 'card tl-city tl-prov tl-dj tl-rel';
         rlc.id = 'tlRel';
         rlc.hidden = true;
         document.body.appendChild(rlc);
-        rlc.addEventListener('toggle', (e: any) => onFoldToggle(e), true);
+        rlc.addEventListener('toggle', onFoldToggle, true);
         rlc.addEventListener('click', (e: any) => {
             const b = e.target.closest('[data-plife],[data-act],[data-focus],[data-rel],[data-year]');
             if (!b || !relCard || !H)
@@ -459,9 +459,9 @@ declare const G: any;
             if (e.target.closest('[data-legmin]')) {
             legMin = !tlDollar('tlLegend').classList.contains('min');
             try {
-                localStorage.setItem('terrain-tlleg-min', legMin ? '1' : '0');
+                (window.PlanetPreferences ?? localStorage).setItem('terrain-tlleg-min', legMin ? '1' : '0');
             }
-            catch (er: any) { /* */ }
+            catch { /* */ }
             renderLegendTl();
             return;
         } if (e.target.closest('[data-legmore]')) {

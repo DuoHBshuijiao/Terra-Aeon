@@ -1285,12 +1285,12 @@
     let feedSig = '', feedAllOpen = false, faLock = false, legMore = false;
     let recentSpan = 25, detailSpan = 25, allPeriods = false, feedPage = 0;
     let feedReturn: HTMLElement | null = null;
-    let legMin: any;
+    let legMin: boolean | undefined;
     try {
-        const choice = localStorage.getItem('terrain-tlleg-min');
+        const choice = (window.PlanetPreferences ?? localStorage).getItem('terrain-tlleg-min');
         if (choice != null) legMin = choice === '1';
     }
-    catch (e: any) { /* */ }
+    catch { /* */ }
     // 单国视角：近事只看本国（及同一国统）牵涉的事
     const feedFocusOk = (e: any) => focusP < 0 || e.paths?.some((t: any)=>t.country===focusP) || diplomacy.concerns(e, focusP) || [e.p, e.q].some((x: any) => x !== undefined && x >= 0 && focusLin && focusLin.has(x)) || (e.r && ownerAt(e.r, e.time) >= 0 && inFocus(ownerAt(e.r, e.time), e.time));
     const EV_CAT: any = (() => {

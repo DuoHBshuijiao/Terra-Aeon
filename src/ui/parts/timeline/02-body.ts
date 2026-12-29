@@ -758,24 +758,25 @@
         return true;
     }
     // ---------- 右栏折叠：二级标题可开可合，开合状态跨卡片记住 ----------
-    const foldOpen = (() => { try {
-        return new Set(JSON.parse(localStorage.getItem('tl-fold-open') || '[]'));
+    const foldOpen = ((): Set<string> => { try {
+        const saved: unknown = JSON.parse((window.PlanetPreferences ?? localStorage).getItem('tl-fold-open') || '[]');
+        return new Set(Array.isArray(saved) ? saved.filter((key): key is string => typeof key === 'string') : []);
     }
-    catch (e: any) {
+    catch {
         return new Set();
     } })();
     const saveFold = () => { try {
-        localStorage.setItem('tl-fold-open', JSON.stringify([...foldOpen]));
+        (window.PlanetPreferences ?? localStorage).setItem('tl-fold-open', JSON.stringify([...foldOpen]));
     }
-    catch (e: any) { } };
-    const onFoldToggle = (e: any) => {
+    catch { } };
+    const onFoldToggle = (e: Event): void => {
         const d = e.target;
-        if (!d || !d.dataset || !d.dataset.fold)
+        if (!(d instanceof HTMLDetailsElement) || !d.dataset['fold'])
             return;
         if (d.open)
-            foldOpen.add(d.dataset.fold);
+            foldOpen.add(d.dataset['fold']);
         else
-            foldOpen.delete(d.dataset.fold);
+            foldOpen.delete(d.dataset['fold']);
         saveFold();
         if (d.open && d.classList.contains('tf-grp') && d.querySelector('#tlMilitary, #tlHumanPop'))
             renderFocusLive();

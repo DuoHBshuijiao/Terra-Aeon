@@ -9,23 +9,23 @@
     var hide = false;
     function homeOn() { var h = document.getElementById('home'); return !!h && !h.hidden; }
     function apply() { var on = homeOn(); document.body.classList.toggle('home-on', on); document.body.classList.toggle('left-hide', hide && !on); }
-    function set(h: any) {
+    function set(h: boolean): void {
         hide = h;
         apply();
         btn.title = h ? '展开左侧栏（\\）' : '收起左侧栏，地图铺满（\\）';
         btn.setAttribute('aria-label', btn.title);
         try {
-            localStorage.setItem(KEY, h ? '1' : '0');
+            (window.PlanetPreferences ?? localStorage).setItem(KEY, h ? '1' : '0');
         }
-        catch (e: any) { /* */ }
+        catch { /* */ }
         window.dispatchEvent(new Event('resize'));
     }
     btn.addEventListener('click', function () { set(!hide); });
     addEventListener('keydown', function (e) {
         if (e.key !== '\\' || e.ctrlKey || e.metaKey || e.altKey)
             return;
-        var t: any = e.target;
-        if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)))
+        const t = e.target;
+        if (t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)))
             return;
         btn.click();
     });
@@ -36,9 +36,9 @@
         document.body.appendChild(btn);
         var saved = false;
         try {
-            saved = localStorage.getItem(KEY) === '1';
+            saved = (window.PlanetPreferences ?? localStorage).getItem(KEY) === '1';
         }
-        catch (e: any) { /* */ }
+        catch { /* */ }
         set(saved);
         var h = document.getElementById('home');
         if (h) {
@@ -56,15 +56,15 @@
     'use strict';
     var KEY = 'terrain-top-min';
     function nameNow() { var w = document.getElementById('worldName'); var t = w && w.textContent.trim(); return t && t !== '尚未推演' ? t : '搜索'; }
-    function set(m: any) {
+    function set(m: boolean): void {
         document.body.classList.toggle('top-min', m);
         var n = document.getElementById('topExpandName');
         if (n)
             n.textContent = nameNow();
         try {
-            localStorage.setItem(KEY, m ? '1' : '0');
+            (window.PlanetPreferences ?? localStorage).setItem(KEY, m ? '1' : '0');
         }
-        catch (e: any) { /* */ }
+        catch { /* */ }
     }
     function init() {
         var mi = document.getElementById('topMin'), ex = document.getElementById('topExpand');
@@ -80,9 +80,9 @@
                 n.textContent = nameNow(); }).observe(w, { childList: true, characterData: true, subtree: true });
         var saved = false;
         try {
-            saved = localStorage.getItem(KEY) === '1';
+            saved = (window.PlanetPreferences ?? localStorage).getItem(KEY) === '1';
         }
-        catch (e: any) { /* */ }
+        catch { /* */ }
         set(saved);
     }
     if (document.readyState === 'loading')

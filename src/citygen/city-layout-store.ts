@@ -65,12 +65,12 @@ interface Window {
                 || !Number.isFinite(annotation.anchor?.row) || !Number.isFinite(annotation.anchor?.column))
                 throw new Error('已保存城市标签损坏，原记录已保留');
         for (const key of ['blocks', 'streets', 'buildings', 'towers', 'plazas', 'landmarks', 'countryside', 'farmland', 'gates', 'barbicans', 'moats', 'hamlets'])
-            if (plan[key].some((item: any) => !item || typeof item !== 'object'))
+            if (plan[key].some((item: unknown) => !item || typeof item !== 'object'))
                 throw new Error('已保存城市几何损坏，原记录已保留');
         checkGeometry(plan);
         return record;
     }
-    function create({ worldId, gridDigest }: any): any {
+    function create({ worldId, gridDigest }: { worldId: string; gridDigest: string }) {
         if (!nonempty(worldId) || !nonempty(gridDigest))
             throw new TypeError('城市保存需要稳定的世界身份');
         let opening: Promise<IDBDatabase> | null = null;
@@ -101,7 +101,22 @@ interface Window {
             return opening;
         }
         const key = (cityId: string): string => JSON.stringify([worldId, cityId]);
+        const desktop = typeof document !== 'undefined' && !!document.querySelector?.('meta[name="planet-storage"][content="desktop"]');
+        const headers: HeadersInit = desktop && window.PlanetPreferenceSeed?.storageID
+            ? { 'X-Planet-Storage': window.PlanetPreferenceSeed.storageID } : {};
+        const endpoint = (cityId: string): string => '/__planet_data__/kv/city-layouts/' + encodeURIComponent(key(cityId));
+        async function readDesktop(cityId: string): Promise<{ revision?: number } | null> {
+            const response = await fetch(endpoint(cityId), { headers, cache: 'no-store' });
+            if (response.status === 404) return null;
+            if (!response.ok) throw new Error('无法从数据目录读取城市布局');
+            const rec: unknown = await response.json();
+            if (rec && typeof rec === 'object' && 'worldId' in rec && rec.worldId === worldId &&
+                'cityId' in rec && rec.cityId === cityId && 'gridDigest' in rec && typeof rec.gridDigest === 'string' &&
+                rec.gridDigest !== gridDigest) return null;
+            return validate(rec, { worldId, cityId, gridDigest });
+        }
         async function read(cityId: string): Promise<unknown> {
+            if (desktop) return readDesktop(cityId);
             const db = await database();
             return new Promise((resolve, reject) => {
                 const transaction = db.transaction('layouts', 'readonly'), request = transaction.objectStore('layouts').get(key(cityId));
@@ -126,6 +141,19 @@ interface Window {
         }
         async function write(record: any, { expectedRevision = null, signal, isCurrent = () => true }: any = {}): Promise<any> {
             validate(record, { worldId, gridDigest });
+            if (desktop) {
+                const id: string = record.cityId;
+                return navigator.locks.request('planet-city-' + key(id), async () => {
+                    if (signal?.aborted || !isCurrent()) throw aborted();
+                    const prev = await readDesktop(id);
+                    if (signal?.aborted || !isCurrent()) throw aborted();
+                    if ((prev?.revision ?? null) !== expectedRevision) throw new Error('城市布局已被另一操作更新，请重新打开后再保存');
+                    const saved = { ...record, revision: (prev?.revision ?? 0) + 1 };
+                    const res = await fetch(endpoint(id), { headers, method: 'PUT', body: JSON.stringify(saved), signal });
+                    if (!res.ok) throw new Error('无法保存城市布局，请检查数据盘');
+                    return saved;
+                });
+            }
             const db = await database();
             if (signal?.aborted || !isCurrent())
                 throw aborted();
@@ -164,6 +192,11 @@ interface Window {
             });
         }
         async function remove(cityId: string): Promise<boolean> {
+            if (desktop) return navigator.locks.request('planet-city-' + key(cityId), async () => {
+                const res = await fetch(endpoint(cityId), { headers, method: 'DELETE' });
+                if (!res.ok) throw new Error('城市布局删除失败');
+                return true;
+            });
             const db = await database();
             return new Promise((resolve, reject) => {
                 const transaction = db.transaction('layouts', 'readwrite');

@@ -31,7 +31,17 @@
         { id: 'check', t: '检查并确认', d: '查漏补缺，一键补全', layer: null },
         { id: 'history', t: '生成历史', d: '根据当前世界重新推演历史', layer: null }
     ];
-    const TOOLS: any = {
+    type StudioTool = [key: string, title: string, path: string];
+    interface StudioTools {
+        [step: string]: StudioTool[] | undefined;
+        outline: StudioTool[];
+        terrain: StudioTool[];
+        water: StudioTool[];
+        label: StudioTool[];
+        roads: StudioTool[];
+        province?: StudioTool[];
+    }
+    const TOOLS: StudioTools = {
         outline: [['land', '画陆地', 'M4 17c3-1 4-6 8-6s5 4 8 3'], ['sea', '画海洋', 'M3 14c2-2 4 2 6 0s4 2 6 0 4 2 6 0'], ['lassoLand', '圈出陆地', 'M6 7c4-4 12-3 13 2s-5 8-9 7-7-6-4-9z'], ['lassoSea', '圈出海洋', 'M6 7c4-4 12-3 13 2s-5 8-9 7-7-6-4-9zM9 12h6'], ['eraseT', '橡皮擦', 'M5 15l8-8 6 6-5 5H8z'], ['pan', '移动视图', 'M12 3v18M3 12h18']],
         terrain: [['raise', '抬高', 'M12 5v14M6 11l6-6 6 6'], ['lower', '降低', 'M12 5v14M6 13l6 6 6-6'], ['smooth', '平滑', 'M3 12c3-3 6 3 9 0s6 3 9 0'], ['mountain', '山脉', 'M3 19l6-10 4 6 3-4 5 8z'], ['hills', '丘陵', 'M2 18c2-7 5-8 8-2 3-8 8-7 12 2z'], ['peak', '孤峰', 'M3 19L12 5l9 14z'], ['valley', '山谷', 'M3 6l5 10 4-6 4 6 5-10'], ['plateau', '高原', 'M3 18l4-7h10l4 7z'], ['plain', '平原', 'M3 15h18M3 11h18'], ['basin', '盆地', 'M3 8c2 9 16 9 18 0'], ['eraseT', '橡皮擦', 'M5 15l8-8 6 6-5 5H8z'], ['pan', '移动视图', 'M12 3v18M3 12h18']],
         water: [['lake', '画湖泊', 'M5 13c0-4 4-6 7-6s7 2 7 6-4 5-7 5-7-1-7-5z'], ['riverDraw', '画河流', 'M4 4c4 1 3 6 7 7s3 6 9 9M17 20h3v-3'], ['riverEdit', '编辑河流', 'M4 18c3-1 4-6 8-7s5-5 8-6M7 15.5a1.6 1.6 0 1 0 0 .1M16 8a1.6 1.6 0 1 0 0 .1'], ['riverCut', '截断河流', 'M4 6c4 1 4 4 8 5s4 4 8 5M9 15l6-6M9 9l6 6'], ['riverErase', '删除手绘河', 'M4 6c4 1 4 4 8 5s4 4 8 5M5 19l14-14'], ['land', '填湖为陆', 'M4 17c3-1 4-6 8-6s5 4 8 3'], ['smooth', '平滑湖岸', 'M3 12c3-3 6 3 9 0s6 3 9 0'], ['eraseT', '橡皮擦', 'M5 15l8-8 6 6-5 5H8z'], ['pan', '移动视图', 'M12 3v18M3 12h18']],
@@ -43,13 +53,14 @@
         ['placeSeat', '设治所', 'M12 21s-6-6-6-11a6 6 0 0 1 12 0c0 5-6 11-6 11zM12 8v4M10 10h4'],
         ['placeCity', '放置城市', 'M12 21s-6-6-6-11a6 6 0 0 1 12 0c0 5-6 11-6 11z'],
         ['citySelect', '编辑城市', 'M4 20V10l5-3v13M9 20V5l6-2v17M15 20v-9l5 2v7'],
-        TOOLS.label.at(-1)
+        TOOLS.label.at(-1)!
     ];
     const toolsOf = (step: string) => step === 'country' || step === 'people' ? TOOLS.label.filter((t: string[]) => (t[0] !== 'origin' || step === 'people') && (!['annex', 'annexProvince'].includes(t[0]) || step === 'country')) : TOOLS[step] || [];
     const needsSelection = (key: string) => ['paint', 'lasso', 'fill', 'erase', 'annex', 'annexProvince', 'origin', 'placeSeat'].includes(key);
     const BRUSH_HELP: Record<string, string> = { land: '在海上画出陆地；大小调到 1 以下是细笔，直接画在地图原分辨率上，适合勾海岸、半岛和小岛', sea: '把陆地淹成海；大小调到 1 以下是细笔，可以刻出海峡、峡湾和细小水道', raise: '沿原有地势逐笔抬高', lower: '沿原有地势逐笔降低', smooth: '抹平局部高差', mountain: '沿笔迹塑造有峰峦和支脉的山地', hills: '绘制起伏柔和的丘陵', peak: '绘制独立山峰与周边坡地', valley: '沿笔迹切出山谷', plateau: '平顶陡边的高地', plain: '压平为低平原', basin: '四周高、中间低的内陆盆地', lake: '内陆积水成湖；连到外海就成了海湾' };
     const BRUSH_TOOLS = ['land', 'sea', 'raise', 'lower', 'smooth', 'mountain', 'hills', 'peak', 'valley', 'plateau', 'plain', 'basin', 'lake', 'eraseT', 'paint', 'erase'];
-    // ---------- 存储：草稿（底稿二进制，gzip）在 IndexedDB，目录在 localStorage ----------
+    // Desktop drafts use the same content-addressed blobs and indexes as migrated saves.
+    const draftRepo = (): WorldRepositoryApi | null => G.WorldRepository?.desktop ? G.WorldRepository : null;
     const LIST_KEY = 'planet-creation-list-v1';
     const openDB = () => G.WorldStore.openDb('planet-creation-1', 1, 'drafts');
     const tx = (mode: IDBTransactionMode, fn: (store: IDBObjectStore) => IDBRequest | undefined) => openDB().then((db: IDBDatabase) => new Promise((res, rej) => { const t = db.transaction('drafts', mode), q = fn(t.objectStore('drafts')); t.oncomplete = () => res(q && q.result); t.onerror = t.onabort = () => rej(t.error || new Error('草稿读写失败')); }));
@@ -57,7 +68,7 @@
         return bytes; const s = new Blob([bytes]).stream().pipeThrough(new CompressionStream('gzip')); return new Uint8Array(await new Response(s).arrayBuffer()); }
     function gzipDraft(doc: { [key: string]: unknown }): Promise<{ bytes: Uint8Array<ArrayBuffer>; land: number }> {
         return new Promise((resolve, reject) => {
-            const worker = new Worker('app/creation-save-worker.js?build=1711r91');
+            const worker = new Worker('app/creation-save-worker.js?build=1711r144');
             const done = <T>(fn: (v: T) => void, value: T) => { worker.terminate(); fn(value); };
             worker.onmessage = e => e.data?.error ? done(reject, new Error(e.data.error)) : done(resolve, { bytes: new Uint8Array(e.data.bytes), land: e.data.land });
             worker.onerror = e => done(reject, new Error(e.message || '草稿压缩失败'));
@@ -77,25 +88,46 @@
     async function gunzip(bytes: Uint8Array<ArrayBuffer>): Promise<Uint8Array<ArrayBuffer>> { if (bytes[0] !== 0x1f || bytes[1] !== 0x8b)
         return bytes; const s = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip')); return new Uint8Array(await new Response(s).arrayBuffer()); }
     const listDrafts = () => { try {
-        const a = JSON.parse(localStorage.getItem(LIST_KEY) || '[]');
+        const repo = draftRepo();
+        const a = JSON.parse((repo ? repo.draftMeta(LIST_KEY) : localStorage.getItem(LIST_KEY)) || '[]');
         return Array.isArray(a) ? a : [];
     }
     catch (e) {
         return [];
     } };
-    const storeList = (a: unknown) => localStorage.setItem(LIST_KEY, JSON.stringify(a));
+    async function storeList(a: unknown): Promise<void> {
+        const repo = draftRepo();
+        if (repo) await repo.setDraftMeta(LIST_KEY, JSON.stringify(a));
+        else localStorage.setItem(LIST_KEY, JSON.stringify(a));
+    }
     async function saveDraft(doc: { id: string; name: string; W: number; countries: unknown[]; cities: unknown[]; [key: string]: unknown }, thumb: string | null | undefined) {
         const id = doc.id, name = doc.name, W = doc.W;
         const countries = doc.countries.length, cities = doc.cities.length;
         const { bytes, land } = await gzipDraft(doc);
-        await tx('readwrite', (s: IDBObjectStore) => s.put(new Blob([bytes], { type: 'application/octet-stream' }), id));
+        const blob = new Blob([bytes], { type: 'application/octet-stream' });
+        const repo = draftRepo();
+        if (repo) {
+            const hash = await G.WorldAssets.digest(blob);
+            if (!await repo.nativePutBlob(hash, blob) || !await repo.nativePutKV('drafts', id, JSON.stringify({ id, hash })))
+                throw new Error('无法保存底稿，请检查数据目录');
+        } else await tx('readwrite', (s: IDBObjectStore) => s.put(blob, id));
         const list = listDrafts().filter(d => d.id !== id);
         list.unshift({ id, name, updated: Date.now(), W, thumb: thumb || '', summary: `${countries} 国 · ${cities} 城 · 陆地 ${(land * 100).toFixed(0)}%` });
-        storeList(list);
+        await storeList(list);
         return bytes.length;
     }
     async function loadDraft(id: string) {
-        const blob = await tx('readonly', (s: IDBObjectStore) => s.get(id));
+        const repo = draftRepo();
+        let blob: unknown;
+        if (repo) {
+            const raw = await repo.nativeGetKV('drafts', id);
+            if (!raw) return null;
+            const value: unknown = JSON.parse(raw);
+            if (!value || typeof value !== 'object' || !('hash' in value) || typeof value.hash !== 'string')
+                throw new Error('底稿索引损坏');
+            blob = await repo.nativeGetBlob(value.hash);
+            if (!(blob instanceof Blob) || await G.WorldAssets.digest(blob) !== value.hash) throw new Error('底稿文件缺失或损坏');
+        } else blob = await tx('readonly', (s: IDBObjectStore) => s.get(id));
         if (blob === undefined)
             return null;
         if (!(blob instanceof Blob))
@@ -104,14 +136,17 @@
     }
     async function deleteDraft(id: IDBValidKey) {
         const list = listDrafts(), entry = list.find(d => d.id === id);
-        storeList(list.filter(d => d.id !== id));
+        await storeList(list.filter(d => d.id !== id));
         try {
-            await tx('readwrite', (s: IDBObjectStore) => s.delete(id));
+            const repo = draftRepo();
+            if (repo) {
+                if (!await repo.nativeDeleteKV('drafts', String(id))) throw new Error('无法删除底稿');
+            } else await tx('readwrite', (s: IDBObjectStore) => s.delete(id));
         }
         catch (err) {
             const current = listDrafts();
             if (entry && !current.some(d => d.id === id))
-                storeList([...current, entry].sort((a, b) => b.updated - a.updated));
+                await storeList([...current, entry].sort((a, b) => b.updated - a.updated));
             throw err;
         }
     }
@@ -127,12 +162,12 @@
     // ---------- 状态 ----------
     let S: any = null, app: any = null, on = false, ui: any = null, openSequence = 0;
     const brushDefaults = { outline: { size: 10, strength: 0.5, jitter: 0.6, algorithm: 0.6 }, terrain: { size: 6, strength: 0.45, jitter: 0.55, algorithm: 0.6, protectCoast: true }, water: { size: 4, strength: 0.4, jitter: 0.4 }, label: { size: 6, strength: 1, jitter: 0.2 } };
-    function freshState(doc: any) {
+    function freshState(doc: { W: number; baseState?: unknown }) {
         const cfg = G.Config.toCfg(doc.baseState || G.Config.defaults());
         const land = +(100 * cfg.land).toFixed(1);
         return { doc, step: 'outline', sub: 'culture', tool: 'land', sel: { country: null, province: null, culture: null, language: null, religion: null }, city: null, road: null, roadNode: null,
             brushes: JSON.parse(JSON.stringify(brushDefaults)), palClosed: (() => { try {
-                const v = localStorage.getItem('ed-pal-closed');
+                const v = (window.PlanetPreferences ?? localStorage).getItem('ed-pal-closed');
                 if (v != null)
                     return v === '1';
             }
@@ -145,7 +180,21 @@
     const brushKey = () => GEO_STEPS.includes(S.step) ? S.step : 'label';
     const brush = () => S.brushes[brushKey()];
     // 无精确海陆图层与全零图层等价（旧底稿可能没有此字段）。
-    function terrainDiffers(d: any, terrain: ArrayLike<number> | null | undefined, baseline: any, tolerance = 0) {
+    type TerrainSourceStudio = {
+        rivers?: readonly unknown[];
+        generatedLakes?: ArrayLike<number> | null;
+        generatedElevation?: ArrayLike<number> | null;
+        preciseOutline?: ArrayLike<number> | null;
+        preciseHeight?: ArrayLike<number> | null;
+        preciseOrigin?: ArrayLike<number> | null;
+        fineOutline?: ArrayLike<number> | null;
+    };
+    function terrainDiffers(
+        d: TerrainSourceStudio & { terrain: Float32Array },
+        terrain: ArrayLike<number> | null | undefined,
+        baseline: TerrainSourceStudio | null | undefined,
+        tolerance = 0
+    ): boolean {
         if (baseline && riverKey(d) !== riverKey(baseline))
             return true;
         if (d.generatedLakes !== baseline?.generatedLakes && (d.generatedLakes || baseline?.generatedLakes))
@@ -176,7 +225,7 @@
         { id: 'country', t: '国家', d: '国家疆域图：染色、圈地、吞并', icon: STEP_ICON.country },
         { id: 'province', t: '省份', d: '省份疆域图：在国家内部划分省份', icon: STEP_ICON.province },
         { id: 'roads', t: '道路', d: '编辑陆路、航线及等级', icon: STEP_ICON.roads },
-        { sep: true },
+        { sep: true as const },
         { id: 'check', t: '检查', d: '查漏补缺，一键补全', icon: STEP_ICON.check },
         { id: 'history', t: '历史', d: '按改好的地图重新推演历史', icon: STEP_ICON.history }
     ];
@@ -312,7 +361,7 @@
         if (st.blankSurface?.rev === rev)
             return st.blankSurface.job;
         const entry: { rev: number; job?: Promise<unknown>; raster?: unknown } = st.blankSurface = { rev };
-        entry.job = terrainRequest(st, false, 'creationLakePreview').then((result: any) => {
+        entry.job = terrainRequest(st, false, 'creationLakePreview').then((result: { raster: unknown }) => {
             entry.raster = result.raster;
             return result;
         }, (error: unknown) => {
@@ -372,10 +421,12 @@
     }
     // Keep the last classified water bodies visible while the next stroke is in
     // flight. Reclaimed cells immediately follow the current physical terrain.
-    function stillLake(full: any, i: number, z: number) {
+    function stillLake(full: { lakes?: ArrayLike<number>; full: ArrayLike<number>; display?: ArrayLike<number> } | null | undefined, i: number, z: number): boolean {
         return z <= 0 || !!(full?.lakes?.[i] && full.full[i] > 0 && G.TerrainImport.retainsLake(full.full[i], z, true, full.display?.[i] ?? full.full[i]));
     }
-    function lakeSampler(water: any, W: number, H: number, raw: (x: number, y: number) => number) {
+    function lakeSampler(water: {
+        lake: ArrayLike<number>; depth: ArrayLike<number>; lakeNear?: ArrayLike<number>; lakeLv?: ArrayLike<number>
+    } | null | undefined, W: number, H: number, raw: (x: number, y: number) => number) {
         const live = S.liveLakeCells, original = terrainBase();
         if (!water && !live && !original?.lakes)
             return null;
@@ -547,7 +598,7 @@
             return [(left + minX - guard - 5) / 2, (top + minY - 5) / 2, (left + maxX - guard + 6) / 2, (top + maxY + 6) / 2];
         return undefined;
     }
-    function waterShapeMayChange(st: any) {
+    function waterShapeMayChange(st: { lakePreviewRev?: number; doc: { terrainRev: number }; stroke?: { kind: string; lockCoast?: boolean } | null }): boolean {
         return st.lakePreviewRev !== st.doc.terrainRev || st.stroke?.kind === 'terrain' && !st.stroke.lockCoast;
     }
     async function rebuildTerrainRevision(st: any) {
@@ -635,8 +686,8 @@
             renderAll();
             app.map?.refreshRaster?.();
         }
-        catch (error: any) {
-            toast('更新地形失败：' + error.message);
+        catch (error: unknown) {
+            toast('更新地形失败：' + (error instanceof Error ? error.message : String(error)));
         }
         finally {
             if (on && S === st)
@@ -648,7 +699,7 @@
     function buildStudio() {
         if (ui)
             return;
-        const stage = $('stage'), mk = (tag: any, id: any, cls: any, html?: any) => { const el = document.createElement(tag); if (id)
+        const stage = $('stage'), mk = (tag: string, id: string, cls: string, html?: string) => { const el = document.createElement(tag); if (id)
             el.id = id; if (cls)
             el.className = cls; if (html)
             el.innerHTML = html; return el; };
@@ -685,13 +736,13 @@
             el.addEventListener('input', onInput);
             el.addEventListener('change', onChange);
         }
-        ui.panel.addEventListener('toggle', (e: any) => { const g = e.target?.dataset?.gen; if (g && S)
+        ui.panel.addEventListener('toggle', (e: Event) => { const g = e.target instanceof HTMLDetailsElement && e.target.dataset['gen']; if (g && S)
             (S.genOpen ||= {})[g] = e.target.open; }, true);
         ui.toggle.addEventListener('click', () => { if (app.data && app.state)
             editWorld(app.state, app.names && app.names.world || $('worldName').textContent);
         else
             startDialog(); });
-        $('stName').addEventListener('input', (e: any) => {
+        $('stName').addEventListener('input', (e: { target: HTMLInputElement }) => {
             const d = doc(), value = e.target.value.trim() || '未命名世界';
             if (d.name === value)
                 return;
@@ -699,7 +750,7 @@
             d.name = value;
             markDirty(true, false);
         });
-        $('stName').addEventListener('change', (e: any) => {
+        $('stName').addEventListener('change', (e: { target: HTMLInputElement }) => {
             const d = doc(), before = S.nameBefore;
             S.nameBefore = null;
             e.target.value = d.name;
@@ -727,7 +778,7 @@
             if (on) resize();
         }));
         if (window.AndroidDownload && window.parent !== window) {
-            (window as any).__atlasCloseEditorPanel = () => {
+            (window as Window & { __atlasCloseEditorPanel?: () => void }).__atlasCloseEditorPanel = () => {
                 if (!on || ui.modal && !ui.modal.hidden)
                     return false;
                 const palette = ui.bar.querySelector('[data-pal][aria-expanded="true"]');
@@ -910,14 +961,14 @@
     }
     function renderSteps() {
         const cur = stripOf();
-        ui.strip.innerHTML = STRIP.filter(it => !(S.follow && app.isBuiltinEarth() && it.id === 'terrain')).map((it: any) => {
+        ui.strip.innerHTML = STRIP.filter(it => !(S.follow && app.isBuiltinEarth() && it.id === 'terrain')).map(it => {
             if (it.sep)
                 return '<i class="ed-sep"></i>';
             const st = PEOPLE.includes(it.id) ? doc().modes[it.id] : stepState(it.id), ch = CHIP[st] || CHIP['empty'];
             return `<button class="ed-step${cur === it.id ? ' on' : ''}" data-strip="${it.id}" title="${it.t}：${it.d}（${ch[0]}）"><svg viewBox="0 0 24 24"><path d="${it.icon}"/></svg><span>${it.t}</span><i class="ed-dot ${ch[1]}"></i></button>`;
         }).join('');
     }
-    function setStep(id: any, fromMap?: any, labelTool = 'pick') {
+    function setStep(id: string, fromMap?: boolean, labelTool = 'pick') {
         if (S.follow && app.isBuiltinEarth() && GEO_STEPS.includes(id)) { toast('地球的实测地形和河湖已固定'); return; }
         if (id !== 'people' || S.sub !== 'culture') S.returnToLanguage = false;
         if (!GEO_STEPS.includes(id)) {
@@ -955,7 +1006,7 @@
             S.tool = 'select';
         else if (!tl.length)
             S.tool = 'pan';
-        else if (enteringGeo || !tl.some((t: any) => t[0] === S.tool))
+        else if (enteringGeo || !tl.some((t: string[]) => t[0] === S.tool))
             S.tool = tl[0][0];
         if (id !== 'province')
             S.ov.suit = false;
@@ -990,15 +1041,15 @@
     function renderTools() {
         delete ui.hint.dataset.sample;
         ui.cv.style.cursor = S.space || S.tool === 'pan' ? 'grab' : '';
-        const tl = toolsOf(S.step).filter((t: any) => t[0] !== 'pan' || matchMedia('(pointer: coarse)').matches), b = brush(), isBrush = BRUSH_TOOLS.includes(S.tool), terrainish = ['outline', 'terrain', 'water'].includes(S.step);
+        const tl = toolsOf(S.step).filter((t: string[]) => t[0] !== 'pan' || matchMedia('(pointer: coarse)').matches), b = brush(), isBrush = BRUSH_TOOLS.includes(S.tool), terrainish = ['outline', 'terrain', 'water'].includes(S.step);
         if (S.ro) {
-            ui.bar.innerHTML = `<div class="ed-left"><div class="ed-note">「${esc(S.ro)}」是推演结果，不能直接画。切到可以改的图：</div><div class="ed-tools">${STRIP.filter((it: any) => !it.sep && !['check', 'history'].includes(it.id) && !(S.follow && app.isBuiltinEarth() && it.id === 'terrain')).map((it: any) => `<button class="st-tool" data-strip="${it.id}" title="${it.d}"><svg viewBox="0 0 24 24"><path d="${it.icon}"/></svg><span>${it.t}</span></button>`).join('')}</div></div><div class="ed-acts">${actButtons()}</div>`;
+            ui.bar.innerHTML = `<div class="ed-left"><div class="ed-note">「${esc(S.ro)}」是推演结果，不能直接画。切到可以改的图：</div><div class="ed-tools">${STRIP.filter((it) => !it.sep && !['check', 'history'].includes(it.id) && !(S.follow && app.isBuiltinEarth() && it.id === 'terrain')).map((it) => `<button class="st-tool" data-strip="${it.id}" title="${it.d}"><svg viewBox="0 0 24 24"><path d="${it.icon}"/></svg><span>${it.t}</span></button>`).join('')}</div></div><div class="ed-acts">${actButtons()}</div>`;
             hint('');
             return;
         }
         const selected = ['country', 'province', 'people'].includes(S.step) ? C.entity(doc(), curLayer(), S.sel[curLayer()]) : null;
         const toolName = (k: string, t: string) => k === 'paint' ? '涂抹' : k === 'lasso' ? '圈地' : k === 'erase' ? '擦除所选' : t;
-        const tools = tl.length ? `<div class="ed-tools">${tl.map(([k, t, d]: any) => `<button class="st-tool${S.tool === k ? ' on' : ''}" data-tool="${k}" ${needsSelection(k) && !selected ? 'disabled' : ''} title="${needsSelection(k) && !selected ? '请先选择或新建对象' : toolName(k, t)}"><svg viewBox="0 0 24 24"><path d="${d}"/></svg><span>${toolName(k, t)}</span></button>`).join('')}</div>${selected && S.tool !== 'pick' ? `<span class="ed-target">${S.tool === 'erase' ? '只擦除' : '目标'}：${esc(selected.name)}</span>` : ''}`
+        const tools = tl.length ? `<div class="ed-tools">${tl.map(([k, t, d]) => `<button class="st-tool${S.tool === k ? ' on' : ''}" data-tool="${k}" ${needsSelection(k) && !selected ? 'disabled' : ''} title="${needsSelection(k) && !selected ? '请先选择或新建对象' : toolName(k, t)}"><svg viewBox="0 0 24 24"><path d="${d}"/></svg><span>${toolName(k, t)}</span></button>`).join('')}</div>${selected && S.tool !== 'pick' ? `<span class="ed-target">${S.tool === 'erase' ? '只擦除' : '目标'}：${esc(selected.name)}</span>` : ''}`
             : `<div class="ed-note">${S.step === 'check' ? '在右侧查看检查结果，一键补全空白' : '在右侧生成历史，或打开以前的版本'}</div>`;
         // 地理三步的笔刷可以细到 0.25：海陆笔小于 1 时直接画在地图原分辨率上（细笔），地势笔最细约一格
         const fineBrush = terrainish || C.LABELS.includes(curLayer()), fineLine = fineBrush && b.size < 1;
@@ -1066,7 +1117,7 @@
             d.countries.filter((c: any)=>admin.MAGIC_KEYS.includes(c.regimeOverride) || admin.MAGIC_KEYS.includes(c.currentRegime));
         const manual = linked.filter((c: any)=>admin.MAGIC_KEYS.includes(c.regimeOverride));
         if (manual.length && !await confirmBox('关闭魔法并调整政体？',
-            '以下 '+manual.length+' 个国家选择了魔法政体：'+manual.slice(0,6).map((c: any)=>esc(c.name)).join('、')+(manual.length>6?'等':'')+
+            '以下 '+manual.length+' 个国家选择了魔法政体：'+manual.slice(0,6).map((c: { name: string })=>esc(c.name)).join('、')+(manual.length>6?'等':'')+
             '。关闭后将改为对应的普通政体，其他国家设置不变。可撤销。','关闭并调整')) return false;
         d.baseState ||= baseState(d);
         const parts = linked.length ? ['magic','countries'] : ['magic'];
@@ -1119,8 +1170,8 @@
         const v = app.map.view;
         return { s: v.s * 2, x0: v.x, y0: v.y };
     } const v = S.view, s = v.scale; return { s, x0: -v.ox * s, y0: -v.oy * s }; }
-    const toCell = (px: any, py: any) => { const p = vp(); return [(px - p.x0) / p.s, (py - p.y0) / p.s]; };
-    const wrapX = (x: any) => { const W = doc().W; return ((x % W) + W) % W; };
+    const toCell = (px: number, py: number) => { const p = vp(); return [(px - p.x0) / p.s, (py - p.y0) / p.s]; };
+    const wrapX = (x: number): number => { const W = doc().W; return ((x % W) + W) % W; };
     function resize() { const r = $('stage').getBoundingClientRect(); dpr = G.AtlasViewport.pixelRatio(); const w = Math.max(10, Math.round(r.width * dpr)), h = Math.max(10, Math.round(r.height * dpr)); if (ui.cv.width !== w)
         ui.cv.width = w; if (ui.cv.height !== h)
         ui.cv.height = h; S && (S.vw = r.width, S.vh = r.height); draw(); }
@@ -1153,7 +1204,7 @@
         v.ox += d.W; }
     let frameT = 0;
     const mapFrame = () => { clearTimeout(frameT); frameT = setTimeout(() => app.map.scheduleFrame && app.map.scheduleFrame(), 140); };
-    function pan(dx: any, dy: any) { if (follow()) {
+    function pan(dx: number, dy: number) { if (follow()) {
         const v = app.map.view;
         v.x += dx;
         v.y += dy;
@@ -1166,7 +1217,7 @@
         S.view.oy -= dy / S.view.scale;
         clampView();
     } draw(); }
-    function zoomAt(f: any, px: any, py: any) { if (follow()) {
+    function zoomAt(f: number, px: number, py: number) { if (follow()) {
         app.map.setScaleAt(app.map.view.s * f, px, py);
         mapFrame();
     }
@@ -1208,14 +1259,14 @@
         cv.addEventListener('pointerup', onUp);
         cv.addEventListener('pointercancel', onUp);
         // 道路手势由指针事件处理，避免触屏浏览器在快速拖绘后吞掉首次工具栏点击。
-        cv.addEventListener('touchstart', (e: any) => {
+        cv.addEventListener('touchstart', (e: TouchEvent) => {
             if ((S?.step === 'roads' && S.tool !== 'pan' || S?.step === 'water' && ['riverDraw', 'riverEdit', 'riverCut'].includes(S.tool)) && e.cancelable)
                 e.preventDefault();
         }, { passive: false });
-        cv.addEventListener('lostpointercapture', (e: any) => { if (S?.roadGesture?.pointerId === e.pointerId)
+        cv.addEventListener('lostpointercapture', (e: PointerEvent) => { if (S?.roadGesture?.pointerId === e.pointerId)
             onUp(e); });
         // 省份点选由 pointerup 完成。阻止浏览器再把兼容鼠标点击投给刚打开的属性面板。
-        cv.addEventListener('touchend', (e: any) => { if (S?.step === 'province')
+        cv.addEventListener('touchend', (e: TouchEvent) => { if (S?.step === 'province')
             e.preventDefault(); }, { passive: false });
         cv.addEventListener('pointerleave', () => { if (S) {
             S.hover = null;
@@ -1330,7 +1381,7 @@
         }
         if (!natCtx)
             natCtx = natCv.getContext('2d');
-        const img = natCtx.createImageData(W, H), px = img.data, mode = S.ov.nature, lerp = (a: any, b: any, t: any) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+        const img = natCtx.createImageData(W, H), px = img.data, mode = S.ov.nature, lerp = (a: ArrayLike<number>, b: ArrayLike<number>, t: number) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
         for (let i = 0; i < W * H; i++) {
             if (n.biome[i] === 255)
                 continue;
@@ -1563,7 +1614,7 @@
     // 地形 = 地图原分辨率高程 + 改动量（与“应用到地图”时交给引擎的高度图完全相同），用地图自己的分层设色、晕渲与缩放细节，
     // 所以改动处与周围地图无缝衔接、放大也不糊；国家等图层的边界按相邻四格的双线性权重取主，画出平滑的边界而不是一格一格的台阶
     let scr: any = null, scrCtx: any = null;
-    function unionBounds(a: any, b: any) {
+    function unionBounds(a: number[] | null | undefined, b: number[]) {
         return a ? [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])] : b.slice();
     }
     // Keep an exact camera frame as the source while navigating. Only newly
@@ -1611,7 +1662,7 @@
         const pad = C.coastReach + 3;
         return [x0 - pad, y0 - pad, x1 + pad, y1 + pad];
     }
-    function screenBox(box: any, p: any, rq: number, w: number, h: number, W: number) {
+    function screenBox(box: ArrayLike<number>, p: { s: number; x0: number; y0: number }, rq: number, w: number, h: number, W: number) {
         const Y0 = Math.max(0, Math.floor((box[1] * p.s + p.y0) * rq) - 3), Y1 = Math.min(h, Math.ceil((box[3] * p.s + p.y0) * rq) + 3);
         const period = W * p.s * rq, left = (box[0] * p.s + p.x0) * rq, right = (box[2] * p.s + p.x0) * rq;
         const k0 = Math.ceil((-3 - right) / period), k1 = Math.floor((w + 3 - left) / period);

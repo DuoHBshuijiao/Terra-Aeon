@@ -442,7 +442,7 @@
         catch (_) { }
     }
     try {
-        applyTheme(localStorage.getItem('atlas-theme'));
+        applyTheme((window.PlanetPreferences ?? localStorage).getItem('atlas-theme'));
     }
     catch (_) { }
     // The engine only builds its controls after its IndexedDB and library reads finish.

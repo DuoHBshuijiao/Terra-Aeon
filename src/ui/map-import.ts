@@ -125,7 +125,7 @@ interface MapImportScope {
             return Promise.reject(new Error('请选择 128 MB 以内的图片。'));
         type ProcessedHeightmap = { input: ImportedHeightGrid; gray: Uint16Array; landFraction: number };
         return new Promise<ProcessedHeightmap>((resolve, reject) => {
-            const worker = new Worker('app/image-import-worker.js?build=1711r91');
+            const worker = new Worker('app/image-import-worker.js?build=1711r144');
             let finished = false;
             const done = (error?: unknown, value?: ProcessedHeightmap) => { if (finished)
                 return; finished = true; worker.terminate(); signal?.removeEventListener('abort', abort); error ? reject(error) : resolve(value!); };

@@ -11,7 +11,7 @@
         let theme = source && source.dataset.theme;
         if (!theme) {
             try {
-                theme = localStorage.getItem('atlas-theme');
+                theme = (window.PlanetPreferences ?? localStorage).getItem('atlas-theme');
             }
             catch (_) { }
         }

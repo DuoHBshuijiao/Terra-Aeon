@@ -28,6 +28,7 @@
         const repo = G.WorldRepository;
         if (repo && await repo.detectNative()) {
             const ok = await repo.nativePutBlob(hash, stored);
+            if (!ok && repo.desktop) throw new Error('无法保存原始地图，请检查数据目录');
             if (ok) return { hash, name: String(file.name || '地图.png').slice(0, 200), mime, byteLength: file.size };
         }
         await transaction('readwrite', store => store.put(stored, hash));
@@ -45,6 +46,7 @@
                     throw new Error('原始地图已损坏，请重新导入世界文件');
                 return nativeFile;
             }
+            if (repo.desktop) throw new Error('数据目录中缺少原始地图，请检查数据盘或导入包含原图的世界文件');
         }
         let file;
         try {
@@ -66,7 +68,8 @@
         if (!hashPattern.test(hash || '')) return false;
         const repo = G.WorldRepository;
         if (repo && await repo.detectNative()) {
-            await repo.nativeDeleteBlob(hash).catch(() => false);
+            const removed = await repo.nativeDeleteBlob(hash).catch(() => false);
+            if (repo.desktop) return removed;
         }
         try {
             await transaction('readwrite', store => store.delete(hash));
@@ -79,6 +82,7 @@
         const nativeActive = !!(repo && await repo.detectNative());
         if (nativeActive && typeof repo.nativeListBlobs === 'function') {
             for (const h of await repo.nativeListBlobs()) found.add(h);
+            if (repo.desktop) return Array.from(found).sort();
         }
         try {
             const db = await open();

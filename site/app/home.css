@@ -447,6 +447,14 @@ html[data-theme="light"] .st-dlg::backdrop { background: rgba(20, 22, 26, .34); 
   font: 400 12px/1 var(--mono); outline: none;
 }
 .st-input:focus { border-color: var(--survey); }
+#stNativePane:not([hidden]) { display: grid; gap: 16px; }
+.st-dlg [hidden] { display: none !important; }
+#stCacheMeter { width: 100%; height: 7px; accent-color: var(--survey); }
+.st-quota { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 12px; }
+.st-quota .st-input { min-width: 76px; width: 90px; }
+.st-quota .st-btn { padding-inline: 10px; }
+#stCacheMessage { color: var(--survey); font-size: 12px; }
+#stCacheMessage[data-tone="err"] { color: var(--build); }
 .st-btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
   height: 38px; padding: 0 14px; border: 1px solid var(--rule-2);

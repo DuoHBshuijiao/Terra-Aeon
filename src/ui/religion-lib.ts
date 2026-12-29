@@ -57,14 +57,14 @@ interface Window {
         const o = (id: any) => { const D = DOCS().find((x: any) => x.id === id), x = D && D.options.find((y: any) => y.id === d[id]); return x ? x.label : '—'; };
         return `${o('head')} · ${o('structure')} · ${o('theocracy')} · 圣职${o('tenure').replace('终身', '')} · 任命权${o('appointment')}`;
     }
-    const get = (k: any, d: any) => { try {
-        const v = JSON.parse(localStorage.getItem(k) || 'null');
+    const get = (k: string, d: unknown) => { try {
+        const v = JSON.parse((window.PlanetPreferences ?? localStorage).getItem(k) || 'null');
         return v == null ? d : v;
     }
-    catch (e: any) {
+    catch {
         return d;
     } };
-    const put = (k: any, v: any) => localStorage.setItem(k, JSON.stringify(v));
+    const put = (k: string, v: unknown): void => (window.PlanetPreferences ?? localStorage).setItem(k, JSON.stringify(v));
     const source = new URL('../core/religions.js', (document.currentScript as any).src);
     source.search = new URL((document.currentScript as any).src).search;
     let builtin: any = null, tab = 'all';

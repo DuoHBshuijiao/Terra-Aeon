@@ -121,9 +121,12 @@ type SnapshotArrayCtor = new (buffer: ArrayBuffer) => ArrayBufferView;
     const LOGS = ['campaigns', 'effects', 'armies'] as const;
     const HASH_RE = /^[a-f0-9]{64}$/;
     let opening: Promise<IDBDatabase> | null = null;
+    const desktop = typeof location !== 'undefined' && new URLSearchParams(location.search).get('storage') === 'desktop';
+    const storageID = desktop ? new URLSearchParams(location.search).get('root') : null;
     let nativeProbe: Promise<boolean> | null = null;
 
     function detectNative(): Promise<boolean> {
+        if (desktop) return Promise.resolve(true);
         if (!nativeProbe) {
             nativeProbe = (async () => {
                 if (typeof G.fetch !== 'function' || !G.crypto?.subtle) return false;
@@ -153,6 +156,7 @@ type SnapshotArrayCtor = new (buffer: ArrayBuffer) => ArrayBufferView;
         const timer = ctl ? setTimeout(() => ctl.abort(), timeoutMs) : null;
         try {
             const nextInit: RequestInit = ctl && !init?.signal ? { ...init, signal: ctl.signal } : (init || {});
+            if (storageID) nextInit.headers = { 'X-Planet-Storage': storageID };
             return await G.fetch!(path, nextInit);
         } finally {
             if (timer !== null) clearTimeout(timer);
@@ -451,7 +455,7 @@ type SnapshotArrayCtor = new (buffer: ArrayBuffer) => ArrayBufferView;
         async function process(lane: number, blob: Blob): Promise<Blob | ArrayBuffer> {
             if (!parallel || pool[lane] === null) return local(blob);
             try {
-                const worker = pool[lane] ??= new Worker('/engine/core/snapshot-codec.js?build=1711r91');
+                const worker = pool[lane] ??= new Worker('/engine/core/snapshot-codec.js?build=1711r144');
                 return await new Promise<Blob | ArrayBuffer>((resolve, reject) => {
                     const timer = setTimeout(reject, 30000);
                     worker.onmessage = (event: MessageEvent<unknown>) => {
@@ -838,6 +842,7 @@ type SnapshotArrayCtor = new (buffer: ArrayBuffer) => ArrayBufferView;
         if (compressedBody) {
             const ok = await saveNative(signature, compressedBody, packed, archives).catch(() => false);
             if (ok) return;
+            if (desktop) throw new Error('完整快照写入失败，请检查数据目录和磁盘空间');
         }
         const row: SnapshotRow = { signature, body, packed, archives };
         await stored<SnapshotRow>('readwrite', store => { store.put(row, signature); return { result: undefined }; });
@@ -849,6 +854,14 @@ type SnapshotArrayCtor = new (buffer: ArrayBuffer) => ArrayBufferView;
             if (nativeHit) return nativeHit;
         }
         if (!G.indexedDB) return null;
+        if (desktop) {
+            if (!G.indexedDB.databases || !(await G.indexedDB.databases()).some(db => db.name === DB_NAME)) return null;
+            const ping = await fetchWithTimeout('/__planet_data__/ping', { cache: 'no-store' });
+            if (!ping.ok || ping.headers.get('X-Planet-Browser-Import') === 'skip') return null;
+            // Only migrate a genuine miss. Do not overwrite an unreadable manifest or replace lost media.
+            const check = await fetchWithTimeout('/__planet_data__/kv/snapshots/' + encodeURIComponent(signature), { cache: 'no-store' });
+            if (check.status !== 404) return null;
+        }
         const data = await stored<SnapshotRow>('readonly', store => {
             const holder: { result: SnapshotRow | undefined } = { result: undefined };
             const req = store.get(signature);
@@ -856,6 +869,12 @@ type SnapshotArrayCtor = new (buffer: ArrayBuffer) => ArrayBufferView;
             return holder;
         });
         if (!data || data.signature !== signature) return null;
+        if (desktop) {
+            const body = new Blob([JSON.stringify(encodeGraph(data.body))], { type: 'application/json' });
+            const compressed = await compress(body);
+            if (!await saveNative(signature, compressed, data.packed, data.archives))
+                throw new Error('旧快照迁移失败，浏览器原件已保留');
+        }
         return materialize(data.body, data.packed, data.archives);
     }
 
@@ -913,7 +932,7 @@ type SnapshotArrayCtor = new (buffer: ArrayBuffer) => ArrayBufferView;
         if (await detectNative()) {
             await nativeDeleteManifest(signature).catch(() => false);
         }
-        if (G.indexedDB) {
+        if (!desktop && G.indexedDB) {
             await stored<SnapshotRow>('readwrite', store => { store.delete(signature); return { result: undefined }; }).catch(() => undefined);
         }
     }

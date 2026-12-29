@@ -1,6 +1,6 @@
 /* City plans persist independently of the viewer and are regenerated explicitly. */
 declare const WorldAtlasCities: any;
-declare const WorldAtlasCityStyle: any;
+declare const WorldAtlasCityStyle: { apply(container: Element, layout: unknown): void; grain(viewport: Element): void };
 declare const WorldAtlasInteraction: any;
 interface Window {
     WorldAtlasCityMap: { create(options: CityMapCreateOptions): object };
@@ -9,12 +9,19 @@ interface Window {
 }
 type CityMapPt = { column: number; row: number };
 type CityMapBounds = { west: number; east: number; north: number; south: number };
+type CityMapPlace = { id: string; sourceId: string; kind: string; name: string };
 interface CityMapCreateOptions {
     viewport: HTMLElement;
     container: SVGElement;
     worldId?: string;
     gridDigest: string;
-    loadCity: (place: any, options: unknown) => Promise<any>;
+    loadCity: (place: { id: string; sourceId: string }, options: { signal: AbortSignal }) => Promise<{
+        schema: string;
+        gridDigest: string;
+        recipe: { id: string; seed: number };
+        siteContext: unknown;
+        grid: unknown;
+    }>;
     names?: { applyLabels: (container: Element) => void };
 }
 interface CityMapReview {
@@ -48,7 +55,10 @@ interface CityMapReview {
     // One background worker; falls back to the main thread where workers fail.
     let worker: Worker | null = null, workerFailed = false, workerCrashCount = 0, jobs = 0;
     const pending = new Map<number, { signal?: AbortSignal | undefined; isCurrent?: (() => boolean) | undefined; resolve: (v: unknown) => void; reject: (e: unknown) => void; fallback: () => void }>();
-    function generateCity(recipe: any, siteContext: any, seed: number, grid: any, name: string, signal?: AbortSignal, isCurrent?: () => boolean): Promise<any> {
+    function generateCity(
+        recipe: { id: string; seed: number; worldId: string | undefined }, siteContext: unknown,
+        seed: number, grid: unknown, name: string, signal?: AbortSignal, isCurrent?: () => boolean
+    ): Promise<any> {
         const status = document.getElementById('city-map-status')!, started = Date.now();
         const tick = setInterval(() => {
             if (signal?.aborted || (isCurrent && !isCurrent())) {
@@ -77,7 +87,7 @@ interface CityMapReview {
         if (!workerFailed && typeof Worker === 'function') {
             try {
                 if (!worker) {
-                    worker = new Worker(new URL('assets/city-worker.js?build=1711r91', document.baseURI));
+                    worker = new Worker(new URL('assets/city-worker.js?build=1711r144', document.baseURI));
                     worker.onmessage = event => {
                         if (!event.data || typeof event.data !== 'object') return;
                         workerCrashCount = 0;
@@ -205,9 +215,9 @@ interface CityMapReview {
         updateButton.hidden = true;
         updateButton.title = '按当前规则更新布局，保留地形、种子和名称';
         document.getElementById('place-regenerate')?.after(updateButton);
-        let selected: any = null, recipe: any = null, saved: any = null, controller: AbortController | null = null, request = 0, generatedCount = 0, seed: number | null = null, loading = false;
+        let selected: CityMapPlace | null = null, recipe: any = null, saved: any = null, controller: AbortController | null = null, request = 0, generatedCount = 0, seed: number | null = null, loading = false;
         let scale = 1, translateX = 0, translateY = 0, width = 0, height = 0, fitScale = 1, extent: string = 'city';
-        let minimumScale = 1, maximumScale = 1800, interaction: any = null;
+        let minimumScale = 1, maximumScale = 1800, interaction: { stop(): void; zoomBy(factor: number): void; destroy(): void };
         const localPath = (points: CityMapPt[]): string => path(points, recipe.location);
         const sitePath = (d: string): string => d.replace(/([ML])\s*([-+\d.e]+)[\s,]+([-+\d.e]+)/gi, (_all: string, command: string, x: string, y: string) => command + (Number(x) - recipe.location.column).toFixed(9) + ' ' + (Number(y) - recipe.location.row).toFixed(9));
         const notify = (message: string) => { status.textContent = message; };
@@ -401,7 +411,7 @@ interface CityMapReview {
                     'stroke-width': line.major ? .7 : .45, 'vector-effect': 'non-scaling-stroke' }));
             const water = svg('g', { class: 'city-local-water' });
             water.setAttribute('clip-path', 'url(#city-river-reach)');
-            const ribbon = (channel: any, factor: number, margin: number = 0): string => {
+            const ribbon = (channel: { points: (CityMapPt & { widthMetres: number })[] }, factor: number, margin: number = 0): string => {
                 const banks: CityMapPt[][] = [[], []];
                 for (let i = 0; i < channel.points.length; i++) {
                     const p = channel.points[i], a = channel.points[Math.max(0, i - 1)], z = channel.points[Math.min(channel.points.length - 1, i + 1)], dx = (z.column - a.column) * metric.column, dy = (z.row - a.row) * metric.row, len = Math.hypot(dx, dy) || 1, half = p.widthMetres / 2000 * factor + margin;
@@ -418,7 +428,7 @@ interface CityMapReview {
                 woodMask.append(svg('path', { d: sitePath(site.waterArea), fill: '#000', 'fill-rule': 'evenodd' })); // 星球推演：树林不进精细水面
             woodMask.append(svg('path', { d: [...site.farmland.map((field: { points: CityMapPt[] }) => localPath(field.points) + 'Z'),
                     ...site.lakes.flatMap((lake: { patches: CityMapPt[][] }) => lake.patches.map((points: CityMapPt[]) => localPath(points) + 'Z')),
-                    ...site.channels.map((channel: any) => ribbon(channel, 1, .02))].join(' '), fill: '#000' }));
+                    ...site.channels.map((channel: Parameters<typeof ribbon>[0]) => ribbon(channel, 1, .02))].join(' '), fill: '#000' }));
             const occupied = [...cityPlan.buildings.map((building: { plotPoints?: CityMapPt[]; points: CityMapPt[] }) => building.plotPoints || building.points),
                 ...cityPlan.countryside.map((home: { yard: CityMapPt[] }) => home.yard), ...cityPlan.plazas.map((plaza: { points: CityMapPt[] }) => plaza.points),
                 ...cityPlan.landmarks.map((landmark: { points: CityMapPt[] }) => landmark.points)];
@@ -475,14 +485,14 @@ interface CityMapReview {
                             }
                         }
                     }
-                const riverWater = site.channels.map((channel: any) => ribbon(channel, 1)).concat(pools).join(' '), widths = site.channels.flatMap((channel: { points: { widthMetres: number }[] }) => channel.points.map(p => p.widthMetres)), bankOutline = svg('mask', { id: 'city-river-outer-banks', maskUnits: 'userSpaceOnUse',
+                const riverWater = site.channels.map((channel: Parameters<typeof ribbon>[0]) => ribbon(channel, 1)).concat(pools).join(' '), widths = site.channels.flatMap((channel: { points: { widthMetres: number }[] }) => channel.points.map(p => p.widthMetres)), bankOutline = svg('mask', { id: 'city-river-outer-banks', maskUnits: 'userSpaceOnUse',
                     x: b.west - recipe.location.column, y: b.north - recipe.location.row, width: b.east - b.west, height: b.south - b.north, 'mask-type': 'luminance' });
                 bankOutline.append(svg('path', { d: sitePath(site.dryArea), fill: '#fff' }));
                 bankOutline.append(svg('path', { d: riverWater, fill: '#000', 'fill-rule': 'nonzero' }));
                 definitions.append(bankOutline);
                 // One shared water surface covers every bank, including the joined
                 // tributary cap. Draw outlines only outside that complete surface.
-                water.append(svg('path', { d: site.channels.map((channel: any) => ribbon(channel, 1, .004)).join(' '),
+                water.append(svg('path', { d: site.channels.map((channel: Parameters<typeof ribbon>[0]) => ribbon(channel, 1, .004)).join(' '),
                     fill: palette.riverbank, opacity: .8, class: 'city-riverbank', 'fill-rule': 'nonzero' }));
                 water.append(svg('path', { d: riverWater, fill: palette.water, class: 'city-supply-river', 'fill-rule': 'nonzero',
                     'data-min-width-m': Math.min(...widths), 'data-max-width-m': Math.max(...widths) }));
@@ -517,7 +527,7 @@ interface CityMapReview {
                 const u = (point.column - bounds.west) / (bounds.east - bounds.west), v = (point.row - bounds.north) / (bounds.south - bounds.north);
                 if (u < 0 || u > 1 || v < 0 || v > 1)
                     return false;
-                return WorldAtlasCitySite.isDry(field, point) && !site.channels.some((channel: any) => { const near = window.WorldAtlasCitySite.distanceToChannel(point, channel, metric); return near.distance < near.widthMetres / 2000 + .004; })
+                return WorldAtlasCitySite.isDry(field, point) && !site.channels.some((channel: unknown) => { const near = window.WorldAtlasCitySite.distanceToChannel(point, channel, metric); return near.distance < near.widthMetres / 2000 + .004; })
                     || site.bridges.some((bridge: { points: CityMapPt[] }) => nearLine(point, bridge.points) < .02);
             };
             for (const corridor of [...recipe.transport.corridors, ...site.ruralRoads].filter(c => c.kind === 'road' && !c.fieldTrack)) {
@@ -599,10 +609,10 @@ interface CityMapReview {
             ground.append(roadEdges, roadSurfaces);
             const field = recipe.localSite.surface, b = field.bounds;
             const inside = (p: CityMapPt): boolean => p.column >= b.west && p.column <= b.east && p.row >= b.north && p.row <= b.south;
-            const inChannel = (p: CityMapPt): boolean => recipe.localSite.channels.some((channel: any) => { const q = WorldAtlasCitySite.distanceToChannel(p, channel, m); return q.distance < q.widthMetres / 2000; });
+            const inChannel = (p: CityMapPt): boolean => recipe.localSite.channels.some((channel: unknown) => { const q = WorldAtlasCitySite.distanceToChannel(p, channel, m); return q.distance < q.widthMetres / 2000; });
             const dry = (p: CityMapPt): boolean => inside(p) && WorldAtlasCitySite.isDry(field, p) && !inChannel(p), wet = (p: CityMapPt): boolean => inside(p) && (!WorldAtlasCitySite.isDry(field, p) || inChannel(p));
             const random = (salt: number): number => { let x = (recipe.seed ^ Math.imul(salt, 0x9e3779b9)) >>> 0; x = Math.imul(x ^ x >>> 16, 0x21f0aaad); return ((x ^ x >>> 15) >>> 0) / 4294967296; };
-            const small = recipe.population.estimate < 1800, modern = ['industrial', 'contemporary'].includes(recipe.era), quayWidth = small ? .006 : modern ? .018 : .012, promenadeWidth = small ? .0025 : .004, accessWidth = cityPlan.streetWidths.arterial * cityPlan.gridCellKilometres, berths: any[] = [], fronts: any[] = [], quays: any[] = [];
+            const small = recipe.population.estimate < 1800, modern = ['industrial', 'contemporary'].includes(recipe.era), quayWidth = small ? .006 : modern ? .018 : .012, promenadeWidth = small ? .0025 : .004, accessWidth = cityPlan.streetWidths.arterial * cityPlan.gridCellKilometres, berths: { x: number; y: number; half: number; length: number; dockAt(u: number, v: number): CityMapPt; pier: CityMapPt[] }[] = [], fronts: ({ x: number; y: number } | null)[] = [], quays: any[] = [];
             const bounds = (points: CityMapPt[]): CityMapBounds => ({ west: Math.min(...points.map(p => p.column)), east: Math.max(...points.map(p => p.column)),
                 north: Math.min(...points.map(p => p.row)), south: Math.max(...points.map(p => p.row)) });
             const intersects = (a: CityMapPt, z: CityMapPt, p: CityMapPt, q: CityMapPt): boolean => {
@@ -630,18 +640,18 @@ interface CityMapReview {
                 return ([[a, 1], [z, 1], [z, -1], [a, -1]] as Array<[CityMapPt, number]>).map(([p, sign]) => ({ column: p.column + x * sign / m.column, row: p.row + y * sign / m.row }));
             };
             const portBounds = bounds([at(-extent - .18, -.65), at(extent + .18, -.65), at(extent + .18, .65), at(-extent - .18, .65)]), touches = (a: CityMapBounds, z: CityMapBounds): boolean => a.west <= z.east && a.east >= z.west && a.north <= z.south && a.south >= z.north;
-            const obstacles: any[] = [];
-            const reserve = (points: CityMapPt[], road: boolean = false, owner: any = null): void => { if (points.length < 3)
+            const obstacles: { points: CityMapPt[]; box: CityMapBounds; road: boolean; owner: object | null }[] = [];
+            const reserve = (points: CityMapPt[], road: boolean = false, owner: object | null = null): void => { if (points.length < 3)
                 return; const box = bounds(points); if (touches(box, portBounds))
                 obstacles.push({ points, box, road, owner }); };
             // 星球推演：港区在城内，沿岸那段城墙是临水面（设水门）；港区内的城墙、塔楼、城门塔楼都不算码头障碍
-            const yardC = harbor.reservedLand ? { column: harbor.reservedLand.reduce((a2: any, p: any) => a2 + p.column, 0) / harbor.reservedLand.length, row: harbor.reservedLand.reduce((a2: any, p: any) => a2 + p.row, 0) / harbor.reservedLand.length } : null, yardBig = yardC ? harbor.reservedLand.map((p: any) => ({ column: yardC.column + (p.column - yardC.column) * 1.35, row: yardC.row + (p.row - yardC.row) * 1.35 })) : null, inYard = (p: CityMapPt): boolean => { if (!yardBig)
+            const yardC = harbor.reservedLand ? { column: harbor.reservedLand.reduce((a2: number, p: { column: number }) => a2 + p.column, 0) / harbor.reservedLand.length, row: harbor.reservedLand.reduce((a2: number, p: { row: number }) => a2 + p.row, 0) / harbor.reservedLand.length } : null, yardBig = yardC ? harbor.reservedLand.map((p: CityMapPt) => ({ column: yardC.column + (p.column - yardC.column) * 1.35, row: yardC.row + (p.row - yardC.row) * 1.35 })) : null, inYard = (p: CityMapPt): boolean => { if (!yardBig)
                 return false; let r = false; for (let i = 0, j = yardBig.length - 1; i < yardBig.length; j = i++) {
                 const a2 = yardBig[j], b2 = yardBig[i];
                 if ((a2.row > p.row) !== (b2.row > p.row) && p.column < (b2.column - a2.column) * (p.row - a2.row) / (b2.row - a2.row) + a2.column)
                     r = !r;
             } return r; }, centreOf = (pts: CityMapPt[]): CityMapPt => ({ column: pts.reduce((a2, p) => a2 + p.column, 0) / pts.length, row: pts.reduce((a2, p) => a2 + p.row, 0) / pts.length });
-            for (const item of [...cityPlan.buildings, ...cityPlan.landmarks, ...cityPlan.countryside, ...cityPlan.towers.filter((t: any) => !inYard(centreOf(t.points))), ...cityPlan.plazas])
+            for (const item of [...cityPlan.buildings, ...cityPlan.landmarks, ...cityPlan.countryside, ...cityPlan.towers.filter((t: { points: CityMapPt[] }) => !inYard(centreOf(t.points))), ...cityPlan.plazas])
                 reserve(item.points);
             for (const bridge of recipe.localSite.bridges) {
                 const half = (bridge.widthMetres + 1.5) / 2000 + .005;
@@ -670,7 +680,8 @@ interface CityMapReview {
                     reserve(band(street.points[i - 1], street.points[i], half), true);
             }
             const rings = (points: CityMapPt[]): number[][][] => [points.map(p => [p.column, p.row])];
-            const blocked = (points: CityMapPt[], roads: boolean = true, landing: any = null): boolean => {
+            type CityLanding = { owner: object; portal?: CityMapPt[] };
+            const blocked = (points: CityMapPt[], roads: boolean = true, landing: CityLanding | null = null): boolean => {
                 const box = bounds(points);
                 return obstacles.some(o => {
                     if ((!roads && o.road) || !touches(box, o.box) || !overlap(points, o.points))
@@ -679,9 +690,10 @@ interface CityMapReview {
                         return true;
                     // Only this bridge's dry end collar may be shared with a footpath.
                     // Its complete deck and the other bridges remain reserved.
-                    if (!landing.portal)
+                    const portal = landing.portal;
+                    if (!portal)
                         return false;
-                    return WorldAtlasCitySite.intersectPolygons(rings(points), rings(o.points)).some((polygon: any) => polygon.some((ring: any) => ring.some(([column, row]: any) => !within({ column, row }, landing.portal))));
+                    return WorldAtlasCitySite.intersectPolygons(rings(points), rings(o.points)).some((polygon: [number, number][][]) => polygon.some(ring => ring.some(([column, row]) => !within({ column, row }, portal))));
                 });
             };
             const safeArea = (points: CityMapPt[], test: (p: CityMapPt) => boolean): boolean => {
@@ -698,7 +710,7 @@ interface CityMapReview {
                     return true;
                 });
             };
-            const channelWater = recipe.localSite.channels.map((channel: any) => {
+            const channelWater = recipe.localSite.channels.map((channel: { points: (CityMapPt & { widthMetres: number })[] }) => {
                 const banks: CityMapPt[][] = [[], []];
                 for (let i = 0; i < channel.points.length; i++) {
                     const p = channel.points[i], a = channel.points[Math.max(0, i - 1)], z = channel.points[Math.min(channel.points.length - 1, i + 1)], dx = (z.column - a.column) * m.column, dy = (z.row - a.row) * m.row, length = Math.hypot(dx, dy) || 1, half = p.widthMetres / 2000;
@@ -711,7 +723,7 @@ interface CityMapReview {
                 if (!safeArea(points, dry) || WorldAtlasCitySite.waterOverlaps(field, points))
                     return false;
                 const box = bounds(points);
-                if (channelWater.some((w: any) => touches(box, w.box) && overlap(points, w.points)))
+                if (channelWater.some((w: { box: CityMapBounds; points: CityMapPt[] }) => touches(box, w.box) && overlap(points, w.points)))
                     return false;
                 if (field.lakeDepths)
                     for (const triangle of WorldAtlasCitySite.surfaceTriangles(field, box)) {
@@ -728,7 +740,7 @@ interface CityMapReview {
                     }
                 return true;
             };
-            const safeLink = (a: CityMapPt, z: CityMapPt, landing: any = null): boolean => {
+            const safeLink = (a: CityMapPt, z: CityMapPt, landing: CityLanding | null = null): boolean => {
                 if (distance(a, z) < 1e-8)
                     return true;
                 const points = band(a, z, .0016);
@@ -753,8 +765,8 @@ interface CityMapReview {
                 const x = (i / count * 2 - 1) * extent, y = bank(x);
                 fronts.push(y === null ? null : { x, y });
             }
-            let run: any[] = [];
-            const candidates: any[] = [];
+            let run: { x: number; y: number }[] = [];
+            const candidates: { id: string; front: typeof run; land: CityMapPt[]; edge: CityMapPt[]; points: CityMapPt[]; promenade: CityMapPt[]; connection?: { anchor: string; a: CityMapPt; z: CityMapPt; edge: CityMapPt[]; surface: CityMapPt[]; width: number } }[] = [];
             const flush = () => {
                 if (run.length > 1) {
                     const land = run.map(p => at(p.x, p.y - quayWidth)), edge = run.map(p => at(p.x, p.y - .0012)), points = land.concat(edge.slice().reverse()), promenade = run.map(p => at(p.x, p.y - quayWidth * .62));
@@ -783,7 +795,7 @@ interface CityMapReview {
                 const dx = (z.column - a.column) * m.column, dy = (z.row - a.row) * m.row, u = Math.max(0, Math.min(1, ((p.column - a.column) * m.column * dx + (p.row - a.row) * m.row * dy) / (dx * dx + dy * dy || 1)));
                 return mix(a, z, u);
             };
-            const anchors: any[] = [];
+            const anchors: { id: string; points: CityMapPt[]; width: number; landing?: CityLanding }[] = [];
             if (harbor.access.length) {
                 const end = harbor.access.at(-1), start = harbor.access[0], point = distance(end, harbor.landPoint) <= distance(start, harbor.landPoint) ? end : start;
                 anchors.push({ id: 'harbor-access', points: [point], width: accessWidth });
@@ -791,7 +803,7 @@ interface CityMapReview {
             else if (harbor.landPoint) {
                 // 星球推演：港区在城墙内时没有出城的港口通道——直接从上岸点、以及城里离港最近的几条街接入码头
                 anchors.push({ id: 'harbor-access', points: [harbor.landPoint], width: accessWidth });
-                const near: any[] = [];
+                const near: { p: CityMapPt; d: number }[] = [];
                 for (const street of cityPlan.streets)
                     if (street.kind !== 'rail')
                         for (const p of street.points) {
@@ -815,8 +827,8 @@ interface CityMapReview {
                 if (length < 1e-8)
                     return [];
                 const nx = -(z.row - a.row) * m.row / length, ny = (z.column - a.column) * m.column / length;
-                return [[a, startWidth / 2], [z, promenadeWidth / 2], [z, -promenadeWidth / 2], [a, -startWidth / 2]]
-                    .map(([p, half]: any) => ({ column: (p as CityMapPt).column + nx * half * factor / m.column, row: (p as CityMapPt).row + ny * half * factor / m.row }));
+                const edges: [CityMapPt, number][] = [[a, startWidth / 2], [z, promenadeWidth / 2], [z, -promenadeWidth / 2], [a, -startWidth / 2]];
+                return edges.map(([p, half]) => ({ column: p.column + nx * half * factor / m.column, row: p.row + ny * half * factor / m.row }));
             };
             // Establish every quay's actual pedestrian route before making its docks
             // or buildings. A bridge reservation is opened only at its own dry portal.
@@ -824,7 +836,7 @@ interface CityMapReview {
             while (pending.length) {
                 let connected = false;
                 for (const quay of pending) {
-                    const targets: any[] = [];
+                    const targets: { anchor: (typeof anchors)[number]; a: CityMapPt; z: CityMapPt }[] = [];
                     for (const anchor of anchors) {
                         for (const point of anchor.points)
                             for (let i = 1; i < quay.promenade.length; i++)
@@ -925,7 +937,7 @@ interface CityMapReview {
                     reserve(outline);
                 }
                 const width = small ? .010 + random(i + 329) * .006 : .016 + random(i + 329) * .013, depth = small ? .009 + random(i + 330) * .006 : .014 + random(i + 330) * .012, a = bank(x - .012), z = bank(x + .012), slope = a !== null && z !== null ? (z - a) / .024 : 0, tangent = { x: 1 / Math.hypot(1, slope), y: slope / Math.hypot(1, slope) }, apron = at(x, y - quayWidth * .62);
-                let store: any = null;
+                let store: { house: CityMapPt[]; houseAt: (u: number, v: number) => CityMapPt; door: CityMapPt } | null = null;
                 storeSearch: for (const along of [0, -.025, .025, -.050, .050])
                     for (const gap of [.007, .015, .028, .045, .065]) {
                         const setback = quayWidth + depth * .5 + gap, center = { x: x + tangent.x * along + tangent.y * setback, y: y + tangent.y * along - tangent.x * setback }, houseAt = (u: number, v: number): CityMapPt => at(center.x + tangent.x * u - tangent.y * v, center.y + tangent.y * u + tangent.x * v), house = [[-.5, -.5], [.5, -.5], [.5, .5], [-.5, .5]].map(([u, v]) => houseAt(u * width, v * depth)), heights = house.map(p => WorldAtlasCitySite.elevationAt(field, p)), door = houseAt(0, depth * .5);
@@ -951,7 +963,7 @@ interface CityMapReview {
             if (harbor.kind === 'sea' && !small && harbor.shelter < .78 && berths.length > 1) {
                 const half = .004, cap = (p: CityMapPt): CityMapPt[] => Array.from({ length: 12 }, (_, i) => ({ column: p.column + Math.cos(i * Math.PI / 6) * half / m.column,
                     row: p.row + Math.sin(i * Math.PI / 6) * half / m.row }));
-                let wall: any = null;
+                let wall: CityMapPt[] | null = null;
                 // A mole starts on the actual bank. Only its seaward arm must be wholly wet.
                 search: for (const side of [1, -1])
                     for (const gap of [.025, .045, .070, .100]) {
@@ -993,7 +1005,7 @@ interface CityMapReview {
                 if (wall) {
                     line(structures, wall, '#77887e', .007, { class: 'city-harbor-breakwater' });
                     line(structures, wall, '#d5ccb1', .0045);
-                    const tip = wall.at(-1);
+                    const tip = wall[wall.length - 1];
                     structures.append(svg('circle', { cx: (tip.column - recipe.location.column) * m.column, cy: (tip.row - recipe.location.row) * m.row, r: .0035, fill: '#ece0bd', stroke: '#6e7e70',
                         'stroke-width': .0005, class: 'city-harbor-beacon' }));
                 }
@@ -1059,7 +1071,7 @@ interface CityMapReview {
             if (recipe)
                 updateCamera();
         }
-        async function open(place: any, { regenerate = false, keepSeed = false, resetCamera = false, forceReload = false, review }: {
+        async function open(place: CityMapPlace | null, { regenerate = false, keepSeed = false, resetCamera = false, forceReload = false, review }: {
             regenerate?: boolean; keepSeed?: boolean; resetCamera?: boolean; forceReload?: boolean; review?: CityMapReview;
         } = {}) {
             if (!place || place.kind !== 'city') {
@@ -1161,7 +1173,7 @@ interface CityMapReview {
                 return null;
             }
         }
-        async function importSnapshot(snapshot: object, place: any = selected,
+        async function importSnapshot(snapshot: object, place: CityMapPlace | null = selected,
             { replace = false, review }: { replace?: boolean; review?: CityMapReview } = {}) {
             request++;
             controller?.abort();
@@ -1258,7 +1270,7 @@ interface CityMapReview {
             }
         });
         observer.observe(viewport);
-        return { open, regenerate: (place: any) => open(place || selected, { regenerate: true }), updateLayout, exportSnapshot, importSnapshot, renameFeature, refreshNames,
+        return { open, regenerate: (place?: CityMapPlace | null) => open(place || selected, { regenerate: true }), updateLayout, exportSnapshot, importSnapshot, renameFeature, refreshNames,
             clear, zoomBy, reset, setExtent, get recipe() { return recipe; }, stats: () => ({ selected: selected?.id || null, recipeId: recipe?.id || null,
                 layoutRevision: saved?.layoutRevision || null, revision: saved?.revision || null,
                 seed, generatedCount, loading, active: recipe ? 1 : 0, anchor: recipe ? { ...recipe.location } : null, population: recipe?.population || null,

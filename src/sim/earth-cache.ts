@@ -57,6 +57,7 @@ interface EarthCacheScope {
 (function (G: EarthCacheScope) {
     'use strict';
     const DB_NAME = 'planet-personal-earth';
+    const desktop = typeof location !== 'undefined' && new URLSearchParams(location.search).get('storage') === 'desktop';
     const ARRAY_CTORS: Record<string, EarthArrayCtor | undefined> = {
         Int8Array, Uint8Array, Uint8ClampedArray, Int16Array, Uint16Array,
         Int32Array, Uint32Array, Float32Array, Float64Array, BigInt64Array, BigUint64Array
@@ -200,7 +201,7 @@ interface EarthCacheScope {
     async function save(key: unknown, world: EarthWorld): Promise<void> {
         if (G.WorldSnapshot) {
             await G.WorldSnapshot.save(String(key), world);
-            if (!G.indexedDB) return;
+            if (desktop || !G.indexedDB) return;
             try {
                 const db = await open();
                 await new Promise<void>((resolve, reject) => {
@@ -223,6 +224,11 @@ interface EarthCacheScope {
         if (G.WorldSnapshot) {
             const hit = await G.WorldSnapshot.read(String(key)).catch(() => null);
             if (hit) return hit;
+        }
+        if (desktop && (!G.indexedDB?.databases || !(await G.indexedDB.databases()).some(db => db.name === DB_NAME))) return null;
+        if (desktop) {
+            const ping = await fetch('/__planet_data__/ping', { cache: 'no-store' });
+            if (!ping.ok || ping.headers.get('X-Planet-Browser-Import') === 'skip') return null;
         }
         return readLegacy(key);
     }

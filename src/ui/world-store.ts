@@ -1,5 +1,5 @@
 /* 世界记录存储：桌面端 Go 原生数据接口就绪时以原生 KV/Blob 为真源，浏览器 IndexedDB 作只读备份与回退兜底；
-   原生不可用时自动静默回退浏览器 IndexedDB（planet-worlds-1.4.3），不占用 localStorage 配额。 */
+   桌面端断开时停止写入。静态网页仍可使用浏览器 IndexedDB（planet-worlds-1.4.3）。 */
 interface WorldStoreRecord {
     key?: string | undefined;
     engineVersion?: string | undefined;
@@ -215,7 +215,7 @@ interface WorldStoreScope {
         earthRef: Blob | null;
     }
 
-    function openBrowserStore(allowMissing: boolean, pendingRef: { p: Promise<void> | null }): Promise<IdbBootSnapshot | null> {
+    function openBrowserStore(allowMissing: boolean, pendingRef: { p: Promise<void> | null }, strictRead = false): Promise<IdbBootSnapshot | null> {
         return new Promise<IdbBootSnapshot | null>((resolve, reject) => {
             if (!G.indexedDB) {
                 if (allowMissing) { resolve(null); return; }
@@ -235,12 +235,12 @@ interface WorldStoreScope {
                 request.result.createObjectStore('state');
             };
             request.onerror = () => {
-                if (allowMissing) resolve(null);
+                if (allowMissing && !strictRead) resolve(null);
                 else reject(request.error || new Error('无法打开世界存储'));
             };
             request.onblocked = () => {
                 rejectedByBlock = true;
-                if (allowMissing) resolve(null);
+                if (allowMissing && !strictRead) resolve(null);
                 else reject(new Error('世界存储被其他页面占用'));
             };
             request.onsuccess = () => {
@@ -280,11 +280,11 @@ interface WorldStoreScope {
                 get.onsuccess = () => { snap.worlds = Array.isArray(get.result) ? userRecords(get.result as WorldRec[]) : []; };
                 tx.oncomplete = () => { if (allowMissing) opened.close(); resolve(snap); };
                 tx.onerror = () => {
-                    if (allowMissing) { opened.close(); resolve(null); }
+                    if (allowMissing) { opened.close(); if (strictRead) reject(new Error('无法读取旧世界列表')); else resolve(null); }
                     else reject(tx.error || new Error('无法读取世界记录'));
                 };
                 tx.onabort = () => {
-                    if (allowMissing) { opened.close(); resolve(null); }
+                    if (allowMissing) { opened.close(); if (strictRead) reject(new Error('无法读取旧世界列表')); else resolve(null); }
                     else reject(new Error('读取世界记录中断'));
                 };
             };
@@ -298,10 +298,22 @@ interface WorldStoreScope {
         const p = (async () => {
             const repo = G.WorldRepository;
             const nativeDetected = !!(repo && await repo.detectNative());
-            const idbSnap = await openBrowserStore(nativeDetected, ref);
+            const desktop = typeof document !== 'undefined' && !!document.querySelector?.('meta[name="planet-storage"][content="desktop"]');
+            if (desktop && !nativeDetected) throw new Error('未连接本机数据服务，无法打开存档');
+            let skipBrowser = false;
+            if (desktop) {
+                const ping = await fetch('/__planet_data__/ping', { cache: 'no-store', signal: AbortSignal.timeout(8000) });
+                if (!ping.ok || await ping.text() !== 'ok') throw new Error('数据目录不可用，已暂停存档写入');
+                skipBrowser = ping.headers.get('X-Planet-Browser-Import') === 'skip';
+            }
+            const migrated = skipBrowser || (desktop && repo && await repo.nativeGetKV('meta', 'native-source-v1'));
+            const hasLegacy = !desktop || !G.indexedDB?.databases || (!migrated &&
+                (await G.indexedDB.databases()).some(db => db.name === 'planet-worlds-1.4.3'));
+            const idbSnap = migrated || !hasLegacy ? null : await openBrowserStore(nativeDetected, ref, desktop);
 
             if (nativeDetected && repo) {
                 const switched = await repo.ensureNativePrimary({
+                    skipBrowser,
                     worlds: idbSnap?.worlds ?? [],
                     earth: idbSnap?.earth ?? null,
                     earthSeed: idbSnap?.seed ?? null,
@@ -316,6 +328,7 @@ interface WorldStoreScope {
                     const parsedWorlds = parseJson<WorldRec[]>(rawWorlds);
                     const parsedEarth = parseJson<WorldRec>(rawEarth);
                     const parsedSeed = parseJson<number>(rawSeed);
+                    if (desktop && rawWorlds !== null && !Array.isArray(parsedWorlds)) throw new Error('世界列表损坏，已停止写入');
                     cache = Array.isArray(parsedWorlds) ? userRecords(parsedWorlds) : [];
                     committed = copy(cache);
                     earth = parsedEarth && typeof parsedEarth === 'object' ? parsedEarth : null;
@@ -330,6 +343,7 @@ interface WorldStoreScope {
                     initialized = true;
                     return;
                 }
+                if (desktop) throw new Error((switched.error || '本机存档校验失败') + '。旧存档已保留。');
             }
 
             const fallbackSnap = idbSnap && db ? idbSnap : await openBrowserStore(false, ref);
@@ -381,6 +395,7 @@ interface WorldStoreScope {
             if (useNative && G.WorldRepository) {
                 const rawLatest = await G.WorldRepository.nativeGetKV('world-store', 'worlds');
                 const parsedLatest = parseJson<WorldRec[]>(rawLatest);
+                if (G.WorldRepository.desktop && rawLatest !== null && !Array.isArray(parsedLatest)) throw new Error('世界列表损坏，已停止写入');
                 const latest = Array.isArray(parsedLatest) ? userRecords(parsedLatest) : [];
                 const committedMap = new Map<string, string>(committed.map(w => [recId(w), JSON.stringify(w)]));
                 const merged = applyDelta(latest, delta, committedMap);

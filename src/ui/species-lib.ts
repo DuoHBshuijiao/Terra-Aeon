@@ -3,14 +3,14 @@
     const $ = (id: any): any => document.getElementById(id), clone = (x: any) => JSON.parse(JSON.stringify(x));
     const esc = (s: any) => String(s ?? '').replace(/[&<>"']/g, (c: any) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' } as any)[c]);
     const SEL = 'planet-species-selection-v2', CUS = 'planet-species-custom-v2', OVR = 'planet-species-override-v2';
-    const get = (k: any, d: any) => { try {
-        const v = JSON.parse(localStorage.getItem(k) || 'null');
+    const get = (k: string, d: unknown) => { try {
+        const v = JSON.parse((window.PlanetPreferences ?? localStorage).getItem(k) || 'null');
         return v == null ? d : v;
     }
-    catch (_: any) {
+    catch {
         return d;
     } };
-    const put = (k: any, v: any) => localStorage.setItem(k, JSON.stringify(v));
+    const put = (k: string, v: unknown): void => (window.PlanetPreferences ?? localStorage).setItem(k, JSON.stringify(v));
     const all = () => { const o = get(OVR, {}); return G.HumanRules.SPECIES.map((l: any) => ({ ...(o[l.id] || l), builtin: true, edited: !!o[l.id] })).concat(get(CUS, []).map((l: any) => ({ ...l, builtin: false }))).map((l: any)=>({...l,spaces:G.HumanRules.spaces(l)})); };
     function selection(libs = all()) {
         const stored = get(SEL, null), ids = new Set(libs.map((l: any) => l.id)), selected = [...new Set((Array.isArray(stored) ? stored : []).filter(id => ids.has(id)))];

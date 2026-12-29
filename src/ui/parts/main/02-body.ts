@@ -68,18 +68,18 @@ declare let auxOpen: any;
       <label class="cm-range"><span>不透明度</span><input type="range" min="0" max="100" step="1" value="${pct}" data-huma><b id="cmHumPct">${pct}%</b></label>
       <p class="note">0% 只看地形、水系与植被；越往右，地理底色越褪成灰度、人文颜色越浓，拉满就是灰度底图上的人文图。山、林、草、沙的符号始终保留。</p>`;
     }
-    let humTimer: any = 0;
-    const applyHum = (refresh: any = true) => { try {
-        localStorage.setItem('planet-compo-hum', appMain.aux.hum);
-        localStorage.setItem('planet-compo-huma', String(appMain.aux.humA));
+    let humTimer = 0;
+    const applyHum = (refresh: boolean = true): void => { try {
+        (window.PlanetPreferences ?? localStorage).setItem('planet-compo-hum', appMain.aux.hum);
+        (window.PlanetPreferences ?? localStorage).setItem('planet-compo-huma', String(appMain.aux.humA));
     }
-    catch (e: any) { /* */ } if (refresh) {
+    catch { /* */ } if (refresh) {
         map.refreshRaster();
         map.draw();
         renderLegendMain();
     } };
-    appMain.setCompoOverlay = ({ hum, humA }: any) => {
-        if (hum && HUM_LAYERS.some((x: any) => x[0] === hum))
+    appMain.setCompoOverlay = ({ hum, humA }: { hum?: string; humA?: number | string }) => {
+        if (hum && HUM_LAYERS.some(x => x[0] === hum))
             appMain.aux.hum = hum;
         if (humA !== undefined && isFinite(+humA))
             appMain.aux.humA = Math.max(0, Math.min(1, +humA));
@@ -178,8 +178,8 @@ declare let auxOpen: any;
         renderPanelMain(); if (G.Studio?.isOpen)
         G.Studio.onMapTopic(appMain.tab, appMain.topic()); map.refreshRaster(); map.draw(); renderLegendMain(); syncRollBtn(); }
     // 编辑器切换要改的内容时，地图跟着换到对应的专题图（改国家就看国家疆域图）
-    appMain.topicName = (k: any) => TOPIC_NAME[k] || '';
-    appMain.setTopic = (tab: any, topic: any) => {
+    appMain.topicName = (k: string) => TOPIC_NAME[k] || '';
+    appMain.setTopic = (tab: string, topic?: string): void => {
         if (topic === 'heritage') topic = 'poi';
         if (topic === 'magic' && !appMain.data?.magic) topic = 'terrain';
         const next = topic || appMain.topics[tab];
@@ -935,9 +935,9 @@ declare let auxOpen: any;
             return;
         appMain.aux.style = b.dataset.style;
         try {
-            localStorage.setItem('planet-map-style', appMain.aux.style);
+            (window.PlanetPreferences ?? localStorage).setItem('planet-map-style', appMain.aux.style);
         }
-        catch (er: any) { /* */ }
+        catch { /* */ }
         document.body.dataset['mapStyle'] = appMain.aux.style;
         renderStyles();
         renderLegendMain();

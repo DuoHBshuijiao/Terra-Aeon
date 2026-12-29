@@ -1377,9 +1377,9 @@
             S.palClosed = !S.palClosed;
             S.keepPalette = !S.palClosed;
             try {
-                localStorage.setItem('ed-pal-closed', S.palClosed ? '1' : '0');
+                (window.PlanetPreferences ?? localStorage).setItem('ed-pal-closed', S.palClosed ? '1' : '0');
             }
-            catch (err: any) { /* */ }
+            catch { /* */ }
             renderTools();
             return;
         }

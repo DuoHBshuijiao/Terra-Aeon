@@ -1136,10 +1136,22 @@
     }
     const HEIGHT_AUX = { elev: true, depth: true, lakes: true, snow: false, coast: true, landform: false, style: 'default', borders: false, nominal: false, gray: false };
     // ---------- 界面 ----------
-    let dlg: any, S: any, job: any = null;
-    function readPrefs(): any {
+    let dlg: any, S: any, job: ReturnType<typeof startJob> | null = null;
+    interface ExportPreferences {
+        rate?: Record<string, number>;
+        tab?: string;
+        vp?: { scale?: number; gratStyle?: string; gratCells?: number; gratScale?: string };
+        shift?: { key: string; x: number };
+        svg?: Record<string, unknown>;
+        gray?: Record<string, unknown>;
+        layers?: Record<string, unknown>;
+        topics?: Record<string, unknown> & { picked?: string[] };
+    }
+    function readPrefs(): ExportPreferences {
         try {
-            return JSON.parse(localStorage.getItem(PREFS) as string) || {};
+            const value: unknown = JSON.parse((window.PlanetPreferences ?? localStorage).getItem(PREFS) ?? '{}');
+            if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+            return value as ExportPreferences;
         }
         catch (e) {
             return {};
@@ -1149,10 +1161,10 @@
     // 像素/秒：先用初估，导出一次后按实测更新并记住（“约五分钟”那一档的倍数由它算出）
     const rate: Record<string, number> = { height: 1.3e6, map: 1e6 };
     for (const k of ['height', 'map'] as string[])
-        if (prefs.rate?.[k] > 2e5 && prefs.rate[k] < 3e7)
+        if (prefs.rate && prefs.rate[k] > 2e5 && prefs.rate[k] < 3e7)
             rate[k] = prefs.rate[k];
     const keep = () => { try {
-        localStorage.setItem(PREFS, JSON.stringify({ svg: S.svg, gray: S.gray, topics: { ...S.topics, picked: [...S.topics.picked] }, layers: S.layers, vp: S.vp ? { scale: S.vp.scale, gratStyle: S.vp.gratStyle, gratCells: S.vp.gratCells, gratScale: S.vp.gratScale } : undefined, tab: S.tab, rate, shift: { key: worldKey(), x: S.shift } }));
+        (window.PlanetPreferences ?? localStorage).setItem(PREFS, JSON.stringify({ svg: S.svg, gray: S.gray, topics: { ...S.topics, picked: [...S.topics.picked] }, layers: S.layers, vp: S.vp ? { scale: S.vp.scale, gratStyle: S.vp.gratStyle, gratCells: S.vp.gratCells, gratScale: S.vp.gratScale } : undefined, tab: S.tab, rate, shift: { key: worldKey(), x: S.shift } }));
     }
     catch (e) { } };
     function initState(initialTab?: string): void {
@@ -1162,7 +1174,7 @@
         const defaultScale = touchDevice ? 1 : sizes(w.W, w.H).filter((o: { w: number }) => o.w <= 11000).pop()?.m || 1;
         const p = readPrefs();
         const validTabs = ['viewport', 'svg', 'gray', 'topics', 'layers', 'pack'];
-        const chosenTab = initialTab && validTabs.includes(initialTab) ? initialTab : (validTabs.includes(p.tab) ? p.tab : 'svg');
+        const chosenTab = initialTab && validTabs.includes(initialTab) ? initialTab : (p.tab && validTabs.includes(p.tab) ? p.tab : 'svg');
         S = {
             tab: chosenTab,
             vp: captureViewportState(p.vp?.scale, p.vp?.gratStyle === 'none' && !p.vp.gratScale ? 'follow' : p.vp?.gratStyle, p.vp?.gratCells),
@@ -1185,12 +1197,12 @@
             if (!Number.isInteger(options.m) || options.m < 1) options.m = defaultScale;
         S.gray.format = imageExport.normalize(S.gray.format);
         S.topics.format = imageExport.normalize(S.topics.format);
-        S.shift = p.shift?.key === worldKey() ? ((Math.round(+p.shift.x) % w.W) + w.W) % w.W || 0 : 0;
+        S.shift = p.shift && p.shift.key === worldKey() ? ((Math.round(+p.shift.x) % w.W) + w.W) % w.W || 0 : 0;
         S.topics.picked = new Set([...S.topics.picked].filter((k: string) => typeof k === 'string' && Object.hasOwn(TOPIC_NAME, k) && available([k])));
         if (!S.topics.picked.size)
             S.topics.picked.add('terrain');
     }
-    const seg = (key: string, field: string, list: any, cur: unknown) => `<div class="xp-seg" role="group">${list.map(([v, label, sub]: any) => `<button type="button" data-k="${key}" data-f="${field}" data-v="${v}" aria-pressed="${String(v) === String(cur)}">${esc(label)}${sub ? `<small>${esc(sub)}</small>` : ''}</button>`).join('')}</div>`;
+    const seg = (key: string, field: string, list: readonly (readonly (string | number)[])[], cur: unknown) => `<div class="xp-seg" role="group">${list.map(([v, label, sub]) => `<button type="button" data-k="${key}" data-f="${field}" data-v="${v}" aria-pressed="${String(v) === String(cur)}">${esc(label)}${sub ? `<small>${esc(sub)}</small>` : ''}</button>`).join('')}</div>`;
     const chk = (key: string, field: string, label: string, on: boolean, hint?: string) => `<label class="xp-chk"><input type="checkbox" data-k="${key}" data-f="${field}"${on ? ' checked' : ''}><span>${esc(label)}${hint ? `<small>${esc(hint)}</small>` : ''}</span></label>`;
     const row = (title: string, body: string, note?: string) => `<div class="xp-row"><div class="xp-lab">${esc(title)}</div><div class="xp-ctl">${body}${note ? `<p class="xp-note">${note}</p>` : ''}</div></div>`;
     function rasterFormat(key: string): string {
@@ -1323,7 +1335,7 @@
     const reliefAux = (o: { coast: boolean; sea: string }, ow: number) => ({ elev: true, depth: true, lakes: true, snow: false, frost: false, coast: o.coast, landform: false, style: o.sea === 'gray' ? 'reliefGray' : 'relief', borders: false, nominal: false, gray: false, hum: null, humA: 0, dpr: 1, relief: 2.4, lineK: Math.max(1, ow / 3600) });
     const reliefOverlay = (o: { rivers: boolean; borders: boolean; graticule: boolean; gratStyle: GratStyle; gratCells: number; sea: string }): GratOverlayOptions => ({ rivers: o.rivers, borders: o.borders, graticule: o.gratStyle !== 'none', gratStyle: o.gratStyle, gratCells: o.gratCells, riverColor: o.sea === 'gray' ? 'rgba(128,132,140,.85)' : 'rgba(128,142,166,.88)', riverK: 0.62, borderColor: 'rgba(96,100,110,.75)', gratColor: 'rgba(255,255,255,.45)' });
     // 图幅预览：始终按不平移渲染一张小图并缓存，拖动时只在画布上环形重画，不再请求推演线程
-    const previews = new Map<string, any>();
+    const previews = new Map<string, { cancelled?: boolean; cv?: HTMLCanvasElement }>();
     let previewWorld: unknown = null;
     function dropPreview(key: string): void {
         const entry = previews.get(key);
@@ -1340,7 +1352,7 @@
         const entry = previews.get(key);
         if (entry) return entry.cv || null;
         if (previews.size >= 6) dropPreview(previews.keys().next().value as string);
-        const next: any = {};
+        const next: { cancelled?: boolean; cv?: HTMLCanvasElement } = {};
         previews.set(key, next);
         make(next).then((cv: HTMLCanvasElement) => {
             if (previews.get(key) !== next || previewWorld !== app().data || !dlg.open) {
@@ -1350,13 +1362,14 @@
             }
             next.cv = cv;
             if (dlg.open && !job) paintPan();
-        }, (error: any) => {
+        }, (error: unknown) => {
             if (previews.get(key) === next) previews.delete(key);
-            if (error !== CANCEL && error.name !== 'AbortError') console.warn(error);
+            const aborted = error && typeof error === 'object' && 'name' in error && error.name === 'AbortError';
+            if (error !== CANCEL && !aborted) console.warn(error);
         });
         return null;
     }
-    function panSource(): any {
+    function panSource(): HTMLCanvasElement | null {
         const w = world(), a = app(), relief = S.tab === 'gray' && S.gray.kind === 'relief', pw = Math.min(w.W, relief ? 1088 : 816), ph = Math.round(pw * w.H / w.W);
         if (relief) {
             const o = S.gray;
@@ -1409,7 +1422,7 @@
                 `黑 = <b>${fmtM(lo)}</b> · 白 = <b>${fmtM(hi)}</b> · 每级约 ${((hi - lo) / steps).toFixed(o.depth === 16 ? 2 : 1)} m。海平面为 0 m，对应灰度 ${Math.round(-lo / (hi - lo) * steps)}。换算式写入 PNG 元数据。`)
             + row('分辨率', resList('gray', o.m, 1, rate['height']), '高于网格的分辨率会补上缩放细节（与地图放大后看到的山体一致），不是简单拉伸。');
     }
-    let loadingThumbs: any = null;
+    let loadingThumbs: object | null = null;
     async function loadTopicThumbs(): Promise<void> {
       const a = app(), d = a.data;
       if (!d || loadingThumbs === d) return;
@@ -1462,7 +1475,7 @@
     }
     function paneTopics(): string {
         const o = S.topics, thumbs = app().thumbs || {};
-        const grid = TOPICS.map(([g, title, list]: any) => `<div class="xp-tg"><div class="xp-tgh"><b>${title}</b><button type="button" class="xp-link" data-all="${g}">全选</button></div><div class="xp-tiles">${list.filter(available).map(([k, n]: any) => { const base = k.split(':')[0]; return g !== 'season' ? `<label class="xp-tile"><input type="checkbox" data-topic="${k}"${o.picked.has(k) ? ' checked' : ''}><span class="xp-th">${thumbs[base] ? `<img src="${thumbs[base]}" alt="">` : ''}</span><span class="xp-tn">${esc(n)}</span></label>` : `<label class="xp-tile bare"><input type="checkbox" data-topic="${k}"${o.picked.has(k) ? ' checked' : ''}><span class="xp-tn">${esc(n)}</span></label>`; }).join('')}</div></div>`).join('');
+        const grid = TOPICS.map(([g, title, list]) => `<div class="xp-tg"><div class="xp-tgh"><b>${title}</b><button type="button" class="xp-link" data-all="${g}">全选</button></div><div class="xp-tiles">${list.filter(available).map(([k, n]) => { const base = k.split(':')[0]; return g !== 'season' ? `<label class="xp-tile"><input type="checkbox" data-topic="${k}"${o.picked.has(k) ? ' checked' : ''}><span class="xp-th">${thumbs[base] ? `<img src="${thumbs[base]}" alt="">` : ''}</span><span class="xp-tn">${esc(n)}</span></label>` : `<label class="xp-tile bare"><input type="checkbox" data-topic="${k}"${o.picked.has(k) ? ' checked' : ''}><span class="xp-tn">${esc(n)}</span></label>`; }).join('')}</div></div>`).join('');
         const n = o.picked.size;
         const water = o.format === 'png' ? row('水域', '<div class="xp-chks">'
             + chk('topics', 'transparentSea', '海洋透明', o.transparentSea)
@@ -1993,7 +2006,7 @@
         draw();
     }
     const CANCEL = new Error('已停止');
-    const check = (j: { cancelled: boolean; d?: unknown }): void => {
+    const check = (j: { cancelled?: boolean; d?: unknown }): void => {
         if (j.cancelled || (j.d !== undefined && app()?.data !== j.d))
             throw CANCEL;
     };
@@ -2131,7 +2144,7 @@
                 await exportTopics(j, w);
         }
         catch (error) {
-            if (job === j) {
+            if (Object.is(job, j)) {
                 if (error === CANCEL || j.cancelled)
                     status('已停止，设置已保留。没有请求下载。');
                 else {
@@ -2148,7 +2161,11 @@
         const el = (performance.now() - j.t0) / 1000;
         return done > 0.02 && el > 1.5 ? ` · 还需约 ${fmtTime(el * (1 - done) / done)}` : '';
     }
-    async function heightField(j: any, w: any, m: number, onBand: any, x0: number = 0): Promise<void> {
+    async function heightField(
+        j: Parameters<typeof check>[0], w: { W: number; H: number }, m: number,
+        onBand: (field: Awaited<ReturnType<typeof heightBand>>, y: number, rows: number, width: number, height: number) => void | Promise<void>,
+        x0: number = 0
+    ): Promise<void> {
         const ow = w.W * m, oh = w.H * m, s = 1 / m, rows = bandRows(ow);
         for (let y = 0; y < oh; y += rows) {
             check(j);
@@ -2157,7 +2174,18 @@
             await onBand(f, y, n, ow, oh);
         }
     }
-    async function exportSvg(j: any, w: any): Promise<void> {
+    interface SvgExportWorld {
+        W: number;
+        H: number;
+        km: number;
+        name: string;
+        d: {
+            smallLakes?: Float32Array | null;
+            qth?: number;
+            rivers?: { pts: Float32Array; offs: Int32Array; tiers: Uint8Array; widths?: Float32Array | null } | null;
+        };
+    }
+    async function exportSvg(j: ReturnType<typeof startJob>, w: SvgExportWorld): Promise<void> {
         const o = S.svg, m = o.detail, ow = w.W * m, oh = w.H * m;
         const field = new Float32Array(ow * oh), lake = o.lakes ? new Uint8Array(ow * oh) : null;
         let mn = Infinity, mx = -Infinity;
@@ -2181,7 +2209,7 @@
         const lineW = Math.max(0.35, ow / 6000);
         const measuredStrokes: Record<string, number> = {};
         if (o.rivers && d.rivers?.widths)
-            for (const metres of new Set(d.rivers.widths) as Set<number>)
+            for (const metres of new Set(d.rivers.widths))
                 if (metres) measuredStrokes[metres] = G.Hydro.riverWidthPixels(metres, w.km * 1000 / m);
         const opts = {
             scale: m, tol: 0.3, minArea: 1.5 * m, smooth: o.smooth, lines: o.lines, lineW, coast: o.coast, legend: o.legend,
@@ -2197,7 +2225,7 @@
             rivers: o.rivers && d.rivers ? { pts: d.rivers.pts, offs: d.rivers.offs, tiers: d.rivers.tiers, widths: d.rivers.widths, measuredStrokes, qth: d.qth, maxTier: m > 1 ? 3 : 2 } : null,
             riverW: Math.max(0.5, ow / 2600)
         };
-        const worker = new Worker('app/export-worker.js?build=1711r91');
+        const worker = new Worker('app/export-worker.js?build=1711r144');
         const blob = await new Promise<Blob>((resolve, reject) => {
             j.cancel = function () { this.cancelled = true; reject(CANCEL); };
             worker.onmessage = ({ data }: MessageEvent) => {
@@ -2218,7 +2246,7 @@
         save(blob, name);
         status(`已请求下载 <b>${esc(name)}</b> · ${fmtBytes(blob.size)} · ${use.length} 个高度档 · 用时 ${fmtTime((performance.now() - j.t0) / 1000)}`, 1);
     }
-    async function exportGray(j: any, w: any): Promise<void> {
+    async function exportGray(j: ReturnType<typeof startJob>, w: { W: number; H: number; name: string; km: number }): Promise<void> {
         status('测算海拔范围…', 0);
         await scanRange();
         const o = S.gray, m = o.m, ow = w.W * m, oh = w.H * m, { lo, hi } = grayRange(), sixteen = o.depth === 16, top = sixteen ? 65535 : 255, k = top / (hi - lo);
@@ -2231,7 +2259,7 @@
         const png = new PngStream(ow, oh, { depth: o.depth, color: 0, text });
         let mn = Infinity, mx = -Infinity, clipped = 0;
         try {
-            await heightField(j, w, m, async (f: any, y: number, n: number) => {
+            await heightField(j, w, m, async (f: Awaited<ReturnType<typeof heightBand>>, y: number, n: number) => {
                 const H = f.height, raw = new Uint8Array(H.length * (sixteen ? 2 : 1));
                 for (let i = 0; i < H.length; i++) {
                     const e = H[i];
@@ -2345,10 +2373,10 @@
         };
     }
     // The worker renders the same strips for previews and all raster formats.
-    async function rasterImage(j: any, w: any, ow: number, oh: number, topic: string, season: number, aux: any, ov: any, onProgress: any, output: string = 'png'): Promise<any> {
+    async function rasterImage(j: { cancelled?: boolean; d?: unknown }, w: any, ow: number, oh: number, topic: string, season: number, aux: { humA?: number; [key: string]: unknown }, ov: GratOverlayOptions, onProgress: ((fraction: number) => void) | null, output: string = 'png'): Promise<any> {
         const s = w.W / ow, rows = bandRows(ow), lines = overlayPainter(w, ov, ow);
         const symbols = topic === 'compo' ? await G.CompoMap.exportSymbols(app(), ow, ov.shift || 0, aux.humA) : null;
-        const poiLayer = topic === 'poi' && (G.PoiRender || G.MapIcons) ? (ctx: any, y: number, height: number) => {
+        const poiLayer = topic === 'poi' && (G.PoiRender || G.MapIcons) ? (ctx: CanvasRenderingContext2D, y: number, height: number) => {
             const k = ow / w.W, sh = ov.shift || 0, d = w.d, scaleMul = Math.max(1, ow / 2048);
             const view = { W: w.W, vx: -sh * k, vy: -y, s: k, vw: ow, vh: height, lv: 2 };
             ctx.save();
@@ -2370,7 +2398,7 @@
             }
             ctx.restore();
         } : null;
-        const paint = symbols || lines || poiLayer ? (ctx: any, y: number, height: number) => {
+        const paint = symbols || lines || poiLayer ? (ctx: CanvasRenderingContext2D, y: number, height: number) => {
           symbols?.(ctx, y, height);
           lines?.(ctx, y, height);
           poiLayer?.(ctx, y, height);
@@ -2378,7 +2406,7 @@
         const fullCanvas = output !== 'png', preview = output === 'preview';
         const transparentWater = !fullCanvas && ov.transparentWater;
         const cv = fullCanvas || paint ? document.createElement('canvas') : null;
-        let ctx: any;
+        let ctx: CanvasRenderingContext2D | null = null;
         if (cv) {
             cv.width = ow;
             cv.height = fullCanvas ? oh : rows;
@@ -2386,7 +2414,7 @@
             if (!ctx)
                 throw new Error('无法创建导出画布，请降低分辨率后重试');
         }
-        const png = fullCanvas ? null : new PngStream(ow, oh, { depth: 8, color: transparentWater ? 6 : 2, text: ov.text });
+        const png = fullCanvas ? null : new PngStream(ow, oh, { depth: 8, color: transparentWater ? 6 : 2, text: ov.text ?? {} });
         try {
             for (let y = 0; y < oh; y += rows) {
                 check(j);
@@ -2397,7 +2425,7 @@
                     ctx.putImageData(new ImageData(new Uint8ClampedArray(source.buffer as ArrayBuffer, source.byteOffset, ow * n * 4), ow, n), 0, fullCanvas ? y : 0);
                 if (png) {
                     let px: Uint8Array | Uint8ClampedArray = source;
-                    if (paint) {
+                    if (paint && ctx) {
                         paint(ctx, y, n);
                         px = ctx.getImageData(0, 0, ow, n).data;
                     }
@@ -2423,7 +2451,7 @@
                 check(j);
                 return result;
             }
-            paint?.(ctx, 0, oh);
+            if (ctx) paint?.(ctx, 0, oh);
             if (preview)
                 return cv;
             const blob = await imageExport.encode(cv, output);
@@ -2447,7 +2475,7 @@
             }
         }
     }
-    async function exportRelief(j: any, w: any): Promise<void> {
+    async function exportRelief(j: ReturnType<typeof startJob>, w: Parameters<typeof exportGray>[1]): Promise<void> {
         const o = S.gray, m = o.m, ow = w.W * m, oh = w.H * m;
         const ov = Object.assign(reliefOverlay(o), { shift: S.shift, text: { Title: `${w.name} · 晕渲底图${sourceTag('terrain')}`, Description: `Shaded relief ${ow}x${oh}, equirectangular, ~${(w.km / m).toFixed(2)} km/px, center longitude ${centerLon()}.`, Software: '星球推演 · 世界生成器' } });
         const r = await rasterImage(j, w, ow, oh, 'terrain', 0, reliefAux(o, ow), ov, (p: number) => status(`渲染并压缩 ${Math.round(p * 100)}%${eta(j, p)}`, p * 0.98), o.format);
@@ -2456,9 +2484,9 @@
         save(r.blob, name);
         status(`已请求下载 <b>${esc(name)}</b> · ${fmtBytes(r.blob.size)} · 用时 ${fmtTime((performance.now() - j.t0) / 1000)}`, 1);
     }
-    async function exportTopics(j: any, w: any): Promise<void> {
+    async function exportTopics(j: ReturnType<typeof startJob>, w: { W: number; H: number; name: string }): Promise<void> {
         const o = S.topics, m = o.m, ow = w.W * m, oh = w.H * m, format = o.format;
-        const picked = TOPICS.flatMap((g: any) => g[2].map((x: any) => x[0])).filter((k: string) => o.picked.has(k)), files: Parameters<typeof zipStore>[0] = [];
+        const picked = TOPICS.flatMap(g => g[2].map(x => x[0])).filter((k: string) => o.picked.has(k)), files: Parameters<typeof zipStore>[0] = [];
         const transparentWater = format === 'png' && (o.transparentSea || o.transparentLakes)
             ? { sea: o.transparentSea, lakes: o.transparentLakes } : null;
         const waterTag = transparentWater ? (o.transparentSea && o.transparentLakes ? '-水域透明' : o.transparentSea ? '-海洋透明' : '-湖泊透明') : '';
@@ -2486,7 +2514,7 @@
     function rasterText(w: { name: string }, label: string): Record<string, string> {
         return { Title: w.name + ' · ' + label, Projection: 'equirectangular', LongitudeShift: String(S.shift), Software: '星球推演 · 世界生成器' };
     }
-    async function exportLayers(j: any, w: any): Promise<void> {
+    async function exportLayers(j: ReturnType<typeof startJob>, w: any): Promise<void> {
         const m = S.topics.m, ow = w.W * m, oh = w.H * m, rows = bandRows(ow);
         const paths = app().map.paths, picked = pickedLayers(), files: Parameters<typeof zipStore>[0] = [];
         const canvas = document.createElement('canvas');
@@ -2529,7 +2557,7 @@
             canvas.height = 0;
         }
     }
-    function saveRasterSet(j: any, files: Parameters<typeof zipStore>[0], zipName: string): void {
+    function saveRasterSet(j: Parameters<typeof check>[0] & { t0: number }, files: Parameters<typeof zipStore>[0], zipName: string): void {
         check(j);
         let blob: Blob | undefined, name = zipName;
         const total2 = files.reduce((s2: number, f: { size: number }) => s2 + f.size, 0);
@@ -2581,13 +2609,14 @@
         for (const k of wk) {
             if (!G.PoiUI) break;
             // 工程段按地理走向排列，始修段不一定排在首位。
-            const parts = (k.segs || []).map((_seg: unknown, i: number) => G.PoiUI.workProfile(k, i));
+            const parts: { seg0: { start: number; siteLost?: boolean; builder?: { country?: string } }; effTags: string[];
+                cat: { name: string }; proto: { name: string }; kpiVal: string | number }[] = (k.segs || []).map((_seg: unknown, i: number) => G.PoiUI.workProfile(k, i));
             if (!parts.length) {
                 row(nameOf('work:' + k.id, k.name), k.cat || '工程', st[k.now] || k.now, k.builder?.country || '历代王朝', '—', Number.isFinite(k.start) ? fmtY(k.start) : '—', '—');
                 continue;
             }
-            const first = parts.reduce((acc: any, b: any) => acc.seg0.start <= b.seg0.start ? acc : b);
-            const effects = parts.map(({ seg0, effTags }: any, i: number) =>
+            const first = parts.reduce((acc, b) => acc.seg0.start <= b.seg0.start ? acc : b);
+            const effects = parts.map(({ seg0, effTags }, i: number) =>
                 (parts.length > 1 ? `第${i + 1}段：` : '') + (seg0.siteLost ? '原址已失效' : effTags.join('、')));
             row(nameOf('work:' + k.id, k.name), `${first.cat.name} · ${first.proto.name}`, st[k.now] || k.now,
                 first.seg0.builder?.country || '历代王朝', first.kpiVal, fmtY(first.seg0.start), effects.join('。'));

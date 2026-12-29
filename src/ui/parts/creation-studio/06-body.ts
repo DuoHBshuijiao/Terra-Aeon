@@ -940,12 +940,21 @@
     // 都直接画在这张地图上，并取得地图的原分辨率高程作为预览与应用的底图
     const WORLD_DRAFTS = 'planet-creation-world-drafts-v1';
     const worldDrafts = () => { try {
-        const m = JSON.parse(localStorage.getItem(WORLD_DRAFTS) || '{}');
+        const repo = draftRepo();
+        const m = JSON.parse((repo ? repo.draftMeta(WORLD_DRAFTS) : localStorage.getItem(WORLD_DRAFTS)) || '{}');
         return m && typeof m === 'object' ? m : {};
     }
-    catch (e: any) {
+    catch {
         return {};
     } };
+    function storeDraftLinks(links: Record<string, string>): void {
+        const repo = draftRepo();
+        if (repo) void repo.setDraftMeta(WORLD_DRAFTS, JSON.stringify(links)).catch((err: unknown) => {
+            console.warn('无法保存底稿关联', err);
+            app?.toast?.('无法保存底稿关联，请检查数据盘');
+        });
+        else localStorage.setItem(WORLD_DRAFTS, JSON.stringify(links));
+    }
     function linkDraft(key: any, id: any) {
         if (!key)
             return;
@@ -956,7 +965,7 @@
             links[key] = id;
         else
             delete links[key];
-        localStorage.setItem(WORLD_DRAFTS, JSON.stringify(links));
+        storeDraftLinks(links);
     }
     function moveDraft(from: any, to: any, id: any) {
         if (!to)
@@ -965,7 +974,7 @@
         if (from !== to && links[from] === id)
             delete links[from];
         links[to] = id;
-        localStorage.setItem(WORLD_DRAFTS, JSON.stringify(links));
+        storeDraftLinks(links);
     }
     const curWorldKey = () => { try {
         return app.worldKey ? app.worldKey() : app.state ? G.Config.encode(app.state) : '';
@@ -1281,7 +1290,7 @@
             return; if (keepOld) {
             const links = worldDrafts();
             links[to] = id;
-            localStorage.setItem(WORLD_DRAFTS, JSON.stringify(links));
+            storeDraftLinks(links);
         }
         else
             moveDraft(from, to, id); }, init: (a: any) => { app = a; buildStudio(); syncToggle(); }, startDialog, buildHistoryCopy, chooseStep, stepStatus, blank: (settings: any, name: any, geography: any) => newWorld('blank', settings, name, geography), editWorld, open: open, close: close, exit: () => { if (on && !S.busy)

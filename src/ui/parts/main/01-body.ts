@@ -13,19 +13,19 @@
     const appMain: any = {
         data: null, tab: 'geo', topics: { geo: 'terrain', human: 'country', season: 'sprecip', plates: 'plates' }, season: 0,
         aux: { elev: true, depth: true, grid: false, coast: true, lakes: true, snow: true, landform: true, style: (() => { try {
-                return localStorage.getItem('planet-map-style') || 'default';
+                return (window.PlanetPreferences ?? localStorage).getItem('planet-map-style') || 'default';
             }
             catch (e) {
                 return 'default';
             } })(), frost: false, polar: true, rivers: true, names: true, cities: true, roads: true, borders: false, nominal: false, works: true, wonders: true, naturals: true,
             // 综合地图的人文叠图：叠哪一张人文图、不透明度（0 只看地理；拉满时地理底色褪成灰度，人文颜色盖在上面）
             hum: (() => { try {
-                return localStorage.getItem('planet-compo-hum') || 'country';
+                return (window.PlanetPreferences ?? localStorage).getItem('planet-compo-hum') || 'country';
             }
             catch {
                 return 'country';
             } })(), humA: (() => { try {
-                const v = parseFloat(localStorage.getItem('planet-compo-huma') ?? '');
+                const v = parseFloat((window.PlanetPreferences ?? localStorage).getItem('planet-compo-huma') ?? '');
                 return isFinite(v) ? Math.max(0, Math.min(1, v)) : 0;
             }
             catch {
@@ -39,7 +39,7 @@
     G.app = appMain;
     appMain.magicCommand = (key: string) => G.MagicMap.command(appMain, key, pick);
     // ---------- 专题注记文字：类别名 + 小字说明 + 注记颜色（取该类配色加深）+ 可改名的对象 ----------
-    const BINS: any = {
+    const BINS: Record<string, string[][]> = {
         pop: [['人烟稀少'], ['人口稀疏'], ['人口中等'], ['人口稠密'], ['人口密集']],
         agri: [['不宜农耕', '低于 20 分'], ['农业潜力低', '20–45 分'], ['农业潜力中等', '45–70 分'], ['农业潜力高', '70 分及以上']],
         habit: [['不宜居', '低于 20 分'], ['宜居度低', '20–45 分'], ['宜居度中等', '45–70 分'], ['宜居度高', '70 分及以上']],
@@ -89,7 +89,7 @@
     }
     appMain.dejureName = (o: { aliasBare?: string; bare?: string; suffix: string; name: string }) => appMain.noPrefix && o.aliasBare ? o.aliasBare : appMain.noPrefix && o.bare ? o.bare + o.suffix : o.name; // 直属头衔（分治后旧帝国的余部称“西×”）
     appMain.dejureRootName = (o: { bare?: string; suffix: string; rootName?: string; name: string }) => appMain.noPrefix && o.bare ? o.bare + o.suffix : o.rootName || o.name; // 按法统看：本名
-    appMain.zoneText = (t: any, z: any) => {
+    appMain.zoneText = (t: string, z: { c: number; ri?: number }) => {
         const d = appMain.data, pal = d.pal, c = z.c;
         if (t === 'species') {
             const o = d.species[c];
@@ -112,22 +112,23 @@
             return o ? [appMain.djRoot ? appMain.dejureRootName(o) : appMain.dejureName(o), '', palInk(pal.dejure, c, o.rank === 'e' ? 0.38 : 0.45)] : [];
         }
         if (t === 'system' && G.AdminSys) {
-            const k: any = G.AdminSys.ORDER[c], col = G.AdminSys.COL[k];
+            const k: string = G.AdminSys.ORDER[c], col = G.AdminSys.COL[k];
             return k ? [G.AdminSys.NAME[k], '', col ? `rgb(${col.map((v: number) => Math.round(v * 0.55)).join(',')})` : null] : [];
         }
         if (t === 'koppen') {
-            const k: any = d.koppenTypes[c];
+            const k: [string, string, string] | undefined = d.koppenTypes[c];
             return k ? [k[1], k[0], hexInk(k[2], 0.48)] : [];
         }
         if (t === 'biome') {
-            const k: any = d.biomeTypes[c];
+            const k: [string, string] | undefined = d.biomeTypes[c];
             return k ? [k[0], '', hexInk(k[1], 0.45)] : [];
         }
         if (t === 'soil') {
-            const k: any = G.Soil.TYPES[c];
+            const k: [string, string, string] | undefined = G.Soil.TYPES[c];
             return k ? [k[1], '', hexInk(k[2], c === 1 || c === 6 || c === 11 ? 0.42 : 0.5)] : [];
         }
         if (t === 'basin') {
+            if (z.ri == null) return [];
             const preview = G.Studio?.terrainPreview, r = (preview?.riverNames || d.riverNames)[z.ri];
             return r ? [r.name + '流域', '', palInk(preview?.basinPalette || pal.basin, c, 0.45), 'river:' + z.ri] : [];
         }
@@ -164,7 +165,7 @@
         const t = appMain.topic();
         if (t === appMain._auxTopic)
             return;
-        const m: any = appMain.auxMem[appMain._auxTopic] = {};
+        const m: Record<string, boolean> = appMain.auxMem[appMain._auxTopic] = {};
         for (const k of TOPIC_AUX)
             m[k] = appMain.aux[k];
         Object.assign(appMain.aux, appMain.auxMem[t] || auxDefault(t));
@@ -185,7 +186,7 @@
         const k = id.slice(0, idx), v = id.slice(idx + 1);
         if (k === 'wonder') return (appMain.data.wonders || []).find((x: { id: string | number }) => x.id === v) || null;
         if (k === 'work') return (appMain.data.works || []).find((x: { id: string | number }) => x.id === v) || null;
-        if (k === 'natural') return (appMain.data.naturals || []).find((x: any) => x.id === v) || null;
+        if (k === 'natural') return (appMain.data.naturals || []).find((x: { id: string | number }) => x.id === v) || null;
         if (k === 'fort') return (appMain.data.forts || []).find((x: { id: number | string }) => String(x.id) === v) || null;
         if (k === 'heritage') {
             const list = appMain.data.heritage || [];
@@ -194,7 +195,7 @@
         const arr = appMain.data[NAME_SRC[k]];
         return arr ? arr[+v] : null;
     }
-    appMain.nameOf = (id: any, def: any) => appMain.names[id] || def;
+    appMain.nameOf = (id: string, def: string): string => appMain.names[id] || def;
     function applyNames() {
         for (const [id, v] of Object.entries(appMain.names)) {
             if (id === 'world' || fixedEarthName(id))
@@ -209,9 +210,9 @@
     }
     // ---------- 关闭国号前缀（人文图与历史图共用）：后唐帝国 → 唐帝国；改过名的国家照用你起的名字 ----------
     appMain.noPrefix = (() => { try {
-        return localStorage.getItem('planet-no-prefix') === '1';
+        return (window.PlanetPreferences ?? localStorage).getItem('planet-no-prefix') === '1';
     }
-    catch (e: any) {
+    catch (e: unknown) {
         return false;
     } })();
     function applyPrefix() {
@@ -232,10 +233,10 @@
                 k.name = gen;
         });
     }
-    appMain.setNoPrefix = (v: any) => {
+    appMain.setNoPrefix = (v: unknown) => {
         appMain.noPrefix = !!v;
         try {
-            localStorage.setItem('planet-no-prefix', appMain.noPrefix ? '1' : '0');
+            (window.PlanetPreferences ?? localStorage).setItem('planet-no-prefix', appMain.noPrefix ? '1' : '0');
         }
         catch { /* */ }
         applyPrefix();
@@ -296,19 +297,20 @@
         if (G.DeepMap && typeof G.DeepMap.refreshNames === 'function')
             G.DeepMap.refreshNames();
     }
-    let nameEditor: any = null;
-    appMain.objName = (id: any) => { if (id === 'world')
+    type MainNameEditor = HTMLDivElement & { _cancelRename?: () => void };
+    let nameEditor: MainNameEditor | null = null;
+    appMain.objName = (id: string) => { if (id === 'world')
         return mainDollar('worldName').textContent; const o = objOf(id); return o ? o.name : (appMain.names[id] ?? null); };
     appMain.worldKey = () => G.Config.encode(appMain.state);
     appMain.tileKey = () => G.Config.tileKey ? G.Config.tileKey(appMain.state) : G.Config.encode(appMain.state);
     appMain.isBuiltinEarth = () => appMain.state?.earthReference === true;
-    appMain.setRaw = (id: any, v: any) => { if (!fixedEarthName(id)) { appMain.names[id] = v; saveWorld(); } };
+    appMain.setRaw = (id: string, v: string) => { if (!fixedEarthName(id)) { appMain.names[id] = v; saveWorld(); } };
     appMain.editName = (current: string, cx: number, cy: number, onSave: (v: string) => void) => {
         if (nameEditor) {
             if (typeof nameEditor._cancelRename === 'function') nameEditor._cancelRename();
             else nameEditor.remove();
         }
-        const box = document.createElement('div') as HTMLDivElement & { _cancelRename?: () => void };
+        const box: MainNameEditor = document.createElement('div');
         box.className = 'name-editor';
         box.innerHTML = `<input value="${escMain(current || '')}" maxlength="40"><small>回车保存 · Esc 取消 · 清空恢复原名</small>`;
         document.body.appendChild(box);
@@ -338,7 +340,7 @@
             if (typeof nameEditor._cancelRename === 'function') nameEditor._cancelRename();
             else nameEditor.remove();
         }
-        const box = document.createElement('div') as HTMLDivElement & { _cancelRename?: () => void };
+        const box: MainNameEditor = document.createElement('div');
         box.className = 'name-editor place-name-editor';
         const target = objOf(id);
         const original = target?._n0 ?? target?._orig ?? (id==='world' ? appMain.data.stats.worldName+'星' : current);
@@ -376,8 +378,15 @@
             if (!box.contains(e.relatedTarget as Node|null)) finish(false);
         });
     };
-    document.addEventListener('dblclick', (e: any) => { const el = e.target.closest('[data-name-id]'); if (!el || !appMain.data)
-        return; e.preventDefault(); const id = el.dataset.nameId; const cur = id === 'world' ? mainDollar('worldName').textContent : ((objOf(id) || {}).name || appMain.names[id] || (el.textContent || '').trim()); appMain.onRename(id, cur, e.clientX, e.clientY); });
+    document.addEventListener('dblclick', (e: MouseEvent) => {
+        if (!(e.target instanceof Element)) return;
+        const el = e.target.closest<HTMLElement>('[data-name-id]');
+        const id = el?.dataset['nameId'];
+        if (!el || !id || !appMain.data) return;
+        e.preventDefault();
+        const cur = id === 'world' ? mainDollar('worldName').textContent : ((objOf(id) || {}).name || appMain.names[id] || (el.textContent || '').trim());
+        appMain.onRename(id, cur, e.clientX, e.clientY);
+    });
     // ---------- Worker ----------
     let worker!: Worker, seq = 0, readySeq = 0;
     const pending = new Map();
@@ -391,7 +400,9 @@
             toastMain(error.message, 9000);
     }
     function startWorker() {
-        worker = new Worker('core/worker.js?build=1711r91');
+        const desktop = document.querySelector?.('meta[name="planet-storage"][content="desktop"]');
+        const storageID = window.PlanetPreferenceSeed?.storageID ?? '';
+        worker = new Worker('core/worker.js?build=1711r144' + (desktop ? '&storage=desktop&root=' + encodeURIComponent(storageID) : ''));
         const owner = worker;
         worker.onmessage = (e: MessageEvent) => { if (owner === worker) onMsg(e.data); };
         worker.onerror = (e: ErrorEvent) => { if (owner === worker) failWorkerPending(new Error('推演线程失败：' + (e.message || '未知错误'))); };
@@ -434,7 +445,7 @@
         catch { /* Worker 已不可用 */ }
         request.reject(new DOMException('历史加载已取消', 'AbortError'));
     };
-    appMain.generatePerson = async (request: any) => {
+    appMain.generatePerson = async (request: { id: string; worldKey: string; seed: string }) => {
         if (!appMain.state || !appMain.data || pendingGeneration)
             throw new Error('请先打开世界并等待推演完成。');
         // 个人地球的存档键固定；即便键不变，也不能把上一张地图的回执写回新图。
@@ -523,7 +534,7 @@
                         tile.resolve();
                     }
                 }
-                catch (error: any) {
+                catch (error: unknown) {
                     pending.delete(m.id);
                     tile.reject(error);
                     postMain({ type: 'cancelRender', id: m.id });
@@ -547,7 +558,7 @@
                 return; // 已取消的请求可能仍在 Worker 中完成
             if (request) {
                 pending.delete(m.id);
-                const error: any = new Error(m.message);
+                const error: Error & { provinceSeat?: unknown } = new Error(m.message);
                 if (m.provinceSeat)
                     error.provinceSeat = m.provinceSeat;
                 request.reject(error);
@@ -590,7 +601,7 @@
     }
     appMain.render = function (req: any, onPixels: any) {
         const id = ++seq;
-        const p = new Promise((resolve: any, reject: any) => {
+        const p = new Promise((resolve: (v: unknown) => void, reject: (e: unknown) => void) => {
             pending.set(id, { resolve, reject, onPixels, type: 'render' });
             try { postMain({ type: 'render', id, req }); }
             catch (error: unknown) { pending.delete(id); reject(error); }
@@ -704,7 +715,7 @@
         const note = mainDollar('progNote');
         note.hidden = false;
         note.textContent = error.message.split('\n')[0];
-        let actions: any = mainDollar('generationErrorActions');
+        let actions: HTMLElement = mainDollar('generationErrorActions');
         if (!actions) {
             actions = document.createElement('div');
             actions.id = 'generationErrorActions';
@@ -730,8 +741,8 @@
         add('修改设置', () => {
             mainDollar('progress').hidden = true;
             if (restartWorker || failed.finishing) discardWorkerMain();
-            const libraries = [['libs', () => G.Home.snapshot()], ['rlibs', () => G.RelLib.snapshot()], ['slibs', () => G.SpeciesLib.snapshot()]];
-            const before = libraries.map(([, snapshot]: any) => { try {
+            const libraries: [string, () => unknown][] = [['libs', () => G.Home.snapshot()], ['rlibs', () => G.RelLib.snapshot()], ['slibs', () => G.SpeciesLib.snapshot()]];
+            const before = libraries.map(([, snapshot]) => { try {
                 return JSON.stringify(snapshot());
             }
             catch (_: unknown) {
@@ -740,7 +751,7 @@
             G.Wizard.open(failed.state, (st: any) => {
                 freshRules(st);
                 try {
-                    libraries.forEach(([key, snapshot]: any, i: any) => { const current = snapshot(); if (JSON.stringify(current) !== before[i])
+                    libraries.forEach(([key, snapshot], i) => { const current = snapshot(); if (JSON.stringify(current) !== before[i])
                         st[key] = current; });
                 }
                 catch (error: any) {
@@ -870,7 +881,7 @@
             if (pendingGeneration === task) generationFailed(error instanceof Error ? error : new Error(String(error)));
         }
     }
-    function onProgress(m: any) {
+    function onProgress(m: { stage: string; f?: number }) {
         if (!pendingGeneration) return;
         if (/本机(快照|存档)/.test(m.stage) && !m.stage.includes('保存'))
             mainDollar('progress').dataset.snapshot = m.stage.split(' · ').pop()?.split('，')[0] || '';
@@ -890,7 +901,7 @@
                 return; t.textContent = list[Math.floor(Math.random() * list.length)]; t.style.opacity = '1'; }, 160);
         }
     }
-    function spinGlobe(job: any) {
+    function spinGlobe(job: unknown) {
         if (mainDollar('progress').hidden || pendingGeneration !== job)
             return;
         const c = mainDollar('spinGlobe').getContext('2d')!, t = (performance.now() - spinT) / 1000;
@@ -965,12 +976,12 @@
         appMain.historyShore = appMain.earthGeography ? (() => {
             const {width:w,height:h,elev,outlineLakes:lakes,shoreline,lakeShore,shoreSubdivisions:size=32} = appMain.earthGeography;
             let sample: any;
-            return (x: any,y: any) => {
+            return (x: number, y: number) => {
                 if(!sample) {
                     const shore=G.TerrainImport.surveyedMask(w,h,size,shoreline,(i: number)=>elev[i]>0 || !!lakes[i]);
                     const lake=lakeShore && G.TerrainImport.surveyedMask(w,h,size,lakeShore,(i: number)=>!!lakes[i]);
                     const anchor=G.TerrainImport.shoreAnchor(w,h,elev,lakes,shore,lake);
-                    sample=(x: any,y: any)=>shore(x,y)>0 && !(lake?.(x,y)>0) ? anchor(x,y) : -1;
+                    sample=(x: number,y: number)=>shore(x,y)>0 && !(lake?.(x,y)>0) ? anchor(x,y) : -1;
                 }
                 return sample(x,y);
             };
@@ -1148,8 +1159,8 @@
     const map = new G.MapView(mainDollar('map'), appMain);
     appMain.map = map;
     // 把主要河流画进球体纹理
-    const paintRivers = (x: any, w: any) => { if (!(appMain.aux.rivers && map.paths))
-        return; const k: any = w / appMain.data.W; x.setTransform(k, 0, 0, k, 0, 0); x.strokeStyle = '#4b8fc6'; x.lineCap = 'round'; const rp = map.riverPaths(null); [0, 1].forEach((t: any) => [1, 2, 3, 4].forEach((i: any) => { x.lineWidth = (0.5 + i * 0.35) / k; x.stroke(rp.byTier[t].cls[i]); })); map.strokeMeasuredRivers(x, rp, k); x.setTransform(1, 0, 0, 1, 0, 0); };
+    const paintRivers = (x: CanvasRenderingContext2D, w: number): void => { if (!(appMain.aux.rivers && map.paths))
+        return; const k = w / appMain.data.W; x.setTransform(k, 0, 0, k, 0, 0); x.strokeStyle = '#4b8fc6'; x.lineCap = 'round'; const rp = map.riverPaths(null); [0, 1].forEach((t) => [1, 2, 3, 4].forEach((i) => { x.lineWidth = (0.5 + i * 0.35) / k; x.stroke(rp.byTier[t].cls[i]); })); map.strokeMeasuredRivers(x, rp, k); x.setTransform(1, 0, 0, 1, 0, 0); };
     // 首页星球与星图小星球靠海色分陆海、描海岸线，所以它们的纹理固定按默认地形风格出，
     // 不随所选地图风格（羊皮纸、水墨……海不是蓝的）、专题或历史里的灰度走。
     const PLANET_THUMB_V = 2;
@@ -1388,12 +1399,12 @@
     };
     const GROUP_ORDER = ['t', 'c', 'm', 's', 'h'];
     appMain.groupRollVersion = (t: any) => { const g = appMain.isBuiltinEarth() && t === 'basin' ? 'c' : ROLL_GROUP[t]; return g && appMain.state ? (G.Config.rollsOf(appMain.state)[g] || 0) + 1 : 1; };
-    appMain.soloRollVersion = (t: any) => appMain.state && G.Config.soloRollsOf ? (G.Config.soloRollsOf(appMain.state)[t] || 0) + 1 : 1;
+    appMain.soloRollVersion = (t: string) => appMain.state && G.Config.soloRollsOf ? (G.Config.soloRollsOf(appMain.state)[t] || 0) + 1 : 1;
     appMain.rollVersion = (t: any) => {
         const gv = appMain.groupRollVersion(t), sv = appMain.soloRollVersion(t);
         return gv + (sv - 1);
     };
-    function soloRerollActive(st: any, topic: any, count: any, rerollMeta: any) {
+    function soloRerollActive(st: any, topic: string, count: number, rerollMeta: any) {
         if (pendingGeneration) {
             toastMain('当前世界仍在推演，请等待完成');
             return;
@@ -1494,7 +1505,7 @@
         }
         generate(st, null, undefined, { reroll: baseMeta });
     };
-    function rollDialog(topic: any) {
+    function rollDialog(topic: string) {
         const g = appMain.rollGroupOf(topic);
         if (!g) {
             const s = appMain.rollStates()[topic];
@@ -1504,7 +1515,7 @@
         }
         const soloVer = appMain.soloRollVersion(topic), groupVer = appMain.groupRollVersion(topic);
         const name = TOPIC_NAME[topic] || ROLL_INFO[g][0];
-        const same = Object.entries(ROLL_GROUP).filter(([k, v]: any) => v === g && k !== topic && TOPIC_NAME[k] && !appMain.rollLock(k)).map(([k]: any) => TOPIC_NAME[k]);
+        const same = Object.entries(ROLL_GROUP).filter(([k, v]) => v === g && k !== topic && TOPIC_NAME[k] && !appMain.rollLock(k)).map(([k]) => TOPIC_NAME[k]);
         const info = appMain.editInfo, kept = info ? [...info.edited].map((k: any) => LAYER_LABEL[k]) : [];
         if (info && info.terrain)
             kept.unshift('地形');

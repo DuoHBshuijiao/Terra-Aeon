@@ -586,7 +586,7 @@ interface Window {
     const tipList = () => histTip() ? TL_TIP_FIELDS : TIP_FIELDS, tipLabel = () => histTip() ? TL_TIP_LABEL : TIP_LABEL, tipDefaults = (t: any) => (histTip() ? TL_TIP_DEFAULT : TIP_DEFAULT)[t] || [];
     const TIP_KEY = 'planet-tip-fields';
     let tipCustom: any = (() => { try {
-        const o = JSON.parse(localStorage.getItem(TIP_KEY) || '{}');
+        const o = JSON.parse((window.PlanetPreferences ?? localStorage).getItem(TIP_KEY) || '{}');
         return o && typeof o === 'object' && !Array.isArray(o) ? o : {};
     }
     catch (er: any) {
@@ -596,7 +596,7 @@ interface Window {
     const tipTopicName = (t: any) => t.startsWith('tl-') ? '历史地图 · ' + (TL_LAYER_NAME[t.slice(3)] || '') : t === 'season' ? '季节' : TOPIC_NAME[t] || t;
     function tipFields() { const t = tipTopic(), c = tipCustom[t], L = tipLabel(); return new Set(Array.isArray(c) ? c.filter((k: any) => L[k]) : tipDefaults(t).length ? tipDefaults(t) : ['coord', 'elev']); }
     function saveTipCustom() { try {
-        localStorage.setItem(TIP_KEY, JSON.stringify(tipCustom));
+        (window.PlanetPreferences ?? localStorage).setItem(TIP_KEY, JSON.stringify(tipCustom));
     }
     catch (er: any) { /* */ } }
     // 每一项只在该处有意义时给出行；没有的就不显示
@@ -1432,7 +1432,7 @@ interface Window {
             void verifyImportedPack(importedRecord, stored);
         return rec;
     }
-    // 关联的世界文件句柄（File System Access）：优先按记录版本键存在 IndexedDB，向后兼容旧 key，刷新页面后仍记得保存位置
+    // 文件写入授权不能序列化到数据盘。桌面只在当前页面内保留，浏览器版保留原有 IndexedDB 行为。
     const fileHandleKey = (recOrKey: any) => {
         if (recOrKey && typeof recOrKey === 'object')
             return `${recOrKey.key ?? ''}\0${recOrKey.engineVersion ?? ''}\0${recOrKey.rulesVersion ?? ''}`;
@@ -1446,6 +1446,21 @@ interface Window {
         return idx >= 0 ? s.slice(0, idx) : s;
     };
     const files = (() => {
+        if (G.WorldRepository?.desktop) {
+            type FileHandle = Awaited<ReturnType<NonNullable<Window['showSaveFilePicker']>>>;
+            const handles = new Map<string, FileHandle>();
+            return {
+                get: async (rec: unknown) => handles.get(fileHandleKey(rec)),
+                set: async (rec: unknown, handle: FileHandle) => { handles.set(fileHandleKey(rec), handle); },
+                del: async (rec: unknown) => { handles.delete(fileHandleKey(rec)); },
+                transfer: async (from: unknown, to: unknown) => {
+                    const a = fileHandleKey(from), b = fileHandleKey(to), handle = handles.get(a);
+                    if (!handle || a === b) return;
+                    if (!handles.has(b)) handles.set(b, handle);
+                    handles.delete(a);
+                }
+            };
+        }
         const open = () => G.WorldStore.openDb('planet-forge-files', 1, 'h');
         const tx = (mode: any, fn: any) => open().then((db: any) => new Promise((res: any, rej: any) => { const t = db.transaction('h', mode), q = fn(t.objectStore('h')); t.oncomplete = () => res(q && q.result); t.onerror = () => rej(t.error); }));
         const move = (a: string, b: string) => G.WorldStore.moveFileHandle
@@ -1535,7 +1550,7 @@ interface Window {
                 await writeHandle(h, blob);
                 await files.set(rec, h);
                 renderFileInfo();
-                toastMain(`已保存到你选的位置「${h.name}」（${APP_VER}）：${tail}之后“保存到世界文件”会直接更新这个文件。`, 7000);
+                toastMain(`已保存到你选的位置「${h.name}」（${APP_VER}）：${tail}本次打开期间，再次保存会直接更新这个文件。`, 7000);
                 return true;
             }
             catch (e: unknown) {
@@ -2328,7 +2343,9 @@ interface Window {
     }
     function readDraftLinksMain(): Record<string, string> {
         try {
-            const raw: unknown = JSON.parse(localStorage.getItem('planet-creation-world-drafts-v1') || '{}');
+            const key = 'planet-creation-world-drafts-v1';
+            const repo = G.WorldRepository;
+            const raw: unknown = JSON.parse((repo?.desktop ? repo.draftMeta(key) : (window.PlanetPreferences ?? localStorage).getItem(key)) || '{}');
             if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
             const out: Record<string, string> = {};
             for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
@@ -2496,10 +2513,10 @@ interface Window {
             const nextList = list.filter((_: any, k: any) => k !== i);
             const ok = await storeSaved(nextList);
             if (ok) {
-                await files.del(w, nextList.some((x: any) => x.key === w.key));
+                await files.del(w, nextList.some((x: { key: string }) => x.key === w.key));
                 if (G.WorldRepository) {
                     try {
-                        const links = (() => { try { return JSON.parse(localStorage.getItem('planet-creation-world-drafts-v1') || '{}'); } catch { return {}; } })();
+                        const links = readDraftLinksMain();
                         await G.WorldRepository.executeDeletion(G.WorldRepository.planDeletion(list, w, links));
                     } catch (e) { console.warn('世界关联数据清理不完整，已记录待续跑：', e); }
                 }
@@ -2752,7 +2769,7 @@ interface Window {
                 const nextList = all.filter((x: any) => !(x.key === w.key && x.engineVersion === w.engineVersion && (w.rulesVersion === undefined || x.rulesVersion === w.rulesVersion)));
                 const ok = await storeSaved(nextList);
                 if (!ok) return false;
-                await files.del(w, nextList.some((x: any) => x.key === w.key));
+                await files.del(w, nextList.some((x: { key: string }) => x.key === w.key));
                 if (G.WorldRepository) {
                     try {
                         const links = readDraftLinksMain();

@@ -324,7 +324,7 @@ interface Window {
             ]]
     ];
     // ---------- 文化库数据 ----------
-    let builtin: any = null;
+    let builtin: CultureLibraryInput[] | null = null;
     function loadBuiltin() {
         if (builtin)
             return Promise.resolve(builtin);
@@ -332,19 +332,19 @@ interface Window {
         return (window.CULTURE_LIBRARIES ? Promise.resolve() : sc('core/libraries.js')).then(() => window.CultureExt ? null : sc('core/culture-ext.js')).then(() => builtin = window.CULTURE_LIBRARIES);
     }
     const getCustom = () => { try {
-        return JSON.parse(localStorage.getItem(CUSTOM_KEY) || '[]');
+        return JSON.parse((window.PlanetPreferences ?? localStorage).getItem(CUSTOM_KEY) || '[]');
     }
     catch (e) {
         return [];
     } };
-    const setCustom = (v: unknown[]) => localStorage.setItem(CUSTOM_KEY, JSON.stringify(v));
+    const setCustom = (v: unknown[]) => (window.PlanetPreferences ?? localStorage).setItem(CUSTOM_KEY, JSON.stringify(v));
     const getOvr = () => { try {
-        return JSON.parse(localStorage.getItem(OVR_KEY) || '{}');
+        return JSON.parse((window.PlanetPreferences ?? localStorage).getItem(OVR_KEY) || '{}');
     }
     catch (e) {
         return {};
     } };
-    const setOvr = (v: Record<string, unknown>) => localStorage.setItem(OVR_KEY, JSON.stringify(v));
+    const setOvr = (v: Record<string, unknown>) => (window.PlanetPreferences ?? localStorage).setItem(OVR_KEY, JSON.stringify(v));
     const presetIds = (original = false): string[] => G.NameGen.builtinIds(original);
     const getSel = (): string[] => {
         const saved = readSelection();
@@ -357,13 +357,13 @@ interface Window {
         return presetIds();
     };
     const readSelection = (): string[] | null => { try {
-        const v: unknown = JSON.parse(localStorage.getItem(SEL_KEY) || 'null');
+        const v: unknown = JSON.parse((window.PlanetPreferences ?? localStorage).getItem(SEL_KEY) || 'null');
         return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : null;
     }
     catch (e) {
         return null;
     } };
-    const setSel = (v: string[]) => localStorage.setItem(SEL_KEY, JSON.stringify(v));
+    const setSel = (v: string[]) => (window.PlanetPreferences ?? localStorage).setItem(SEL_KEY, JSON.stringify(v));
     // 冻结每个所选库的完整定义，避免内置库变化改变既有世界。
     function snapshot(original = false) {
         if (!builtin)
@@ -521,14 +521,14 @@ interface Window {
     const hanLevelKey = 'planet-han-classical-level';
     function hanLevel(): string {
         try {
-            const v = localStorage.getItem(hanLevelKey);
+            const v = (window.PlanetPreferences ?? localStorage).getItem(hanLevelKey);
             if (v === 'deep' || v === 'light') return v;
         } catch { /* 禁止本地存储时使用默认词库 */ }
         return 'medium';
     }
     function allLibs(): (CultureLibraryInput & { label: string; builtin: boolean; edited?: boolean })[] {
         const ovr = getOvr();
-        return builtin.map((l: CultureLibraryInput) => {
+        return (builtin || []).map((l: CultureLibraryInput) => {
             if (ovr[l.id]) return { ...ovr[l.id], builtin: true, edited: true };
             const variant = l.id === 'han-classical' ? G.HanToponymy?.variant(hanLevel()) : undefined;
             return { ...l, ...variant, builtin: true };
@@ -538,7 +538,7 @@ interface Window {
         const libs = allLibs(), sel = getSel();
         $('libTabs').innerHTML = [['all', '全部']].concat(CATS.map(c => [c[0], c[1]])).map(([k, n]) => `<button class="${libCat === k ? 'on' : ''}" data-cat="${k}">${n} <small>${k === 'all' ? libs.length : libs.filter(l => l.cat === k).length}</small></button>`).join('');
         $('libSummary').textContent = `已选 ${sel.length} / ${libs.length} 个文化库 · 生成时按文明的生计大类（农耕、游牧、海洋、山地、部族、新大陆）匹配所选库，至少选择一个库。`;
-        const shown = libs.filter((l: any) => libCat === 'all' || l.cat === libCat);
+        const shown = libs.filter(l => libCat === 'all' || l.cat === libCat);
         $('libGrid').innerHTML = shown.map((l: any) => {
             const on = sel.includes(l.id), n = l.n || {};
             const total = KEYS.reduce((s, [k]) => s + (n[k] || []).length, 0);
@@ -803,7 +803,7 @@ interface Window {
         } setSel(sel); return ''; },
         hanLevel,
         setHanLevel(level: string) {
-            if (['light', 'medium', 'deep'].includes(level)) localStorage.setItem(hanLevelKey, level);
+            if (['light', 'medium', 'deep'].includes(level)) (window.PlanetPreferences ?? localStorage).setItem(hanLevelKey, level);
         },
         enableOnly(id: string) {
             if (allLibs().some((lib: { id: string }) => lib.id === id)) setSel([id]);

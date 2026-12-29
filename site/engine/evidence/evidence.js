@@ -336,6 +336,16 @@
         S.threadFrom = null; }
     /* ---------------- 照片存储（IndexedDB，与世界记录分开，导出时打进世界文件） ---------------- */
     const photoDb = (() => {
+        const repo = G0.WorldRepository;
+        if (repo?.desktop) return {
+            async get(k) {
+                const value = JSON.parse(await repo.nativeGetKV('photos', k) || 'null');
+                return typeof value === 'string' ? value : null;
+            },
+            put: async (k, v) => await repo.nativePutKV('photos', k, JSON.stringify(v)) ? k : null,
+            del: k => repo.nativeDeleteKV('photos', k),
+            list: () => repo.nativeListKV('photos'),
+        };
         const open = () => G0.WorldStore.openDb('planet-evidence-1', 1, 'photos');
         const tx = (mode, fn) => open().then(db => new Promise((res, rej) => { const t = db.transaction('photos', mode), q = fn(t.objectStore('photos')); t.oncomplete = () => res(q.result); t.onerror = t.onabort = () => rej(t.error || Error('照片存储中断')); }));
         return {
