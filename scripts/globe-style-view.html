@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="zh-CN">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width,initial-scale=1" />
+        <title>地表风格对照 · 星球推演</title>
+        <style>
+            * {
+                box-sizing: border-box;
+            }
+            body {
+                margin: 0;
+                background: #f5f5f0;
+                color: #1a302f;
+                font:
+                    15px/1.55 'Segoe UI',
+                    'Microsoft YaHei',
+                    sans-serif;
+            }
+            main {
+                max-width: 2000px;
+                margin: auto;
+                padding: 34px 3.3vw 30px;
+            }
+            header,
+            .controls,
+            .bar,
+            .caption {
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                gap: 16px;
+                flex-wrap: wrap;
+            }
+            header {
+                padding-bottom: 20px;
+                border-bottom: 1px solid #c6ceca;
+            }
+            h1 {
+                margin: 0;
+                font-size: 30px;
+                letter-spacing: 0.04em;
+                line-height: 1.4;
+            }
+            small,
+            footer,
+            .metrics,
+            #location {
+                font-size: 14px;
+                color: #4e6561;
+                font-variant-numeric: tabular-nums;
+            }
+            .brand {
+                display: flex;
+                align-items: center;
+                gap: 14px;
+            }
+            svg {
+                width: 50px;
+                height: 50px;
+            }
+            .controls {
+                margin: 20px 0 22px;
+            }
+            nav {
+                display: flex;
+                gap: 3px;
+                background: #e2e7e1;
+                border-radius: 9px;
+                padding: 4px;
+            }
+            button {
+                font: inherit;
+                padding: 6px 17px;
+                cursor: pointer;
+                background: transparent;
+                border: none;
+                border-radius: 6px;
+                color: #435954;
+            }
+            [aria-pressed='true'] {
+                background: #1d534c;
+                color: white;
+            }
+            button:focus-visible {
+                outline: 3px solid #cf8538;
+            }
+            button:not([aria-pressed='true']):hover {
+                background: #f8f9f5;
+            }
+            .assets {
+                display: flex;
+                gap: 10px;
+                align-items: center;
+                margin-bottom: 16px;
+                flex-wrap: wrap;
+            }
+            .assets button {
+                padding: 5px 12px;
+                background: white;
+                border: 1px solid #cad4cc;
+            }
+            #views {
+                display: grid;
+                grid-template-columns: repeat(3, minmax(0, 1fr));
+                gap: 16px;
+            }
+            article {
+                min-width: 0;
+            }
+            canvas {
+                display: block;
+                width: 100%;
+                height: clamp(330px, 46vh, 760px);
+                border-radius: 6px;
+                background: #dce6e8;
+                cursor: zoom-in;
+            }
+            .caption {
+                margin: 13px 0 4px;
+                gap: 6px;
+            }
+            h2 {
+                font-size: 17px;
+                font-weight: 650;
+                margin: 0;
+            }
+            b {
+                color: #277263;
+                margin-right: 10px;
+                font-family: Consolas, monospace;
+            }
+            .metrics {
+                margin-top: 5px;
+            }
+            #views.focus {
+                display: block;
+            }
+            #views.focus canvas {
+                height: 60vh;
+                cursor: zoom-out;
+            }
+            article[hidden] {
+                display: none;
+            }
+            aside {
+                margin-top: 25px;
+                border-top: 1px solid #c6ceca;
+                padding-top: 14px;
+            }
+            p {
+                margin: 6px 0 10px;
+            }
+            footer {
+                font-size: 13px;
+            }
+        </style>
+    </head>
+    <body>
+        <main>
+            <header>
+                <div class="brand">
+                    <svg viewBox="0 0 56 56" aria-hidden="true" fill="none">
+                        <circle cx="28" cy="28" r="27" fill="#1d534c" />
+                        <path
+                            d="M6 36 18 22l7 7 10-16 15 23M8 40q13-9 24-4t15 4M15 44q10-5 24 1"
+                            stroke="#e5f4df"
+                            stroke-width="2"
+                        />
+                        <circle cx="19" cy="15" r="4" fill="#f3be7c" />
+                    </svg>
+                    <h1>地表风格对照</h1>
+                </div>
+                <small>星球推演　 /　局部渲染实验　 ·　种子 111</small>
+            </header>
+            <div class="controls">
+                <nav aria-label="样区">
+                    <button aria-pressed="true">山地常绿林</button><button aria-pressed="false">高山雪坡</button>
+                </nav>
+                <div id="location"></div>
+                <nav aria-label="光照">
+                    <button aria-pressed="true">斜照</button><button aria-pressed="false">正午</button
+                    ><button aria-pressed="false">漫射光</button>
+                </nav>
+                <nav aria-label="观察角度">
+                    <button aria-pressed="true">低空</button><button aria-pressed="false">近地</button
+                    ><button aria-pressed="false">俯瞰</button>
+                </nav>
+            </div>
+            <div class="assets">
+                <button id="load">载入工坊配方</button><button id="reset">恢复样区默认</button>
+                <input id="file" type="file" accept=".json" hidden />
+                <small role="status" id="source"></small>
+            </div>
+            <section id="views"></section>
+            <aside>
+                <div class="bar">
+                    <strong id="count">准备样区…</strong><small>点击画面可单独查看，再点返回对照</small>
+                </div>
+                <p id="detail"></p>
+                <footer>
+                    来自平面地图 P2 的 640 米样区，格距 4
+                    米。三组共用取景、光照与配色，树木按固定种子放置。三栏的模型共用一份体素数据。颜色、布点与阴影仅供对照。面数按裁剪前的三角形统计，内存仅计几何与实例缓冲。
+                </footer>
+            </aside>
+        </main>
+        <script>
+            /*bundle*/
+        </script>
+    </body>
+</html>
