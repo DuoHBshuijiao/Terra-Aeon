@@ -2,12 +2,13 @@ package main
 
 // 本机数据接口（统一世界仓库的原生存储后端）：
 //   GET                 /__planet_data__/ping                 探活（页面据此判断是否走原生存储）
+//   GET                 /__planet_data__/preferences.js       页面初始化前读取本机偏好
 //   GET                 /__planet_data__/blob                 列出全部内容块摘要（按字典序）
 //   PUT/GET/HEAD/DELETE /__planet_data__/blob/<sha256>        内容寻址二进制块（原图、草稿、快照分块）
 //   PUT/GET/DELETE      /__planet_data__/kv/<store>/<key>     结构化记录（实体/版本账本等 JSON）
 //   GET                 /__planet_data__/kv/<store>           列出该仓全部原始键（?values=1 时批量返回键值与摘要）
 //
-// 数据落在 payloadAppDir() 下的 world-data/（可用 PLANET_WORLD_DATA 覆盖），
+// Windows 数据落在所选根目录下的 world-data/（可用 PLANET_WORLD_DATA 覆盖），
 // 与版本 payload 目录、端口状态目录同级但独立：升级换 exe 不动它。
 // 服务只监听 127.0.0.1；blob 名必须是 64 位小写十六进制摘要，校验不过返回 422。
 // kv 文件名是键的 SHA-256（原键存在信封里），任意键都不会逃出仓目录。
@@ -28,7 +29,9 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 const worldDataPrefix = "/__planet_data__/"
@@ -39,14 +42,6 @@ var (
 	maxBlobBytes = int64(1) << 30 // 1 GiB：底稿/原图远小于此，仅防误写
 	maxKVBytes   = int64(64) << 20
 )
-
-func worldDataDir() (string, error) {
-	cfg, err := resolveWorldDataConfig("")
-	if err != nil {
-		return "", err
-	}
-	return cfg.dataDir, nil
-}
 
 type kvEnvelope struct {
 	Key   string `json:"k"`
@@ -64,16 +59,11 @@ func kvFileName(key string) string {
 	return hex.EncodeToString(sum[:]) + ".json"
 }
 
-func writeFileAtomic(dir, name string, data []byte, skipIfSameSize bool) error {
+func writeFileAtomic(dir, name string, data []byte) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
 	final := filepath.Join(dir, name)
-	if skipIfSameSize {
-		if st, err := os.Stat(final); err == nil && st.Size() == int64(len(data)) {
-			return nil // 内容寻址：同名同长即同内容（摘要已在写入前校验）
-		}
-	}
 	tmp, err := os.CreateTemp(dir, ".tmp-*")
 	if err != nil {
 		return err
@@ -91,12 +81,18 @@ func writeFileAtomic(dir, name string, data []byte, skipIfSameSize bool) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
+	return replaceAtomic(tmpName, final)
+}
+
+func replaceAtomic(tmpName, final string) error {
+	if info, err := os.Lstat(final); err == nil && (cacheIsLink(info) || !info.Mode().IsRegular()) {
+		return errCacheUnsafe
+	}
 	if err := os.Rename(tmpName, final); err == nil {
 		return nil
 	}
 	// Windows 下目标已存在时直接 Rename 可能失败：先改名备份，新文件就位失败时回滚，避免先删后丢原文件。
-	bak := final + ".bak"
-	_ = os.Remove(bak)
+	bak := tmpName + ".bak"
 	hadBak := false
 	if err := os.Rename(final, bak); err == nil {
 		hadBak = true
@@ -129,9 +125,42 @@ func isLocalLoopbackHost(host string) bool {
 	return h == "127.0.0.1" || h == "localhost" || h == "::1"
 }
 
+// 旧页面、排队的缓存写入与来自旧 Worker 的请求不可写入刚切换的目录。
+// 必须在本次访问与切库互斥的锁内核对，尤其是 PUT 读完请求体之后。
+func (h *handler) checkStorageLocked(w http.ResponseWriter, r *http.Request) bool {
+	if id := r.Header.Get(storageHeader); id != "" && id != h.storageIDLocked() {
+		http.Error(w, "数据目录已切换，请刷新页面", http.StatusConflict)
+		return false
+	}
+	return true
+}
+
+// 成功后由调用方释放读锁或写锁。缺少尚未创建的仓目录是正常的，但不能跟随联接点。
+func (h *handler) lockDataStore(w http.ResponseWriter, r *http.Request, store string, lock sync.Locker) bool {
+	lock.Lock()
+	if !h.checkStorageLocked(w, r) {
+		lock.Unlock()
+		return false
+	}
+	if h.dataDir == "" || (h.dataRoot != "" && cacheDir(h.dataDir, false) != nil) {
+		lock.Unlock()
+		http.Error(w, "本机数据目录不可用", http.StatusServiceUnavailable)
+		return false
+	}
+	if h.dataRoot != "" && store != "" {
+		err := cacheDir(filepath.Join(h.dataDir, store), false)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			lock.Unlock()
+			http.Error(w, "存档子目录不可用", http.StatusServiceUnavailable)
+			return false
+		}
+	}
+	return true
+}
+
 func (h *handler) serveWorldData(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Cache-Control", "no-cache")
-	if !isLocalLoopbackHost(r.Host) {
+	w.Header().Set("Cache-Control", "no-store")
+	if !isLocalLoopbackHost(r.Host) || !isAllowedLoopbackOrigin(r) {
 		if r.Body != nil {
 			_, _ = io.Copy(io.Discard, io.LimitReader(r.Body, 4<<20))
 		}
@@ -140,14 +169,30 @@ func (h *handler) serveWorldData(w http.ResponseWriter, r *http.Request) {
 	}
 	// 用转义路径切分：键里编码的 %2F 不会被解码成路径分隔符。
 	rest := strings.TrimPrefix(r.URL.EscapedPath(), worldDataPrefix)
+	if rest == "preferences.js" {
+		h.servePreferences(w, r)
+		return
+	}
 	if rest == "location" || strings.HasPrefix(rest, "location/") {
 		h.serveDataLocation(w, r, strings.TrimPrefix(rest, "location"))
 		return
 	}
-	if h.currentDataDir() == "" {
-		http.Error(w, "本机数据目录不可用", http.StatusServiceUnavailable)
+	if !h.lockDataStore(w, r, "", h.dataMu.RLocker()) {
 		return
 	}
+	if rest == "cache" || strings.HasPrefix(rest, "cache/") {
+		defer h.dataMu.RUnlock()
+		if h.cache == nil {
+			http.Error(w, "未启用本机缓存", http.StatusServiceUnavailable)
+			return
+		}
+		h.cache.serveHTTP(w, r)
+		return
+	}
+	if rest == "ping" && skipBrowserImport(h.dataRoot) {
+		w.Header().Set(importPolicyHeader, "skip")
+	}
+	h.dataMu.RUnlock()
 	switch {
 	case rest == "ping":
 		if r.Method != http.MethodGet {
@@ -172,7 +217,9 @@ func (h *handler) serveDataBlobList(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "方法不允许", http.StatusMethodNotAllowed)
 		return
 	}
-	h.dataMu.RLock()
+	if !h.lockDataStore(w, r, "contents", h.dataMu.RLocker()) {
+		return
+	}
 	dir := filepath.Join(h.dataDir, "contents")
 	entries, err := os.ReadDir(dir)
 	h.dataMu.RUnlock()
@@ -205,24 +252,50 @@ func (h *handler) serveDataBlob(w http.ResponseWriter, r *http.Request, name str
 	}
 	switch r.Method {
 	case http.MethodPut:
-		data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBlobBytes))
+		// 多块快照可能并发上传。直接流到所选盘上的暂存文件，避免在 Go 堆中复制整个请求体。
+		if !h.lockDataStore(w, r, "contents", &h.dataMu) {
+			return
+		}
+		dir := filepath.Join(h.dataDir, "contents")
+		err := os.MkdirAll(dir, 0755)
+		var tmp *os.File
+		if err == nil {
+			tmp, err = os.CreateTemp(dir, ".upload-*")
+		}
+		h.dataMu.Unlock()
+		if err != nil {
+			http.Error(w, "无法创建存档暂存文件", http.StatusInternalServerError)
+			return
+		}
+		defer os.Remove(tmp.Name())
+		sum := sha256.New()
+		_, err = io.Copy(io.MultiWriter(tmp, sum), http.MaxBytesReader(w, r.Body, maxBlobBytes))
+		if err == nil {
+			err = tmp.Sync()
+		}
+		err = errors.Join(err, tmp.Close())
 		if err != nil {
 			var maxErr *http.MaxBytesError
 			if errors.As(err, &maxErr) {
 				http.Error(w, "块体超出大小上限", http.StatusRequestEntityTooLarge)
 				return
 			}
-			http.Error(w, "读取请求体失败", http.StatusBadRequest)
+			http.Error(w, "接收或写入存档块失败", http.StatusInternalServerError)
 			return
 		}
-		sum := sha256.Sum256(data)
-		if hex.EncodeToString(sum[:]) != name {
+		if hex.EncodeToString(sum.Sum(nil)) != name {
 			http.Error(w, "内容摘要与块名不一致", http.StatusUnprocessableEntity)
 			return
 		}
-		h.dataMu.Lock()
-		final := filepath.Join(h.dataDir, "contents", name)
-		err = writeFileAtomic(filepath.Dir(final), name, data, true)
+		if !h.lockDataStore(w, r, "contents", &h.dataMu) {
+			return
+		}
+		if filepath.Join(h.dataDir, "contents") != dir {
+			h.dataMu.Unlock()
+			http.Error(w, "数据目录已切换", http.StatusConflict)
+			return
+		}
+		err = replaceAtomic(tmp.Name(), filepath.Join(dir, name))
 		h.dataMu.Unlock()
 		if err != nil {
 			http.Error(w, "写入失败", http.StatusInternalServerError)
@@ -230,8 +303,15 @@ func (h *handler) serveDataBlob(w http.ResponseWriter, r *http.Request, name str
 		}
 		w.WriteHeader(http.StatusCreated)
 	case http.MethodGet:
-		h.dataMu.RLock()
+		if !h.lockDataStore(w, r, "contents", h.dataMu.RLocker()) {
+			return
+		}
 		final := filepath.Join(h.dataDir, "contents", name)
+		if info, err := os.Lstat(final); err == nil && (cacheIsLink(info) || !info.Mode().IsRegular()) {
+			h.dataMu.RUnlock()
+			http.Error(w, "无效的内容块文件", http.StatusInternalServerError)
+			return
+		}
 		f, err := os.Open(final)
 		h.dataMu.RUnlock()
 		if err != nil {
@@ -242,18 +322,22 @@ func (h *handler) serveDataBlob(w http.ResponseWriter, r *http.Request, name str
 		w.Header().Set("Content-Type", "application/octet-stream")
 		http.ServeContent(w, r, name, time.Time{}, f)
 	case http.MethodHead:
-		h.dataMu.RLock()
+		if !h.lockDataStore(w, r, "contents", h.dataMu.RLocker()) {
+			return
+		}
 		final := filepath.Join(h.dataDir, "contents", name)
-		st, err := os.Stat(final)
+		st, err := os.Lstat(final)
 		h.dataMu.RUnlock()
-		if err != nil {
+		if err != nil || cacheIsLink(st) || !st.Mode().IsRegular() {
 			http.NotFound(w, r)
 			return
 		}
 		w.Header().Set("Content-Length", strconv.FormatInt(st.Size(), 10))
 		w.WriteHeader(http.StatusOK)
 	case http.MethodDelete:
-		h.dataMu.Lock()
+		if !h.lockDataStore(w, r, "contents", &h.dataMu) {
+			return
+		}
 		final := filepath.Join(h.dataDir, "contents", name)
 		err := os.Remove(final)
 		h.dataMu.Unlock()
@@ -279,7 +363,9 @@ func (h *handler) serveDataKV(w http.ResponseWriter, r *http.Request, rest strin
 			return
 		}
 		includeValues := r.URL.Query().Get("values") == "1"
-		h.dataMu.RLock()
+		if !h.lockDataStore(w, r, store, h.dataMu.RLocker()) {
+			return
+		}
 		dir := filepath.Join(h.dataDir, store)
 		entries, err := os.ReadDir(dir)
 		if err != nil {
@@ -295,21 +381,23 @@ func (h *handler) serveDataKV(w http.ResponseWriter, r *http.Request, rest strin
 		var keys []string
 		var items []kvListItem
 		for _, e := range entries {
-			if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+			stem, jsonFile := strings.CutSuffix(e.Name(), ".json")
+			if !jsonFile || !blobNameRe.MatchString(stem) {
 				continue
 			}
-			data, err := os.ReadFile(filepath.Join(dir, e.Name()))
-			if err != nil {
-				continue
-			}
+			data, err := readRegularFile(filepath.Join(dir, e.Name()), 2*maxKVBytes)
 			var env kvEnvelope
-			if json.Unmarshal(data, &env) != nil || env.Key == "" {
-				continue
+			if err != nil || json.Unmarshal(data, &env) != nil || env.Key == "" || kvFileName(env.Key) != e.Name() {
+				h.dataMu.RUnlock()
+				http.Error(w, "无法读取完整的存档索引", http.StatusInternalServerError)
+				return
 			}
 			if includeValues {
 				raw, err := base64.StdEncoding.DecodeString(env.Value)
 				if err != nil {
-					continue
+					h.dataMu.RUnlock()
+					http.Error(w, "存档记录损坏", http.StatusInternalServerError)
+					return
 				}
 				sum := sha256.Sum256(raw)
 				items = append(items, kvListItem{
@@ -356,7 +444,11 @@ func (h *handler) serveDataKV(w http.ResponseWriter, r *http.Request, rest strin
 	fileName := kvFileName(key)
 	switch r.Method {
 	case http.MethodPut:
-		data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxKVBytes))
+		limit := maxKVBytes
+		if store == "preferences" {
+			limit = maxPreferenceBytes
+		}
+		data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
 		if err != nil {
 			var maxErr *http.MaxBytesError
 			if errors.As(err, &maxErr) {
@@ -366,11 +458,17 @@ func (h *handler) serveDataKV(w http.ResponseWriter, r *http.Request, rest strin
 			http.Error(w, "读取请求体失败", http.StatusBadRequest)
 			return
 		}
+		if store == "preferences" && (!validPreferenceKey(key) || !utf8.Valid(data)) {
+			http.Error(w, "无效的偏好设置", http.StatusBadRequest)
+			return
+		}
 		env := kvEnvelope{Key: key, Value: base64.StdEncoding.EncodeToString(data)}
 		raw, _ := json.Marshal(env)
-		h.dataMu.Lock()
+		if !h.lockDataStore(w, r, store, &h.dataMu) {
+			return
+		}
 		dir := filepath.Join(h.dataDir, store)
-		err = writeFileAtomic(dir, fileName, raw, false)
+		err = writeFileAtomic(dir, fileName, raw)
 		h.dataMu.Unlock()
 		if err != nil {
 			http.Error(w, "写入失败", http.StatusInternalServerError)
@@ -378,17 +476,23 @@ func (h *handler) serveDataKV(w http.ResponseWriter, r *http.Request, rest strin
 		}
 		w.WriteHeader(http.StatusCreated)
 	case http.MethodGet:
-		h.dataMu.RLock()
+		if !h.lockDataStore(w, r, store, h.dataMu.RLocker()) {
+			return
+		}
 		final := filepath.Join(h.dataDir, store, fileName)
-		data, err := os.ReadFile(final)
+		data, err := readRegularFile(final, 2*maxKVBytes)
 		h.dataMu.RUnlock()
 		if err != nil {
-			http.NotFound(w, r)
+			if errors.Is(err, os.ErrNotExist) {
+				http.NotFound(w, r)
+			} else {
+				http.Error(w, "无法读取存档记录", http.StatusInternalServerError)
+			}
 			return
 		}
 		var env kvEnvelope
 		if json.Unmarshal(data, &env) != nil || env.Key != key {
-			http.NotFound(w, r)
+			http.Error(w, "记录损坏", http.StatusInternalServerError)
 			return
 		}
 		raw, err := base64.StdEncoding.DecodeString(env.Value)
@@ -399,7 +503,9 @@ func (h *handler) serveDataKV(w http.ResponseWriter, r *http.Request, rest strin
 		w.Header().Set("Content-Type", "application/octet-stream")
 		_, _ = w.Write(raw)
 	case http.MethodDelete:
-		h.dataMu.Lock()
+		if !h.lockDataStore(w, r, store, &h.dataMu) {
+			return
+		}
 		final := filepath.Join(h.dataDir, store, fileName)
 		err := os.Remove(final)
 		h.dataMu.Unlock()

@@ -8,6 +8,7 @@ const entries = [
   ["src/coast-field.ts", "site/engine/core/coast-field.js"],
   ["src/coast-noise.ts", "site/engine/core/coast-noise.js"],
   ["src/viewport.ts", "site/app/viewport.js"],
+  ["src/desktop-preferences.ts", "site/app/desktop-preferences.js"],
   ["src/map-image-export.ts", "site/engine/app/map-image-export.js"],
   ["src/map-layer-export.ts", "site/engine/app/map-layer-export.js"],
   ["src/native-download.ts", "android/assets/native-download.js"],

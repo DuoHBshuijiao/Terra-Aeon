@@ -231,7 +231,7 @@ type runningInfo struct {
 
 // probeInstance 探运行中实例：身份端点确认是本程序，manifest.json 给出版本与
 // 内容哈希；无 manifest 时从引擎页标题读版本（标题格式见包校验的版本一致性检查）。
-func probeInstance(client *http.Client, port int) (runningInfo, bool) {
+func probeInstance(client *http.Client, port int, storage string) (runningInfo, bool) {
 	var info runningInfo
 	base := "http://127.0.0.1:" + strconv.Itoa(port)
 	resp, err := client.Get(base + IdentityPath)
@@ -240,7 +240,7 @@ func probeInstance(client *http.Client, port int) (runningInfo, bool) {
 	}
 	got, err := io.ReadAll(io.LimitReader(resp.Body, 64))
 	resp.Body.Close()
-	if err != nil || resp.StatusCode != http.StatusOK {
+	if err != nil || resp.StatusCode != http.StatusOK || (storage != "" && resp.Header.Get(storageHeader) != storage) {
 		return info, false
 	}
 	b := strings.TrimSpace(string(got))
@@ -321,16 +321,22 @@ func acquireExtractLock(appDir string) (func(), bool) {
 
 // resolveEmbedded 是 §5 的步骤 2–3：先探测同版或更新版实例（同版还须内容哈希一致才复用），
 // 命中则不解压、不覆盖；再在提取锁内按版本专属目录释放或复用已释放资源。
-func resolveEmbedded() (embeddedResolution, error) {
+func resolveEmbedded(dataRoot, storage string) (embeddedResolution, error) {
 	embedded, err := parseManifest(embeddedManifest)
 	if err != nil || embedded.Version == "" {
 		return embeddedResolution{}, errors.New("内嵌 manifest 无效")
 	}
-	appDir, err := payloadAppDir()
-	if err != nil {
-		return embeddedResolution{}, err
+	appDir := dataRoot
+	if appDir == "" {
+		appDir, err = payloadAppDir()
+		if err != nil {
+			return embeddedResolution{}, err
+		}
 	}
 	stateDir := filepath.Join(appDir, "state")
+	if dataRoot != "" {
+		appDir = filepath.Join(dataRoot, "runtime")
+	}
 	payloadDir := filepath.Join(appDir, payloadDirName(embedded))
 	if err := os.MkdirAll(stateDir, 0o755); err != nil {
 		return embeddedResolution{}, err
@@ -366,7 +372,7 @@ func resolveEmbedded() (embeddedResolution, error) {
 	}
 	mineVer := parseVersion(embedded.Version)
 	for _, p := range probePorts {
-		info, ok := probeInstance(client, p)
+		info, ok := probeInstance(client, p, storage)
 		if !ok {
 			continue
 		}
@@ -389,7 +395,7 @@ func resolveEmbedded() (embeddedResolution, error) {
 					continue // 同版本不同内容：不能打开旧页面，走自己的目录
 				}
 				// 无 manifest 的旧实例无法核对内容哈希；仅当本包无哈希时才退回首页比对。
-				if embedded.PayloadSha256 == "" && entryErr == nil && sameInstance(client, p, []byte(Build), entry, "") {
+				if embedded.PayloadSha256 == "" && entryErr == nil && sameInstance(client, p, []byte(Build), entry, "", storage) {
 					res.runningPort = p
 					res.runningBuild = info.build
 					res.runningVersion = info.version
@@ -406,7 +412,7 @@ func resolveEmbedded() (embeddedResolution, error) {
 				return res, nil
 			}
 		}
-		if entryErr == nil && sameInstance(client, p, []byte(Build), entry, "") {
+		if entryErr == nil && sameInstance(client, p, []byte(Build), entry, "", storage) {
 			res.runningPort = p
 			res.runningBuild = info.build
 			return res, nil

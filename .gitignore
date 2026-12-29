@@ -21,6 +21,7 @@ src/terrain-analysis/target/
 # Generated outputs: build locally or in CI (npm run build:all / build:wasm); never commit
 android/assets/native-download.js
 site/app/viewport.js
+site/app/desktop-preferences.js
 site/engine/app/map-image-export.js
 site/engine/app/map-layer-export.js
 site/engine/app/terrain-analysis.wasm

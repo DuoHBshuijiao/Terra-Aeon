@@ -53,6 +53,8 @@
 
 目标：用户下载一个 `planet-server` 文件，双击即完成“安装”并打开页面；升级只替换这一个文件。实现归属 `server-go`，发布工作流在构建 payload 后以 `go:embed` 编入。
 
+Windows x64 在自解压、监听和打开页面之前解析数据目录。首次交互启动用系统文件夹选择器，取消则退出。已有旧版 `dataDir` 或默认 `world-data` 时提供验证迁移、仅切换和取消。数据盘失联时不创建空库，可重连或定位已搬迁的目录。`--no-browser` 在首次配置前需显式指定目录。
+
 启动流程（规范行为，实现须遵守）：
 
 1. 若命令行带 `-site <目录>` 或环境变量 `PLANET_SITE`，直接服务该目录（开发/调试旁路，不走自解压），行为与现行一致。
@@ -67,7 +69,7 @@
 
 | 平台 | payload 目录 | 状态目录（端口记录等） |
 | --- | --- | --- |
-| Windows | `%LOCALAPPDATA%\PlanetSimulation\payload-<版本>-<哈希>/` | `%LOCALAPPDATA%\PlanetSimulation\state\` |
+| Windows | `<数据目录>\runtime\payload-<版本>-<哈希>\` | `<数据目录>\state\` |
 | macOS | `~/Library/Application Support/PlanetSimulation/payload-<版本>-<哈希>/` | 同级 `state/` |
 | Linux | `${XDG_DATA_HOME:-~/.local/share}/planetsimulation/payload-<版本>-<哈希>/` | 同级 `state/` |
 
@@ -85,27 +87,31 @@ Go 版（分发级）与 Python 版（开发级）都必须满足：
 
 ### 6.1 本机数据接口（统一世界仓库原生后端：桌面 Go 服务与 Android 桥）
 
-- **桌面 Go 服务**：默认数据目录为 `payloadAppDir()/world-data`（与版本 payload 目录、状态目录同级但独立，升级换 exe 或换端口重启均不动它）；支持在界面通过「存档位置」自定义任意目录，配置持久化至 `payloadAppDir()/state/storage-config.json`；优先级为命令行 `-data-dir` > 环境变量 `PLANET_WORLD_DATA` > `state/storage-config.json` > 默认 `world-data`（前两者会锁定界面修改）。目录不可用时服务照常启动，页面静默回退浏览器存储。
-  - 端点（均在回环监听内，`no-cache`；`POST /__planet_data__/location/*` 额外校验同源回环 `Origin`）：
+- **Windows 桌面 Go 服务**将路径写入 `%LOCALAPPDATA%\PlanetSimulation\state\storage-config.json` 的 `dataRoot`。所选根下分别使用 `world-data/`、`cache/map-v1/`、`state/` 和 `runtime/`。优先级为 `-data-dir` > `PLANET_WORLD_DATA` > 持久化配置 > 首次手选。前两种覆盖仍直接指定实际存档目录，该目录也用作数据根，锁定界面改目录功能，不写路径配置。
+  - Windows HTML 响应在页面脚本前插入本机标记、`/__planet_data__/preferences.js` 与 `app/desktop-preferences.js`。主线程、Worker 与写请求携带所选目录标识，跨目录的旧请求返回 409。断盘暂停写入，旧浏览器数据库仅用于导入。
+  - 地图缓存与存档分离。瓦片原始 RGBA 数据每块 256 KiB，按世界、绘制参数和层级坐标索引。默认全局额度 8 GiB，0 关闭，最高 64 GiB，文件系统和索引另有少量开销。保留 2 GiB 空闲空间。瓦片在内存中按最近访问排序，重启按最后访问时更新的文件时间恢复。
+  - 端点（均在回环监听内，`no-store`；`POST /__planet_data__/location/*` 额外校验同源回环 `Origin`）：
     - `GET /__planet_data__/ping` 返回 `ok`；
     - `GET /__planet_data__/blob` 列出全部内容块摘要（按字典序）；
     - `PUT/GET/HEAD/DELETE /__planet_data__/blob/<sha256>` 内容寻址二进制块（写入时校验摘要一致，不一致 422，落盘为同目录临时文件加改名；`HEAD` 返回 `Content-Length`）；
     - `PUT/GET/DELETE /__planet_data__/kv/<store>/<key>` 结构化记录（信封存原键，文件名是键的 SHA-256，每次写入均原子覆盖）；
     - `GET /__planet_data__/kv/<store>` 列出全部原键（附 `?values=1` 时批量返回 `{key, value, sha256}` 用于启动加载与迁移校验）；
-    - `GET /__planet_data__/location` 返回当前与默认存档路径、是否自定义/锁定及受管文件与世界体积统计；
+    - `GET /__planet_data__/cache` 查询用量和容量，POST 提交 `{limitBytes}`。POST `cache/clear` 提交 `{}` 或 `{namespace}`，仅清理受管地图瓦片。GET `cache/<namespace>` 获取当前地图的键，GET / PUT `cache/<namespace>/<key>` 读写单块。
+    - `GET /__planet_data__/cache/memory` 只查询 Windows 总物理内存与当前可用量。地图每 10 秒采样，按总内存小于 12、24、48 GiB 和至少 48 GiB 分配 256、512、2048、4096 MiB 的缓存目标。低内存收紧到最多 256 MiB，紧张时到 128 MiB。连续三次满足恢复阈值后放宽。世界数据、正在展示与导出的资源可能超出目标。
+    - `GET /__planet_data__/location` 返回数据根 `dataRoot`、实际存档路径 `currentDir`、锁定状态和存档统计。
     - `POST /__planet_data__/location/pick` 调用系统原生文件夹选择器（Windows/macOS/Linux）；
-    - `POST /__planet_data__/location/open` 在系统文件管理器中打开当前存档目录；
+    - `POST /__planet_data__/location/open` 在系统文件管理器中打开当前数据目录；
     - `POST /__planet_data__/location/inspect` 预检目标目录（绝对路径、非盘符/系统根目录、非父子嵌套、可写权限与现存存档统计）；
-    - `POST /__planet_data__/location/set` 执行安全迁移（`mode="migrate"`，逐文件流式复制 + 双端 SHA-256 校验，默认保留旧目录副本，可选 `cleanupOld` 仅删受管文件不碰无关文件，拒绝覆盖非空目标仓）或直接切库（`mode="switch"`）及恢复默认（`reset: true`），全量通过后原子写入 `storage-config.json` 并热切换活跃目录。
+    - `POST /__planet_data__/location/set` 执行安全迁移（`mode="migrate"`，逐文件流式复制 + 双端 SHA-256 校验，默认保留旧目录副本，可选 `cleanupOld` 仅删受管文件不碰无关文件，拒绝覆盖非空目标仓）或直接切库（`mode="switch"`）。Windows 模式只接受明确目录，直接切换通过 `state/skip-browser-import` 阻止回灌。迁移优先保留目标的缓存容量，未设置时继承旧额度。目录配置原子更新，存档与缓存随即切换，运行资源下次启动时切换。
 - **Android WebView 桥（`window.AndroidWorldData`）**：与桌面 Go 接口采用同一数据协议与存储结构，提供同步 `@JavascriptInterface` 方法 `ping()`、`putBlob(hash, base64)`、`getBlob(hash)`、`deleteBlob(hash)`、`putKV(store, key, valueJson)`、`getKV(store, key)`、`deleteKV(store, key)`、`listKV(store)`（所有方法吞异常返回安全失败值，不向页面抛 Java 异常；写入同样校验 64 位小写 hex 摘要并采用同目录临时文件原子改名，KV 信封 JSON 与 Go 版同构）。
   - 落盘根目录：应用私有目录 `getFilesDir()/world-data`，与 `AndroidDownload` 导出使用的系统文档/下载目录完全隔离。
   - **数据生命周期（重要）**：安卓应用私有目录内的数据在覆盖安装升级时保留，但**随卸载应用或系统“清除存储空间”一并永久删除**，不会自动随系统备份或跨设备同步（`AndroidManifest.xml` 中 `android:allowBackup="false"`）。正式的跨设备迁移与长期备份方式仍是导出 `.planet.zip`。
 - **真源切换与浏览器 IndexedDB 语义**：
-  - **探测顺序**：页面侧（`WorldRepository`）优先探测 `window.AndroidWorldData`，其次探测 `/__planet_data__/ping`，失败一律静默回退浏览器库不抛错。
+  - Windows 以启动器注入的桌面标记确定存储方式。其他入口继续探测 `window.AndroidWorldData` 与 `/__planet_data__/ping`。
   - **原生真源（`detectNative() === true`）**：原生接口就绪时，世界列表、实体/版本账本、删除计划与快照清单走原生 KV（`world-store`、`entities`、`versions`、`deletions`、`city-layouts`、`photos`、`snapshots`、`meta`），原图、草稿、个人地球档案与完整世界快照分块走原生 Blob。桌面端换端口重启或升级换 exe 后，即使新端口的浏览器 IndexedDB 为空，页面仍直接从原生真源完整读回全部世界与原图。
   - **首次切换与并发防冲突**：首次探测到原生接口时，页面以单飞锁执行浏览器库到原生存储的增量搬运，只补原生缺失项（绝不用空浏览器库覆盖原生已有数据），并逐项校验数量与 SHA-256 摘要；**校验全部通过前不删除、不清空浏览器库**，校验通过后在原生 `kv/meta/native-source-v1` 落盘完成标记。
-  - **浏览器 IndexedDB 角色**：在原生真源模式下，浏览器 IndexedDB 仅作只读历史备份与本地回退兜底（不再作为权威真源）；删除世界时仍执行统一仓库、原生存储、旧浏览器库三边清理以防回退复活，共享块按引用保留。
-  - **静默回退（`detectNative() === false`）**：Python 开发入口（`windows/server.py`）、静态托管或原生数据目录不可用时，探活失败自动静默回退浏览器 IndexedDB，不向用户报错，行为与原有浏览器版完全一致。
+  - 桌面版保留浏览器旧库。首轮导入补齐照片、草稿、城图，旧浏览器快照在首次命中时转存。直接切库不回读这些内容。浏览器授权的外部 ZIP 文件句柄只在当前页面内保存。
+  - **静默回退（`detectNative() === false`）**：Python 开发入口（`windows/server.py`）与静态托管在无本机后端时使用浏览器 IndexedDB。
 
 ## 7. WebView2 实验渠道规则（冻结扩散）
 

@@ -16,6 +16,7 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"flag"
 	"fmt"
@@ -25,6 +26,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -41,10 +43,11 @@ var (
 )
 
 const (
-	DefaultPort  = 18971
-	PortRange    = 25
-	PortFileName = "本机端口.txt"
-	IdentityPath = "/__planet_atlas_build__"
+	DefaultPort   = 18971
+	PortRange     = 25
+	PortFileName  = "本机端口.txt"
+	IdentityPath  = "/__planet_atlas_build__"
+	storageHeader = "X-Planet-Storage"
 )
 
 var mimeOverrides = map[string]string{
@@ -98,6 +101,10 @@ type handler struct {
 	site           string
 	build          []byte
 	handler        http.Handler
+	port           int
+	dataRoot       string
+	activeID       string
+	cache          *diskCache
 	dataDir        string
 	defaultDataDir string
 	configPath     string
@@ -118,7 +125,7 @@ func (w *cacheControlWriter) WriteHeader(code int) {
 		if w.allowImmutable && (code == http.StatusOK || code == http.StatusNotModified) {
 			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 		} else {
-			w.Header().Set("Cache-Control", "no-cache")
+			w.Header().Set("Cache-Control", "no-store")
 		}
 		if w.mimeOverride != "" && (code == http.StatusOK || (code == http.StatusPartialContent && !strings.HasPrefix(strings.ToLower(w.Header().Get("Content-Type")), "multipart/"))) {
 			w.Header().Set("Content-Type", w.mimeOverride)
@@ -134,14 +141,64 @@ func (w *cacheControlWriter) Write(p []byte) (int, error) {
 	return w.ResponseWriter.Write(p)
 }
 
+// 通过 HTML 标记让页面在数据盘断开或探活超时时仍能识别 Windows 原生存储，
+// 防止悄悄切换到 IndexedDB。只改变 HTTP 响应，不修改 payload 和 manifest。
+func desktopEntry(data []byte) []byte {
+	const head = `<head><meta name="planet-storage" content="desktop">` +
+		`<script src="/__planet_data__/preferences.js"></script>` +
+		`<script src="/app/desktop-preferences.js?build=1711r97"></script>`
+	return bytes.Replace(data, []byte("<head>"), []byte(head), 1)
+}
+
+func (h *handler) serveDesktopEntry(w http.ResponseWriter, r *http.Request) bool {
+	name := r.URL.Path
+	if strings.HasSuffix(name, "/") {
+		name += "index.html"
+	}
+	if !strings.EqualFold(path.Ext(name), ".html") {
+		return false
+	}
+	f, err := http.Dir(h.site).Open(name)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	data, err := io.ReadAll(f)
+	if err != nil {
+		http.Error(w, "网页读取失败", http.StatusInternalServerError)
+		return true
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(desktopEntry(data)))
+	return true
+}
+
+// 复用实例时还要核对存档位置，避免 -data-dir 的测试或另一套存档误入已有进程。
+func storageID(root, dir string) string {
+	if root == "" {
+		return ""
+	}
+	return strings.TrimSuffix(kvFileName(canonicalForCompare(dir)), ".json")
+}
+
+func (h *handler) storageIDLocked() string {
+	if h.activeID != "" {
+		return h.activeID
+	}
+	return storageID(h.dataRoot, h.dataDir)
+}
+
 func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if strings.HasPrefix(r.URL.Path, worldDataPrefix) {
 		h.serveWorldData(w, r)
 		return
 	}
 	if r.URL.Path == IdentityPath {
+		h.dataMu.RLock()
+		w.Header().Set(storageHeader, h.storageIDLocked())
+		h.dataMu.RUnlock()
 		w.Header().Set("Content-Type", "text/plain")
-		w.Header().Set("Cache-Control", "no-cache")
+		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Content-Length", strconv.Itoa(len(h.build)))
 		w.WriteHeader(http.StatusOK)
 		if r.Method != http.MethodHead {
@@ -151,6 +208,9 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	allowImmutable := false
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
+		if runtime.GOOS == "windows" && h.site != "" && h.serveDesktopEntry(w, r) {
+			return
+		}
 		qv := r.URL.Query()
 		lowerPath := strings.ToLower(r.URL.Path)
 		if (qv.Has("v") || qv.Has("build")) && !strings.HasSuffix(lowerPath, ".html") && !strings.HasSuffix(lowerPath, "/") {
@@ -176,7 +236,7 @@ func isPortUnavailable(err error) bool {
 }
 
 // startLocal 按与 Python 版相同的顺序试端口；已在运行时返回 (port, nil, nil)。
-func startLocal(site string, portFile string, build []byte, wantSha string) (int, net.Listener, error) {
+func startLocal(site string, portFile string, build []byte, wantSha, storage string) (int, net.Listener, error) {
 	entry, err := os.ReadFile(filepath.Join(site, "index.html"))
 	if err != nil {
 		return 0, nil, err
@@ -213,7 +273,7 @@ func startLocal(site string, portFile string, build []byte, wantSha string) (int
 			return 0, nil, err
 		}
 		// 端口被占：探一下是不是同版本实例已经在跑。
-		if sameInstance(client, port, build, entry, wantSha) {
+		if sameInstance(client, port, build, entry, wantSha, storage) {
 			return port, nil, nil
 		}
 	}
@@ -222,13 +282,19 @@ func startLocal(site string, portFile string, build []byte, wantSha string) (int
 
 // wantSha 非空（单文件渠道）时，运行实例的 manifest 内容哈希必须与内嵌一致才算同版实例；
 // 同版本重新打包只改了引擎资源时不会误开旧页面。开发/ZIP 模式 wantSha 为空，保持原行为。
-func sameInstance(client *http.Client, port int, build, entry []byte, wantSha string) bool {
+func sameInstance(client *http.Client, port int, build, entry []byte, wantSha, storage string) bool {
 	base := "http://127.0.0.1:" + strconv.Itoa(port)
 	resp, err := client.Get(base + IdentityPath)
 	if err != nil {
 		return false
 	}
 	defer resp.Body.Close()
+	if storage != "" {
+		if resp.Header.Get(storageHeader) != storage {
+			return false
+		}
+		entry = desktopEntry(entry)
+	}
 	got, err := io.ReadAll(io.LimitReader(resp.Body, int64(len(build))+1))
 	if err != nil || string(got) != string(build) {
 		return false
@@ -277,6 +343,16 @@ func openBrowser(url string) bool {
 	return true
 }
 
+// 优先使用数据根内的端口。旧记录只读，用于首次升级时找到原端口的浏览器旧库。
+func preferredPortFile(current, legacy string, explicitOverride bool) string {
+	if _, err := os.Stat(legacy); err == nil {
+		if _, err := os.Stat(current); explicitOverride || errors.Is(err, os.ErrNotExist) {
+			return legacy
+		}
+	}
+	return current
+}
+
 func main() {
 	siteFlag := flag.String("site", "", "site 目录路径（默认在 exe 旁或当前目录下查找）")
 	dataDirFlag := flag.String("data-dir", "", "自定义本机存档目录路径（可选，优先于界面设置）")
@@ -286,11 +362,38 @@ func main() {
 	// 单文件渠道（docs/packaging.md §5）：无显式 -site 时先走自解压；
 	// 命中已运行的同版本实例直接复用退出；失败回退旧查找不阻断启动。
 	explicitSite := *siteFlag != "" || os.Getenv("PLANET_SITE") != ""
+	useEmbedded := !explicitSite && hasEmbeddedPayload()
 	site := ""
 	payloadSha := ""
 	portFile := filepath.Join(exeDir(), PortFileName)
-	if !explicitSite && hasEmbeddedPayload() {
-		res, rerr := resolveEmbedded()
+	if !useEmbedded {
+		var err error
+		site, err = findSite(*siteFlag)
+		if err != nil {
+			fmt.Println(err.Error())
+			os.Exit(1)
+		}
+	}
+	dataCfg, derr := resolveWorldDataConfig(*dataDirFlag)
+	if derr == nil && runtime.GOOS == "windows" {
+		dataCfg, derr = prepareDesktopStorage(dataCfg, site, *noBrowser, startupDialogs{pickNativeFolder, startupMessage})
+	}
+	if errors.Is(derr, errStartupCancelled) {
+		fmt.Println(derr)
+		return
+	}
+	if derr != nil {
+		fmt.Printf("未能准备本机数据目录：%v\n", derr)
+		if !*noBrowser && runtime.GOOS == "windows" {
+			_, _ = startupMessage(derr.Error(), "OK")
+		}
+		os.Exit(1)
+	}
+	storeID := storageID(dataCfg.dataRoot, dataCfg.dataDir)
+	legacyPort := portFile
+	if useEmbedded {
+		legacyPort = filepath.Join(filepath.Dir(dataCfg.configPath), PortFileName)
+		res, rerr := resolveEmbedded(dataCfg.dataRoot, storeID)
 		if rerr != nil {
 			fmt.Printf("自解压 payload 失败，回退到旧查找：%v\n", rerr)
 		} else if res.runningPort > 0 {
@@ -327,15 +430,18 @@ func main() {
 	}
 	build := []byte(Build)
 
-	port, listener, err := startLocal(site, portFile, build, payloadSha)
+	if dataCfg.dataRoot != "" {
+		portFile = filepath.Join(dataCfg.dataRoot, "state", PortFileName)
+	}
+	preferred := preferredPortFile(portFile, legacyPort, dataCfg.lockReason != "")
+	port, listener, err := startLocal(site, preferred, build, payloadSha, storeID)
 	if err != nil {
 		fmt.Printf("本机服务启动失败，%v\n", err)
 		os.Exit(1)
 	}
 
-	// 与 Python 版一致：端口不是默认端口、或端口记录文件已存在时回写。
-	if _, serr := os.Stat(portFile); port != DefaultPort || serr == nil {
-		if werr := os.WriteFile(portFile, []byte(strconv.Itoa(port)), 0o644); werr != nil {
+	if _, serr := os.Stat(portFile); dataCfg.dataRoot != "" || port != DefaultPort || serr == nil {
+		if werr := writeFileAtomic(filepath.Dir(portFile), PortFileName, []byte(strconv.Itoa(port))); werr != nil {
 			fmt.Println("本目录不可写，本次使用的端口无法保存。")
 		}
 	}
@@ -344,7 +450,7 @@ func main() {
 	fmt.Printf("星球推演 %s 已启动。\n", AppVersion)
 	fmt.Println(url)
 	if port != DefaultPort {
-		fmt.Printf("正在使用备用端口 %d。浏览器按端口分开保存世界和资料库。切回原端口的方法见使用说明。\n", port)
+		fmt.Printf("正在使用备用端口 %d。本机存档不受影响，浏览器旧档仅能从原端口导入。\n", port)
 	}
 	if !*noBrowser {
 		if !openBrowser(url) {
@@ -356,18 +462,20 @@ func main() {
 		return
 	}
 
-	dataCfg, derr := resolveWorldDataConfig(*dataDirFlag)
-	if derr != nil {
-		fmt.Printf("本机数据目录不可用（页面将回退浏览器存储）：%v\n", derr)
-		dataCfg.dataDir = ""
-	} else if dataCfg.dataDir != "" {
-		fmt.Printf("存档目录：%s\n", dataCfg.dataDir)
+	fmt.Printf("存档目录：%s\n", dataCfg.dataDir)
+	var cache *diskCache
+	if dataCfg.dataRoot != "" {
+		cache = newDiskCache(dataCfg.dataRoot)
 	}
 	srv := &http.Server{
 		Handler: &handler{
 			site:           site,
 			build:          build,
 			handler:        http.FileServer(http.Dir(site)),
+			port:           port,
+			dataRoot:       dataCfg.dataRoot,
+			activeID:       storeID,
+			cache:          cache,
 			dataDir:        dataCfg.dataDir,
 			defaultDataDir: dataCfg.defaultDir,
 			configPath:     dataCfg.configPath,

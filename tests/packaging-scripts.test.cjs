@@ -16,6 +16,7 @@ function makeMinimalSite(dir, version) {
         fs.mkdirSync(path.dirname(p), { recursive: true });
         fs.writeFileSync(p, content, "utf8");
     };
+    write("app/desktop-preferences.js", "// Windows bootstrap");
     const stamp = "1705-fix7";
     const townStamp = "1705-town6";
     write("index.html", `<title>星球推演 ${version}</title>`);

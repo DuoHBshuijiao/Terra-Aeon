@@ -36,6 +36,7 @@ console.log(`verify-package: site=${path.relative(root, siteDir) || "."}`);
 
 // 1. 关键文件
 const KEY_FILES = [
+  "app/desktop-preferences.js",
   "index.html",
   "engine/index.html",
   "engine/core/worker.js",
