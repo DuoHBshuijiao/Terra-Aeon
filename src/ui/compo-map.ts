@@ -392,7 +392,7 @@
         S.sprites.set(key, sp);
         return sp;
     }
-    function paintRoads(mv: any, c: CanvasRenderingContext2D, app: any, ox: number, oy: number, gx0: number, gx1: number, gy0: number, gy1: number) {
+    function paintRoads(mv: any, c: CanvasRenderingContext2D, app: {aux:{roads?:boolean}}, ox: number, oy: number, gx0: number, gx1: number, gy0: number, gy1: number) {
         if (app.aux.roads === false || (G.Studio && (G.Studio.terrainDraft || G.Studio.roadDraft)))
             return;
         roadPaths(mv);
@@ -400,6 +400,11 @@
             return;
         const v = mv.view, s = v.s, dpr = mv.dpr, W = mv.W, zr = mv.zoomRel(), lv = mv.level(), rw = Math.min(1.45, .76 + .13 * Math.log2(Math.max(1, zr)));
         c.save();
+        const detail = mv.detail?.inline && mv.detail.drawnTowns.length ? mv.detail : null;
+        if (detail) {
+            c.setTransform(dpr*s,0,0,dpr*s,(v.x-ox)*dpr,(v.y-oy)*dpr);
+            detail.clipTownLayer(c,0,'atlasExits');
+        }
         c.imageSmoothingEnabled = true;
         c.imageSmoothingQuality = 'medium';
         for (const k of ['local', 'regional', 'trunk']) {
@@ -433,6 +438,12 @@
             }
         }
         c.restore();
+        if (detail) {
+            c.save();
+            c.setTransform(dpr*s,0,0,dpr*s,(v.x-ox)*dpr,(v.y-oy)*dpr);
+            detail.drawRoadApproaches(c,0,Object.keys(RTHICK).map(key=>({key,color:'#bd9362',width:RTHICK[key]*rw})),{x:ox,y:oy});
+            c.restore();
+        }
     }
     // ---------- 桥：生成的石拱桥（驿道、官道）与木桥（乡道），顺着道路方向转正，横跨河面 ----------
     function drawBridge(c: CanvasRenderingContext2D, sx: number, sy: number, ang: number, imp: number, wcls: number, zk: number, dpr: number) {
@@ -548,7 +559,7 @@
     function draw(mv: any, c: CanvasRenderingContext2D, app: any) {
         if (!fields(app) || !ok() || !(mv.vw > 0) || !(mv.vh > 0))
             return;
-        const v = mv.view, dpr = mv.dpr, key = [S.F.W, app.aux.naturals !== false, Math.round((app.aux.humA || 0) * 4), mv.vw, mv.vh, dpr, app.aux.roads !== false, mv.level(), mv.roadView().level].join(':'), C = S.cache;
+        const v = mv.view, dpr = mv.dpr, key = [S.F.W, app.aux.naturals !== false, Math.round((app.aux.humA || 0) * 4), mv.vw, mv.vh, dpr, app.aux.roads !== false, mv.level(), mv.roadView().level, mv.detail?.inline ? mv.detail.drawnTowns.join(',') : ''].join(':'), C = S.cache;
         // 拖动 / 缩放中：用上一张精画的符号层（四周带边距）按新视图缩放平移顶替
         if (C && C.key === key && (mv.motionFrame || (!G.Studio?.isOpen && v.s === C.s && v.x === C.x && v.y === C.y && app.aux.humA === C.humA))) {
             const k = v.s / C.s;

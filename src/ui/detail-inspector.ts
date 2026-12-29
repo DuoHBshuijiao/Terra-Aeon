@@ -64,17 +64,19 @@
             }
             return null;
         }
-        hit(sx: any,sy: any) {
+        hit(sx: number,sy: number) {
             const d=this.detail, cam=d.camera;
             const wx=cam.cx+(sx-cam.w/2)/cam.s, wy=cam.cy+(sy-cam.h/2)/cam.s;
             let closest=null,dist=Infinity;
             for(const layer of [...d.neighbours,d]) {
                 const r=layer.renderer,sk=r?.sk;
                 if(!sk)continue;
-                const x=wx-(layer.x||0), y=wy-(layer.y||0), snap=layer.snapshot;
+                const view=d.inline ? d.townCamera(layer.frame) : null;
+                const x=view ? view.cx+(sx-view.w/2)/(view.s*view.stretch) : wx-(layer.x||0);
+                const y=view ? view.cy+(sy-view.h/2)/view.s : wy-(layer.y||0), snap=layer.snapshot;
                 const near: any=(u: any,v: any)=>Math.hypot(x-u,y-v);
                 const title=snap && r.labelHits.find((h: any)=>h.kind==='wonder' &&
-                    Math.abs((x-snap.cx)*snap.s+snap.w/2-h.x)<=h.r && Math.abs((y-snap.cy)*snap.s+snap.h/2-h.y)<12);
+                    Math.abs((x-snap.cx)*snap.s*(snap.stretch||1)+snap.w/2-h.x)<=h.r && Math.abs((y-snap.cy)*snap.s+snap.h/2-h.y)<12);
                 if(title)return [layer,{kind:'wonder',id:title.id}];
                 if(layer.site.kind==='city') {
                     if(r.treeCenter && near(...r.treeCenter)>545 && near(...r.treeCenter)<820) {

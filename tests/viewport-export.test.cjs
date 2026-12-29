@@ -261,3 +261,35 @@ test("图层设置仅影响导出、不污染主地图，仅开关矢量/注记�
     assert.equal(resRaster.stats.rendered, resRaster.stats.total, "修改栅格图层应按新缓存键渲染");
     assert.equal(app.aux.snow, true, "主地图积雪开关不应被污染");
 });
+
+test("球面和墨卡托预览即时合成原专题符号，独立保护瓦片，导出仍取高清瓦片", async () => {
+    const { G } = loadMapView();
+    const { map, renderCalls } = makeTestMap(G);
+    const req = {
+        cx: 2047, cy: 384, spanW: 128, spanH: 64,
+        ow: 512, oh: 256, logicalW: 512, logicalH: 256,
+        fitScale: 0.5, aux: { roads: true }
+    };
+    const previous = map.view;
+    const pins = map.exportPins = new Set(["export"]);
+    const preview = await map.renderViewportExport({ ...req, planetView: true, previewOnly: true });
+    assert.equal(preview.stats.z, 0);
+    assert.equal(renderCalls.length, 0);
+    assert.equal(map._lastOverlayPass.aux.roads, true);
+    assert.deepEqual(Array.from(map._lastOverlayPass.ks), [0, 1]);
+    assert.equal(map.view, previous);
+    assert.equal(map.exportPins, pins);
+    assert.equal(map.planetPins, undefined);
+    const cached = makeFakeCanvas(256, 256);
+    const tile = map.tilesForBounds(2, 1983, 352, 2111, 416, true)[0];
+    map.tiles.set(map.tileKey(2, tile.txm, tile.ty), { img: cached, z: 2, txm: tile.txm, ty: tile.ty });
+    const partial = await map.renderViewportExport({ ...req, planetView: true, previewOnly: true });
+    assert.equal(partial.stats.memHits, 1);
+    assert.equal(renderCalls.length, 0);
+    assert.ok(partial.canvas._ops.some(op => op.img === cached));
+    assert.equal(map.exportPins, pins);
+    const full = await map.renderViewportExport(req);
+    assert.equal(full.stats.z, 2);
+    assert.ok(full.stats.rendered > 0);
+    assert.equal(map.exportPins, pins);
+});

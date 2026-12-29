@@ -4,12 +4,14 @@ import path from 'node:path';
 import os from 'node:os';
 import { execFileSync, spawn } from 'node:child_process';
 import { CDPClient, summarizeProfile } from './bench-cdp.cjs';
+import { buildErosionProbe, instrumentHelper, instrumentWorker, summarizeErosion } from './bench-erosion.mjs';
 import { createHash } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { Worker } from 'node:worker_threads';
 // Run after build:all and build:wasm. Each repetition uses a new browser profile.
 // --resources samples per-browser CPU seconds and Windows private bytes outside timed steps.
 // --helper-waits records meso waits and per-helper build and delivery times outside the normal run.
+// In motion steps worker.timeline is relative to the last input; joins and turns use the common time origin.
 // --derived instruments terrain operations, separate from wall-time comparisons.
 // --motion appends continuous pan and wheel input to the standard 19 steps.
 // MAP_BASELINE_DIR optionally supplies a flat snapshot of map.js, meso-terrain.js
@@ -25,7 +27,12 @@ if (!Number.isSafeInteger(firstChunkDelay) || firstChunkDelay < 0 || firstChunkD
     throw Error('MAP_FIRST_CHUNK_DELAY_MS must be an integer between 0 and 10000');
 if ((wheelThreads || firstChunkDelay) && (!process.env.MAP_BASELINE_DIR || !process.argv.includes('--motion')))
     throw Error('Wheel stress requires MAP_BASELINE_DIR and --motion');
-const helperWaits = process.argv.includes('--helper-waits');
+// --erosion-stages is a separate diagnostic run, never a wall-time comparison.
+const erosionStages = process.argv.includes('--erosion-stages');
+if (erosionStages && (!process.argv.includes('--motion') || process.env.MAP_BASELINE_DIR))
+    throw Error('Use --erosion-stages with --motion and without MAP_BASELINE_DIR');
+const erosionProbe = erosionStages ? buildErosionProbe() : null;
+const helperWaits = erosionStages || process.argv.includes('--helper-waits');
 const resources = process.argv.includes('--resources');
 const assets = new Map();
 const BROWSERS = [
@@ -61,6 +68,10 @@ function startStaticServer(root, baseline) {
             } catch {
                 res.writeHead(400);
                 return res.end();
+            }
+            if (erosionProbe && urlPath === '/engine/app/terrain-analysis.wasm' && req.url.includes('erosionProbe=1')) {
+                res.writeHead(200, { 'Content-Type': 'application/wasm', 'Cache-Control': 'no-store' });
+                return res.end(erosionProbe);
             }
             if (urlPath === '/engine/entry-init.js') {
                 res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8' });
@@ -109,11 +120,18 @@ function startStaticServer(root, baseline) {
 
 // Insert timers only into the HTTP response of this isolated benchmark.
 function measureMeso(source) {
+    const wake = source.includes('waiting.wake(ready);') ? 'waiting.wake(ready);' : 'waiting.wake();';
     // Count a wait once from joining an in-flight block to its wake-up,
     // including timeout recovery. Scheduler delay after wake-up is separate.
     for (const [anchor, replacement] of [
-        ['p.waiting = { key, owner,', 'p.waiting = { start: performance.now(), key, owner,'],
-        ['waiting.wake();', 'waits.push(performance.now() - waiting.start); waiting.wake();'],
+        ['p.waiting = { key, owner,', `p.waiting = { start: performance.now(), key, owner,
+            trace: { key, id: self.__mapTrace.active?.id, joined: performance.timeOrigin + performance.now() },`],
+        [wake, `waits.push(performance.now() - waiting.start);
+            waiting.trace.wake = performance.timeOrigin + performance.now();
+            waiting.trace.ready = p.ready.has(waiting.key);
+            joins.push(waiting.trace);
+            self.__mapTrace.woken.set(waiting.owner, waiting.trace);
+            ${wake}`],
         // Use a common time origin across worker globals. Timing metadata travels
         // with the existing result only in this instrumented HTTP response.
         ['const steps = buildChunk(cache, data %', 'const began = performance.timeOrigin + performance.now(); const steps = buildChunk(cache, data %'],
@@ -122,13 +140,13 @@ function measureMeso(source) {
         ['p.last.set(worker, key);', `p.last.set(worker, key);
             builds.push({ helper: p.helpers.indexOf(worker), key, sentAt, began: data.began, ended: data.ended,
                 received: performance.timeOrigin + performance.now(), blocking: p.waiting?.key === key });`],
-        ['function takeParallelStats() {', 'const waits = [], builds = []; function takeParallelStats() {'],
-        ['const result = { ...stats };', 'const result = { ...stats, completedWaitMs: waits.splice(0), builds: builds.splice(0) };']
+        ['function takeParallelStats() {', 'const waits = [], builds = [], joins = []; function takeParallelStats() {'],
+        ['const result = { ...stats };', 'const result = { ...stats, completedWaitMs: waits.splice(0), builds: builds.splice(0), joins: joins.splice(0) };']
     ]) {
         if (source.split(anchor).length !== 2) throw Error('Missing meso timing marker: ' + anchor);
         source = source.replace(anchor, replacement);
     }
-    return source;
+    return erosionStages ? instrumentHelper(source) : source;
 }
 const mesoFile = path.join(SITE_ROOT, 'engine/core/meso-terrain.js');
 if (helperWaits) assets.set(mesoFile, fs.readFileSync(mesoFile));
@@ -234,6 +252,26 @@ function slowFirstChunk(url, delay) {
     };
 }
 function measureWorker(source) {
+    if (erosionStages) source = instrumentWorker(source);
+    if (helperWaits) {
+        // A preview or cancellation can run before the suspended job resumes.
+        // Match the actual render by work object, not by the next scheduler turn.
+        const render = 'const buf = work ? job.renderer.render(';
+        if (source.split(render).length !== 2) throw Error('Missing native tile render');
+        source = source.replace(render, `if (work) {
+            const trace = self.__mapTrace;
+            const now = performance.timeOrigin + performance.now();
+            const joined = trace.woken.get(work);
+            if (joined) {
+                joined.resumed = now;
+                joined.resumedId = job.id;
+                trace.woken.delete(work);
+            }
+            trace.active = { id: job.id, at: now, wait: trace.waits.at(-1), boosted: boostedSlice };
+            trace.turns.push(trace.active);
+        }
+        ` + render);
+    }
     if (firstChunkDelay) {
         const spawn = '() => new Worker(url)';
         if (source.split(spawn).length !== 2) throw Error('Missing terrain helper factory');
@@ -248,10 +286,14 @@ function measureWorker(source) {
         const start = performance.now();
         self.__mapTrace.waits.push(start - self.__mapTrace.scheduledAt);
         try { return benchStrips(); }
-        finally { self.__mapTrace.tasks.push(performance.now() - start); }
+        finally {
+            self.__mapTrace.tasks.push(performance.now() - start);
+            ${helperWaits ? 'if (self.__mapTrace.active) self.__mapTrace.active.end = performance.timeOrigin + performance.now(); self.__mapTrace.active = null;' : ''}
+        }
     }
     function benchStrips() {`;
-    return '(' + traceWorker.toString() + ')();\n' + source.replace(marker, wrapper);
+    const trace = helperWaits ? 'self.__mapTrace.turns=[]; self.__mapTrace.woken=new WeakMap();' : '';
+    return '(' + traceWorker.toString() + ')();\n' + trace + source.replace(marker, wrapper);
 }
 const measuredRender = measureRender(source);
 const measuredWorker = measureWorker(fs.readFileSync(path.join(SITE_ROOT, 'engine/core/worker.js'), 'utf8'));
@@ -421,7 +463,7 @@ async function setup() {
         const hash = await crypto.subtle.digest('SHA-256', pixels);
         return Array.from(new Uint8Array(hash), (v) => v.toString(16).padStart(2, '0')).join('');
     };
-    window.__step = async (topic, zoom, gesture) => {
+    window.__step = async (topic, zoom, gesture, trace) => {
         const before = m.diskHits,
             b = (window.__metrics = {
                 overviews: 0,
@@ -511,6 +553,7 @@ async function setup() {
                 ctx.drawImage(img, x, y, span, span);
             }
         } else ctx.drawImage(m.tex, 0, 0, raster.width, raster.height);
+        if (trace && gesture) b.lastInputAt = performance.timeOrigin + b.start + b.inputMs;
         delete b.start;
         return {
             ...b,
@@ -550,6 +593,36 @@ async function run(port, synchronize) {
     const sample = await runBrowser(port, synchronize);
     sample.systemBusyPct = systemBusyPct(start);
     return sample;
+}
+
+function motionTimeline(data, stats) {
+    const { pixels, parallel } = stats;
+    const visible = pixels.filter((pixel) => !pixel.cancelled);
+    const first = visible[0];
+    const joins = parallel?.joins ?? [];
+    const firstJoin = joins.find((join) => join.id === first?.id);
+    const build = firstJoin?.ready && parallel.builds.find((b) =>
+        b.blocking && b.key === firstJoin.key && b.received >= firstJoin.joined && b.received <= firstJoin.wake
+    );
+    const relative = (time) => time == null ? null : time - data.lastInputAt;
+    // A reclaimed or cancelled job has no matching delivery. Never use a
+    // different helper's first reply as a substitute for its dependency.
+    return {
+        firstId: first?.id,
+        firstKey: firstJoin?.key,
+        dispatchMs: relative(build?.sentAt),
+        beganMs: relative(build?.began),
+        endedMs: relative(build?.ended),
+        receivedMs: relative(build?.received),
+        wakeMs: relative(firstJoin?.wake),
+        resumedMs: relative(firstJoin?.resumed),
+        firstSentMs: relative(first?.sent),
+        firstVisibleMs: data.firstVisibleMs - data.inputMs,
+        lastSentMs: relative(visible.at(-1)?.sent),
+        lastReceivedMs: relative(visible.at(-1)?.received),
+        allVisibleMs: data.allVisibleMs - data.inputMs,
+        settleMs: data.settleMs
+    };
 }
 
 async function runBrowser(port, synchronize) {
@@ -627,7 +700,7 @@ async function runBrowser(port, synchronize) {
         if (!worker) throw Error('Map worker missing');
         const take = () =>
             evaluate(
-                '({coast:self.Noise?.takeCoastStats?.(),parallel:self.MesoTerrain?.takeParallelStats?.(),samples:__mapTrace.samples.splice(0),sent:__mapTrace.sent.splice(0),tasks:__mapTrace.tasks.splice(0),waits:__mapTrace.waits.splice(0)})',
+                '({coast:self.Noise?.takeCoastStats?.(),parallel:self.MesoTerrain?.takeParallelStats?.(),samples:__mapTrace.samples.splice(0),sent:__mapTrace.sent.splice(0),tasks:__mapTrace.tasks.splice(0),waits:__mapTrace.waits.splice(0),turns:__mapTrace.turns?.splice(0)})',
                 worker
             );
         await take();
@@ -673,11 +746,11 @@ async function runBrowser(port, synchronize) {
             const collect = profile && (scenario === 'zoom' || scenario === 'zoomed1' || gesture);
             if (collect) await send('Profiler.start', {}, worker);
             const stepStart = gesture && os.cpus();
-            const data = await evaluate(`__step("${topic}",${scenario === 'zoom'},${JSON.stringify(gesture)})`);
+            const data = await evaluate(`__step("${topic}",${scenario === 'zoom'},${JSON.stringify(gesture)},${helperWaits})`);
             if (stepStart) data.systemBusyPct = systemBusyPct(stepStart);
             if (collect)
                 profiles[scenario + '_' + topic] = summarizeProfile((await send('Profiler.stop', {}, worker)).profile);
-            const { samples, sent, tasks, waits, parallel, coast } = await take();
+            const { samples, sent, tasks, waits, parallel, coast, turns } = await take();
             const stats = {
                 parallel,
                 coast,
@@ -691,6 +764,7 @@ async function runBrowser(port, synchronize) {
                 hits: samples.filter((s) => s.hit).length,
                 eligible: samples.filter((s) => s.eligible).length
             };
+            if (erosionStages && scenario === 'wheel') stats.erosion = summarizeErosion(parallel?.builds);
             for (const name of ['totalMs', 'surfaceMs', 'lightFieldMs', 'shadeAndColorMs'])
                 stats[name] = samples.reduce((n, s) => n + s[name], 0);
             if (data.tiles && !samples.length) throw Error('Missing Worker samples');
@@ -704,6 +778,15 @@ async function runBrowser(port, synchronize) {
                 // Native tiles have one sample per pixel message. A cancelled job may already have run.
                 if (samples.length !== sent.length || data.overviews) throw Error('Unexpected motion samples');
                 const cancelled = new Set(data.cancelledIds);
+                if (helperWaits) {
+                    stats.turns = turns;
+                    stats.pixels = sent.map(([id, at], i) => ({
+                        id, sent: at, received: data.received[i][1], cancelled: cancelled.has(id)
+                    }));
+                    if (parallel?.joins?.some(j => j.resumed != null && j.id !== j.resumedId))
+                        throw Error('Unexpected terrain resume owner');
+                    stats.timeline = motionTimeline(data, stats);
+                }
                 const discarded = samples.filter((_, i) => cancelled.has(sent[i][0]));
                 const intermediate = samples.filter((s) => s.scale !== data.tileScale);
                 stats.intermediate = intermediate.length;
@@ -872,6 +955,7 @@ let control;
 try {
     if (snapshot) control = await startStaticServer(SITE_ROOT, baseline);
     const report = {
+        erosionProbeHash: erosionProbe ? createHash('sha256').update(erosionProbe).digest('hex') : undefined,
         derived,
         panTopics,
         date: new Date(),

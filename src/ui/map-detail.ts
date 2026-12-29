@@ -10,7 +10,7 @@ interface MapDetailScope {
     DataNaturals: any;
     TownView: any;
     RegionWorks: any;
-    AtlasViewport: any;
+    AtlasViewport: { android: boolean };
     MapIcons: any;
     MapDetail: any;
     [key: string]: any;
@@ -22,6 +22,20 @@ interface MapDetailScope {
     const labels: Record<string, string> = { city: '城市', fort:'边关', wonder: '人文奇观', natural: '自然奇观', work: '重大工程', heritage:'历史遗迹' };
     const clamp = (x: number, a: number, b: number): number => Math.max(a, Math.min(b, x));
     const smooth = (t: number): number => (t = clamp(t, 0, 1), t * t * (3 - 2 * t));
+
+    interface TownFrame {
+        originX: number;
+        originY: number;
+        metresX: number;
+        metresY: number;
+        half: number;
+    }
+    interface TownRoad { pts: ArrayLike<number>; cls: number; w?: number }
+    interface AtlasLine {pts: ArrayLike<number>; cls?: string}
+    interface Approach { key:string; width:number; path:{ x:number; y:number; t:number }[] }
+    interface RoadStroke {key:string; color:string; width:number}
+    interface TownPoint { id: number; x: number; y: number; pop: number }
+    interface TownCamera { cx: number; cy: number; s: number; stretch: number; w: number; h: number; dpr: number }
 
     class MapDetail {
         declare map: any;
@@ -35,9 +49,9 @@ interface MapDetailScope {
         declare settle: any;
         declare lastCamera: any;
         declare snapshot: any;
-        declare dirty: any;
+        declare dirty: boolean;
         declare region: any;
-        declare regionFade: any;
+        declare regionFade: number;
         declare area: any;
         declare glide: any;
         declare site: any;
@@ -45,11 +59,17 @@ interface MapDetailScope {
         declare renderer: any;
         declare frame: any;
         declare bounds: any;
-        declare _nbMask: any;
-        declare waiting: any;
-        declare opaque: any;
+        private _nbMask?: HTMLCanvasElement;
+        private atlasMask?: HTMLCanvasElement;
+        declare waiting: boolean;
+        declare opaque: boolean;
         declare deferred: any;
-        declare fade: any;
+        declare fade: number;
+        private scannedView = '';
+        private viewKey(): string {
+            const {view,vw,vh}=this.map;
+            return [view.x,view.y,view.s,vw,vh].join('|');
+        }
         private retry = document.createElement('button');
         private restoreView(view: { s:number; x:number; y:number }) {
             const m = this.map;
@@ -57,6 +77,7 @@ interface MapDetailScope {
             this.release();
             Object.assign(m.view, view);
             m.clamp();
+            this.scannedView=this.viewKey();
             m.stillView = null;
             m.draw();
             m.scheduleFrame();
@@ -83,6 +104,13 @@ interface MapDetailScope {
                 (!a.tool || a.tool === 'info') && a.tab !== 'plates';
         }
         get active() { return !!this.entry && this.map.view.s > this.entry.base * 1.000001; }
+        get inline(): boolean { return !!this.entry?.inline; }
+        get drawnTowns(): number[] {
+            if (!this.inline || this.regionFade*this.fade<.45) return [];
+            const ids: number[]=[this.site.id];
+            for (const layer of this.neighbours) if (layer.renderer) ids.push(layer.site.id);
+            return ids;
+        }
         get sites() { return this.index ||= G.ZoomSites.list(this.map.d); }
         get metres() { return this.map.kmPerGrid * 1000; }
         reset() {
@@ -90,6 +118,7 @@ interface MapDetailScope {
             this.retry.hidden = true;
             this.retry.onclick = null;
             this.release();
+            this.scannedView='';
             this.index = null;
             this.menu(false);
         }
@@ -120,7 +149,7 @@ interface MapDetailScope {
         exit() {
             if (!this.site) return;
             const m = this.map;
-            if (this.active) {
+            if (this.active && !this.inline) {
                 m.stopMotion();
                 m.setScaleAt(this.entry.base, m.vw/2, m.vh/2);
                 m.stillView = null;
@@ -137,7 +166,7 @@ interface MapDetailScope {
         wrap(x: number, near: number) {
             return x + Math.round((near - x) / this.map.W) * this.map.W;
         }
-        nearest(x: any, y: any, kind: any, limit = Infinity) {
+        nearest(x: number, y: number, kind: string | null, limit = Infinity) {
             const m = this.map, [u, v] = m.toGrid(x, y);
             let best = null, d2 = (limit / m.view.s) ** 2;
             for (const site of this.sites) {
@@ -165,7 +194,7 @@ interface MapDetailScope {
             }
             return match && {...match,x:u,y:gy,area:true};
         }
-        pick(x: any, y: any) {
+        pick(x: number, y: number) {
             const m = this.map;
             const target=m.detailAt(x,y);
             if(target) {
@@ -193,7 +222,7 @@ interface MapDetailScope {
             }
             const site=G.ZoomSites.resolve(this,ref,grid);
             if(!site)return false;
-            const layer=this.region && [this,...this.neighbours].find(t=>t.renderer &&
+            const layer=(this.inline || this.region) && [this,...this.neighbours].find(t=>t.renderer &&
                 t.site.kind===site.kind && t.site.id===site.id && t.site.segIndex===site.segIndex);
             if(layer && (!this.area || layer!==this)) {
                 this.inspector.set(layer,ref);
@@ -204,7 +233,7 @@ interface MapDetailScope {
             return true;
         }
         selectAt(sx: any,sy: any) {
-            if(!this.region || !this.camera)return;
+            if((!this.inline && !this.region) || !this.camera)return;
             const hit=this.inspector.hit(sx,sy);
             if(!hit) {
                 if(!this.inspector.panel.hidden)this.inspector.show(false);
@@ -225,8 +254,10 @@ interface MapDetailScope {
         }
         focusLayer(layer: any,bounds: any) {
             const m=this.map, e=this.entry, {cx,cy,s}=this.camera;
-            const tx=(layer.x||0)+bounds.cx, ty=(layer.y||0)+bounds.cy;
-            const target=Math.min(5.2,.83*Math.min(m.vw/bounds.width,m.vh/bounds.height));
+            const stretch=this.camera.stretch || 1;
+            const ratio=layer.frame && this.inline ? this.frame.metresX/layer.frame.metresX : 1;
+            const tx=(layer.x||0)+bounds.cx*ratio, ty=(layer.y||0)+bounds.cy;
+            const target=Math.min(5.2,.83*Math.min(m.vw/(bounds.width*stretch*ratio),m.vh/bounds.height));
             m.stopMotion();
             const start=performance.now(), v=m.view, instant=typeof matchMedia==='function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
             const move=(now: any)=>{
@@ -234,9 +265,9 @@ interface MapDetailScope {
                 const t=instant ? 1 : clamp((now-start)/530,0,1), f=t*t*(3-2*t);
                 const z=s*Math.pow(target/s,f);
                 v.s=z*this.metres;
-                v.x=m.vw/2-(this.frame.originX*this.metres+cx+(tx-cx)*f-e.pivotX*(1-this.metres/this.frame.metresX))*z;
+                v.x=m.vw/2-(this.frame.originX*this.metres+(cx+(tx-cx)*f)*stretch-e.pivotX*(1-this.metres/this.frame.metresX))*z;
                 v.y=m.vh/2-(this.frame.originY*this.metres+cy+(ty-cy)*f-e.pivotY*(1-this.metres/this.frame.metresY))*z;
-                if(t===1)m.motion=0;
+                if(t===1){m.motion=0;m.scheduleFrame();}
                 m.draw();
                 if(t<1)m.motion=requestAnimationFrame(move);
             };
@@ -246,7 +277,7 @@ interface MapDetailScope {
             const name = this.map.app.nameOf(t.kind + ':' + t.id, t.name);
             return t.kind === 'work' && t.item.segs.length > 1 ? name + ' · 第' + (t.segIndex + 1) + '段' : name;
         }
-        menu(show: any) {
+        menu(show: boolean) {
             $('detailSites').hidden = !show;
             $('detailMenu').setAttribute('aria-expanded', String(show));
             const list = $('detailChoices');
@@ -274,37 +305,53 @@ interface MapDetailScope {
             const m=this.map, original=this.entry?.original || {...m.view};
             this.retry.hidden = true;
             if(t.kind==='natural' && t.item.lookout)t={...t,...t.item.lookout};
+            // 已在街区尺度时，从当前位置直接对准目标，避免退回大地图再放大。
+            if (!scale && t.kind==='city' && t.item.pop>0 && m.view.s>m.maxScale() && (!this.entry || this.inline)) {
+                m.stopMotion();
+                const [x,y]=m.focusCenter();
+                this.enter(t,x,y,target);
+                Object.assign(this.entry,{original,explicit:true,focusFrom:this.viewKey()});
+                m.cv.focus({preventScroll:true});
+                m.draw();
+                return;
+            }
             m.flyTo(t.x,t.y,48,()=>{
                 if (!this.supported) return;
                 const [x,y]=m.focusCenter();
                 this.enter(t,x,y,target);
                 this.entry.original=original;
-                this.entry.autoFit=!scale;
+                this.entry.explicit=true;
                 const s=scale || Math.min(m.vw,m.vh)/t.radius * (t.kind==='city' ? .68 : 1.05);
                 m.zoomAt(x,y,s*this.metres/m.view.s,1000);
+                this.entry.autoFit=!scale;
+                this.entry.arrivalScale=s*this.metres;
                 m.cv.focus({preventScroll:true});
             });
         }
         scale(request: number, x: number, y: number): number {
             const m = this.map, base = m.maxScale();
             let ns = Math.max(m.minScale(), request);
+            if (this.inline) {
+                this.entry.autoFit=false;
+                this.entry.focusFrom=null;
+            }
             if (this.entry && ns <= m.view.s) {
                 this.glide = null;
                 this.deferred = null;
                 return ns;
             }
             // 1 km = 100 CSS 像素。原 48 倍阈值仅供地点实景接管。
-            const terrainLimit = Math.max(base, m.kmPerGrid * 100);
+            const terrainLimit = Math.max(base, m.kmPerGrid * 100, m.view.s);
             if (!this.supported) return Math.min(terrainLimit, ns);
             if (!this.entry && ns > base && ns > m.view.s) {
                 const t = this.pick(x, y);
-                if (t) this.enter(t, x, y);
+                if (t && (t.kind!=='city' || m.app.aux?.cities!==false)) this.enter(t, x, y);
             }
             if (!this.entry) return Math.min(terrainLimit, ns);
             // 生成时继续显示世界底图，累计快速滚轮的距离。就绪后平滑接上。
             if (this.deferred && ns > m.view.s) ns *= this.deferred.s / m.view.s;
             ns = Math.min(8 * this.metres, ns);
-            if (!this.region && ns > 2 * base) {
+            if (!this.inline && !this.region && ns > 2 * base) {
                 this.deferred = {s:ns, x, y};
                 return 2 * base;
             }
@@ -327,7 +374,9 @@ interface MapDetailScope {
             this.area = t.kind==='city' && t.item.pop===0 ||
                 t.kind==='natural' && (t.area || !G.DataNaturals.BY_ID[t.item.proto].hasSiteView);
             this.retry.hidden = true;
-            this.entry = {base:m.maxScale(), x, y, grid:m.toGrid(x, y), phase:0, original:{...m.view}};
+            // 有人聚落直接叠加在世界瓦片上。自然景观和无人旧址仍走区域实景。
+            const inline = t.kind==='city' && !this.area;
+            this.entry = {inline, base:m.maxScale(), x, y, grid:m.toGrid(x, y), phase:0, original:{...m.view}};
             const entry = this.entry;
             this.load(t,entry).catch(err => this.failed(entry,err));
         }
@@ -387,7 +436,7 @@ interface MapDetailScope {
             const {data:input} = await a.call(type, {...args,worldKey:a.worldKey()});
             if (this.entry !== entry) return;
             if (!input) throw Error('未取得实景地形');
-            const {axes, variant, labelNames} = await G.TownView.prepareLayout(input,a.names[key]);
+            const {axes, variant, labelNames} = await G.TownView.prepareLayout(input,a.names[key],kind==='city' ? t.item : null);
             if (this.entry !== entry) return;
             w.onmessage = ({data:msg}: any) => {
                 if (this.entry !== entry) {
@@ -405,6 +454,7 @@ interface MapDetailScope {
                         r.cityName = this.title(t);
                         r.labelNames = labelNames;
                         r.setSkeleton(msg.skeleton);
+                        if (kind === 'city') this.shareShore(id, input, msg.skeleton);
                         this.ready(r,input);
                     } else if (msg.type === 'region') {
                         this.regionReady(msg);
@@ -415,6 +465,7 @@ interface MapDetailScope {
                 } catch (err) { this.failed(entry,err); }
             };
             w.postMessage({type:'skeleton', job:1, input, axes, variant});
+            if (entry.inline) return;
             const {originX:x,originY:y} = input.frame;
             const region = await a.call('regionInput', {x,y,half:52000});
             if (this.entry !== entry) return;
@@ -434,6 +485,24 @@ interface MapDetailScope {
             this.worker.postMessage({type:'region',job:1,input});
             delete e.regionInput;
         }
+        // Retain the surveyed rings, not the renderer, its worker, or a
+        // terrain canvas. The planet can arrive after the detail view closed.
+        shareShore(id: number, input: {
+            frame: TownFrame; waterKind?: Uint8Array; city?: { wonderCity?: { proto?: string } }
+        }, skeleton: { water?: { kind: number; pts: ArrayLike<number> }[]; rivers?: Float32Array[]; creeks?: Float32Array[]; siteGeo?: unknown;
+            fort?: { moats?: { water: boolean; pts: Float32Array; w: number; closed?: boolean }[] } }): void {
+            if (!(skeleton.water?.length || skeleton.rivers?.length || skeleton.creeks?.length || skeleton.fort?.moats?.length) || !input.waterKind) return;
+            const map = this.map;
+            const records = map.surveyedShores ??= new Map();
+            const city = { id, frame: { ...input.frame }, W: map.W, H: map.H,
+                input: { waterKind: input.waterKind, city: { wonderCity: { proto: input.city?.wonderCity?.proto } } },
+                skeleton: { water: skeleton.water, rivers: skeleton.siteGeo ? [] : skeleton.rivers,
+                    creeks: skeleton.creeks, fort: { moats: skeleton.fort?.moats } } };
+            records.delete(id);
+            records.set(id, city);
+            while (records.size > 4) records.delete(records.keys().next().value);
+            map.planetShore?.register(city);
+        }
         ready(renderer: any, input: any) {
             const m = this.map, e = this.entry, f = this.frame = input.frame;
             this.renderer = renderer;
@@ -442,6 +511,25 @@ interface MapDetailScope {
             this.bounds=G.TownView.layoutBounds(renderer.sk,input);
             const focus=this.inspector.bounds(this);
             const bounds=focus || this.bounds;
+            if (e.inline) {
+                f.originX = this.wrap(f.originX,e.grid[0]);
+                e.start = performance.now();
+                e.pivotX = e.pivotY = 0;
+                renderer.overlayMask = this.neighbourMask(true);
+                renderer.onAtlas = true;
+                this.prepareAtlas(renderer,input);
+                ($('detailInfoToggle') as HTMLButtonElement).disabled = false;
+                this.constrain();
+                // 仅点击进入时取景。滚轮、平移不因异步结果到达而挪动。
+                if (!m.isDragging && e.focusFrom===this.viewKey()) {
+                    this.focusLayer(this,bounds);
+                } else if (e.autoFit && !m.isDragging && (m.motion || Math.abs(m.view.s-e.arrivalScale)<.001)) {
+                    const [x,y]=m.focusCenter(), [gx,gy]=m.toGrid(x,y);
+                    if (Math.hypot(gx-this.wrap(this.site.x,gx),gy-this.site.y)*m.view.s<1) this.focusLayer(this,bounds);
+                }
+                m.draw();
+                return;
+            }
             if(e.autoFit && this.deferred && ['city','fort','heritage'].includes(this.site.kind)) {
                 const fit=Math.min(m.vw/bounds.width,m.vh/bounds.height);
                 this.deferred.s=this.metres*Math.min(focus?5.2:3.5,(focus ? .8 : .59)*fit);
@@ -484,9 +572,22 @@ interface MapDetailScope {
                 throw err;
             }
         }
+        // 世界视图是唯一的相机。按取样纬度分别换算两轴，街道、岸线和标注共用同一个原点。
+        townCamera(frame: TownFrame): TownCamera {
+            const m=this.map, [x,y]=m.toGrid(m.vw/2,m.vh/2);
+            return {
+                cx:(x-this.wrap(frame.originX,x))*frame.metresX, cy:(y-frame.originY)*frame.metresY,
+                s:m.view.s/frame.metresY, stretch:frame.metresY/frame.metresX,
+                w:m.vw,h:m.vh,dpr:m.dpr
+            };
+        }
         constrain() {
             const m = this.map, e = this.entry, v = m.view;
             if (!e || !this.renderer) return;
+            if (e.inline) {
+                this.camera=this.townCamera(this.frame);
+                return;
+            }
             const f = this.frame, s = v.s / this.metres;
             // 同一变换反向应用于缩小，退回地图时偏移量归零。
             const p = smooth(Math.log2(v.s / e.base) / 2) * smooth((performance.now()-e.start)/200);
@@ -495,9 +596,9 @@ interface MapDetailScope {
             e.phase = p;
             if (!this.active) return;
             // 从世界等距圆柱投影连续过渡到城图的米制平面。
-            const axis = (k: any, size: any, origin: any, metres: any, pivot: any) => {
+            const axis = (k: 'x' | 'y', size: number, origin: number, metres: number, pivot: number): number => {
                 const value = ((size/2 - v[k])/v.s-origin)*this.metres + p*pivot*(1-this.metres/metres);
-                const localReach=this.neighbours.reduce((r: any,t: any)=>Math.max(r,Math.abs(t[k])+(t.renderer?.sk.half||0)),f.half*.75);
+                const localReach=this.neighbours.reduce((r: number,t: {x:number;y:number;renderer?:{sk:{half:number}}})=>Math.max(r,Math.abs(t[k])+(t.renderer?.sk.half||0)),f.half*.75);
                 const reach=this.site.kind==='natural' ? Math.max(0,48000-size/(2*s)) :
                     this.region ? Math.max(localReach,Math.min(10000,1050/s)) : f.half*.77;
                 // 底图仍比屏幕小的时候，不要把瀑布等偏离采样原点的目标钳回原点。
@@ -510,8 +611,17 @@ interface MapDetailScope {
                 w:m.vw, h:m.vh, dpr:m.dpr, s};
         }
         update() {
-            const m = this.map, e = this.entry;
-            if (e && !this.supported) this.exit();
+            const m = this.map;
+            if (this.entry && !this.supported) this.exit();
+            if (!m.app.aux.cities || m.view.s<=m.maxScale()) this.scannedView='';
+            if (this.inline && !this.entry.explicit && !m.app.aux.cities) this.release();
+            if (!this.entry && this.supported && m.app.aux.cities && !m.motion &&
+                m.view.s>m.maxScale() && m.view.s/this.metres>=.008 && this.retry.hidden && !m.isDragging && this.scannedView!==this.viewKey()) {
+                this.scannedView=this.viewKey();
+                const t=this.visibleTowns()[0];
+                if (t) this.enter(t,m.vw/2,m.vh/2);
+            }
+            const e=this.entry;
             $('detailNav').hidden = !this.supported;
             $('detailNow').hidden = !this.active;
             $('detailMenu').hidden = this.active;
@@ -532,7 +642,7 @@ interface MapDetailScope {
             const metres = this.camera && Math.round(100/this.camera.s);
             const scale = metres >= 1000 ? (metres/1000).toFixed(1)+' 千米' : metres+' 米';
             const status = this.regionFade && metres ? kind+' · 北↑ · 100 px ≈ '+scale :
-                this.region ? kind + ' · 继续放大查看实景' : kind + ' · 正在绘制…';
+                (this.region || this.inline && this.renderer) ? kind + ' · 继续放大查看实景' : kind + ' · 正在绘制…';
             if (panel.querySelector('small').textContent !== status) {
                 panel.querySelector('small').textContent = status;
                 $('detailPlaceName').textContent = $('detailPlaceName').title = this.title(site);
@@ -541,6 +651,14 @@ interface MapDetailScope {
             const {cx, cy, w, h, s} = this.camera;
             const age = performance.now() - e.start;
             this.fade = smooth(age/200) * smooth((m.view.s/e.base - 1) / .8);
+            if (e.inline) {
+                this.regionFade = smooth((s-.004)/.012);
+                if (age<200) m.drawDynamic();
+                const drawn=this.drawnTowns.join(',');
+                if (drawn!==e.drawn) {e.drawn=drawn;m.baseRevision++;}
+                if (!m.motion && !m.isDragging && !e.loading && this.regionFade) this.refreshTowns();
+                return;
+            }
             this.regionFade = 0;
             if (this.region) {
                 const elapsed = performance.now()-this.region.start;
@@ -555,11 +673,22 @@ interface MapDetailScope {
             if (this.opaque && (m.inflight?.size || m.queue?.length)) m.cancelTiles();
         }
         // 相邻聚落共用区域地表及投影，每座城只生成一次自己的街坊。
-        neighbourMask() {
-            if (this._nbMask) return this._nbMask;
+        neighbourMask(inline=false): HTMLCanvasElement {
+            const cached=inline ? this.atlasMask : this._nbMask;
+            if (cached) return cached;
             const s = 256, cv = document.createElement('canvas');
             cv.width = cv.height = s;
             const ctx = cv.getContext('2d');
+            if (ctx && inline) {
+                // 图幅是正方形。四角的道路和河流也要延续到交点，只有最外侧才淡出。
+                const mask=ctx.createImageData(s,s);
+                for(let j=0;j<s;j++) for(let i=0;i<s;i++) {
+                    const edge=Math.min(i,j,s-1-i,s-1-j);
+                    mask.data[4*(j*s+i)+3]=Math.round(255*smooth(edge/(s*.04)));
+                }
+                ctx.putImageData(mask,0,0);
+                return this.atlasMask=cv;
+            }
             if (ctx) {
                 const g = ctx.createRadialGradient(s / 2, s / 2, s * 0.34, s / 2, s / 2, s * 0.49);
                 g.addColorStop(0, 'rgba(0,0,0,1)');
@@ -570,20 +699,223 @@ interface MapDetailScope {
             }
             return (this._nbMask = cv);
         }
-        async loadNeighbours(entry: any,towns: any) {
+        private prepareAtlas(renderer: {
+            sk: { roads: TownRoad[]; water: {kind:number}[]; rivers: ArrayLike<number>[] };
+            roadLinks?: Approach[] | null; atlasExits?: boolean; river?: boolean; coast?: boolean; lake?: boolean; atlasWaterKind?: Uint8Array;
+        }, input: {frame:TownFrame; roads:AtlasLine[]; rivers:{pts:ArrayLike<number>}[]; waterKind:Uint8Array}): void {
+            const {sk}=renderer;
+            renderer.roadLinks=this.roadApproaches(input.frame.half,input.roads,sk.roads);
+            renderer.atlasExits=!!renderer.roadLinks;
+            renderer.coast=input.waterKind.includes(1) && sk.water.some(w=>w.kind===1);
+            renderer.lake=input.waterKind.includes(2) && sk.water.some(w=>w.kind===2);
+            renderer.river=input.rivers.length>0 && (sk.rivers.length>0 || sk.water.some(w=>w.kind===3));
+            if (renderer.coast || renderer.lake) renderer.atlasWaterKind=input.waterKind;
+        }
+        // 逐条查找实际穿越图框的道路。只沿原折线向外走，不把隔河相望的端点直接连接。
+        roadApproaches(half: number, roads: AtlasLine[], streets: TownRoad[]): Approach[] | null {
+            const exits: {x:number; y:number; w:number}[]=[];
+            for (const {pts,cls,w} of streets) {
+                if (cls!==0) continue;
+                for (let j=0;j<pts.length;j+=2)
+                    if (Math.max(Math.abs(pts[j]),Math.abs(pts[j+1]))>=half-.05)
+                        exits.push({x:pts[j],y:pts[j+1],w:w || 7});
+            }
+            if (!exits.length || !(half>0)) return null;
+            const result: Approach[]=[];
+            const reach=Math.min(850, half*.4);
+            for (const {pts:p,cls} of roads) for (let i=2;i<p.length;i+=2) {
+                const ax=p[i-2], ay=p[i-1], dx=p[i]-ax, dy=p[i+1]-ay;
+                if (!dx && !dy) continue;
+                // Liang–Barsky，忽略与图框相切或沿框而行的线段。
+                let lo=0, hi=1;
+                for (const [a,d] of [[ax,dx],[ay,dy]]) {
+                    if (!d) { if (Math.abs(a)>=half) hi=-1; continue; }
+                    const t=(-half-a)/d, u=(half-a)/d;
+                    lo=Math.max(lo,Math.min(t,u));
+                    hi=Math.min(hi,Math.max(t,u));
+                }
+                if (hi<=lo) continue;
+                for (const dir of [-1,1]) {
+                    const t=dir<0?lo:hi, x=ax+t*dx, y=ay+t*dy;
+                    if (Math.max(Math.abs(x),Math.abs(y))<half-.01) continue;
+                    const exit=exits.find(e=>Math.hypot(e.x-x,e.y-y)<2);
+                    if (!exit) return null;
+                    const path=[{x:exit.x,y:exit.y,t:0}];
+                    let dist=0, px=x, py=y;
+                    for (let j=dir<0?i-2:i;j>=0 && j+1<p.length && dist<reach;j+=dir*2) {
+                        const len=Math.hypot(p[j]-px,p[j+1]-py);
+                        if (!len) continue;
+                        if (Math.max(Math.abs(p[j]),Math.abs(p[j+1]))<=half) break;
+                        const f=Math.min(1,(reach-dist)/len);
+                        dist+=f*len;
+                        const t=dist/reach, offset=1-smooth(t*4);
+                        path.push({x:px+(p[j]-px)*f+(exit.x-x)*offset,y:py+(p[j+1]-py)*f+(exit.y-y)*offset,t});
+                        px=p[j];py=p[j+1];
+                    }
+                    result.push({key:cls || 'local',width:exit.w,path});
+                }
+            }
+            return result.length ? result : null;
+        }
+        connectedRoads(half: number, roads: AtlasLine[], streets: TownRoad[]): boolean {
+            return !!this.roadApproaches(half,roads,streets);
+        }
+        // 世界道路按屏幕像素绘制，街道按本地米绘制。两者使用同一条中心线，边线先于路面绘制。
+        drawRoadApproaches(c: CanvasRenderingContext2D, copy: number, strokes: RoadStroke[], tile?: {x:number;y:number}): void {
+            const ids=this.drawnTowns, m=this.map;
+            if (!ids.length) return;
+            const s:number=m.view.s, cx=(m.vw*.5-m.view.x)/s-copy*m.W;
+            for (const layer of [this,...this.neighbours]) {
+                const paths: Approach[] | undefined=layer.renderer?.roadLinks;
+                if (!paths || !ids.includes(layer.site.id)) continue;
+                const f:TownFrame=layer.frame, sx=s/f.metresX, sy=s/f.metresY;
+                // 矢量层每个世界副本各调用一次，合成图瓦片只调用一次。
+                // 先在双精度下消去世界坐标，再交给 Canvas，避免高倍率平移丢失像素。
+                const origin=this.wrap(f.originX,tile ? cx : m.W/2);
+                if (Math.abs(origin-cx)*s>m.vw/2+f.half*sx*1.5) continue;
+                c.save();
+                const ratio:number=m.dpr;
+                const ox=m.view.x+(origin+copy*m.W)*s-(tile?.x ?? 0);
+                const oy=m.view.y+f.originY*s-(tile?.y ?? 0);
+                c.setTransform(ratio,0,0,ratio,ox*ratio,oy*ratio);
+                for (const outline of [true,false]) for (const road of paths) {
+                    const style=strokes.filter(stroke=>stroke.key===road.key).at(-1);
+                    if (!style) continue;
+                    const {path,width}=road;
+                    for (let i=1;i<path.length;i++) {
+                        const a=path[i-1], b=path[i];
+                        const dx=b.x-a.x,dy=b.y-a.y,len=Math.hypot(dx,dy);
+                        if (!len) continue;
+                        const nx=-dy/len, ny=dx/len;
+                        const factor=Math.hypot(nx*sx,ny*sy);
+                        const near=Math.max(2,width*sy)/sy*factor+(outline ? factor/sy : 0);
+                        const far=style.width+(outline ? .96 : 0);
+                        const x=a.x*sx, y=a.y*sy, ex=b.x*sx, ey=b.y*sy;
+                        const ux=(ex-x)/(b.t-a.t), uy=(ey-y)/(b.t-a.t);
+                        const color=c.createLinearGradient(x-ux*a.t,y-uy*a.t,x+ux*(1-a.t),y+uy*(1-a.t));
+                        const start=outline?'#847050':'#efe4c8', end=outline?'rgba(255,250,226,0)':style.color;
+                        color.addColorStop(.12,start);
+                        color.addColorStop(.95,end);
+                        const n=Math.max(1,Math.ceil((b.t-a.t)*12));
+                        c.beginPath();
+                        for (let j=0;j<=n;j++) {
+                            const u=j/n, t=a.t+(b.t-a.t)*u;
+                            const mix=smooth((t-.08)/.92), r=.5*(near+(far-near)*mix);
+                            c.lineTo(x+dx*sx*u+nx/factor*sx*r,y+dy*sy*u+ny/factor*sy*r);
+                        }
+                        for (let j=n;j>=0;j--) {
+                            const u=j/n, mix=smooth((a.t+(b.t-a.t)*u-.08)/.92);
+                            const r=.5*(near+(far-near)*mix);
+                            c.lineTo(x+dx*sx*u-nx/factor*sx*r,y+dy*sy*u-ny/factor*sy*r);
+                        }
+                        c.closePath();
+                        if (i===1) {
+                            const r=.5*near;
+                            c.moveTo(x+r*sx/factor,y);
+                            c.ellipse(x,y,r*sx/factor,r*sy/factor,0,0,Math.PI*2,true);
+                        }
+                        if (i<path.length-1) {
+                            const r=.5*(near+(far-near)*smooth((b.t-.08)/.92));
+                            c.moveTo(ex+r*sx/factor,ey);
+                            c.ellipse(ex,ey,r*sx/factor,r*sy/factor,0,0,Math.PI*2,true);
+                        }
+                        c.fillStyle=color;
+                        c.fill();
+                    }
+                }
+                c.restore();
+            }
+        }
+        coversBridge(x:number,y:number): boolean {
+            const ids=this.drawnTowns;
+            return ids.length>0 && [this,...this.neighbours].some(layer=>{
+                if(!ids.includes(layer.site.id) || !layer.renderer?.atlasExits || !layer.renderer.sk.bridges.length) return false;
+                const f=layer.frame;
+                return Math.abs(this.wrap(x,f.originX)-f.originX)*f.metresX<=f.half &&
+                    Math.abs(y-f.originY)*f.metresY<=f.half;
+            });
+        }
+        // 只在已接管该图层的图幅内隐藏粗线，边缘保留少量重叠，水运和铁路不参与。
+        clipTownLayer(c: CanvasRenderingContext2D, copy: number, kind:'atlasExits'|'river'|'coast'|'lake'): void {
+            const ids=this.drawnTowns, m=this.map;
+            if (!ids.length) return;
+            for (const layer of [this,...this.neighbours]) {
+                if (!ids.includes(layer.site.id) || !layer.renderer?.[kind]) continue;
+                const f=layer.frame, x=this.wrap(f.originX,m.W/2);
+                // 水面从外围 8% 开始淡出，让世界河面覆盖整个渐变带。
+                const reach=f.half*(kind==='atlasExits' ? 1 : .92);
+                const dx=reach/f.metresX, dy=reach/f.metresY;
+                const left=-m.view.x/m.view.s-copy*m.W, right=left+m.vw/m.view.s;
+                const center=this.wrap(x,(left+right)/2);
+                if (center+dx<left || center-dx>right) continue;
+                const path=new Path2D();
+                path.rect(left-1,-1,right-left+2,m.H+2);
+                path.rect(center-dx,f.originY-dy,dx*2,dy*2);
+                c.clip(path,'evenodd');
+            }
+        }
+        // 只在视口移动或跨越比例尺时扫描。主城和最多三座邻城各保留一个 Worker。
+        visibleTowns() {
+            const m=this.map, [x,y]=m.toGrid(m.vw/2,m.vh/2), s=m.view.s;
+            const result=[];
+            for (const t of this.sites) {
+                if (t.kind!=='city' || !(t.item.pop>0)) continue;
+                const dy=(t.y-y)*s, radius=t.radius*s/this.metres;
+                if (Math.abs(dy)>m.vh/2+radius) continue;
+                const dx=(this.wrap(t.x,x)-x)*s;
+                if (Math.abs(dx)>m.vw/2+radius/Math.max(.05,Math.sin(Math.PI*t.y/m.H))) continue;
+                result.push({site:t,distance:dx*dx+dy*dy});
+            }
+            return result.sort((a,b)=>a.distance-b.distance).map(t=>t.site);
+        }
+        refreshTowns(): void {
+            const e=this.entry, m=this.map, cam=this.camera;
+            const key=[cam.cx,cam.cy,cam.s,cam.w,cam.h,m.app.aux.cities].join('|');
+            if (e.scan===key) return;
+            e.scan=key;
+            const visible=m.app.aux.cities ? this.visibleTowns() : [];
+            if (!e.explicit && !visible.length &&
+                (Math.abs(cam.cx)>this.frame.half+cam.w/(2*cam.s*cam.stretch) ||
+                 Math.abs(cam.cy)>this.frame.half+cam.h/(2*cam.s))) {
+                this.scannedView=this.viewKey();
+                this.release();
+                m.draw();
+                return;
+            }
+            const desired=new Set<number>();
+            const pending: TownPoint[]=[];
+            for (const t of visible) {
+                if (t.id===this.site.id) continue;
+                desired.add(t.id);
+                if (!this.neighbours.some((l: { site: { id: number } })=>l.site.id===t.id))
+                    pending.push({id:t.id,pop:t.item.pop,x:t.x,y:t.y});
+                if (desired.size===3) break;
+            }
+            for (const layer of [...this.neighbours]) {
+                if (desired.has(layer.site.id)) continue;
+                if (this.selectedLayer===layer) this.inspector.set(this,this.site);
+                layer.worker?.terminate();
+                this.neighbours.splice(this.neighbours.indexOf(layer),1);
+            }
+            if (!pending.length) return;
+            e.loading=true;
+            this.loadNeighbours(e,pending).catch((err: unknown)=>console.warn('邻城生成失败',err))
+                .finally(()=>{e.loading=false;if(e===this.entry)m.drawDynamic();});
+        }
+        async loadNeighbours(entry: any,towns: TownPoint[]) {
             const f=this.frame, app=this.map.app;
-            const near=towns.filter((t: any)=>t.pop>0 && (this.site.kind!=='city' || t.id!==this.site.id) && Math.hypot(t.x,t.y)<22000)
-                .sort((a: any,b: any)=>Math.hypot(a.x,a.y)-Math.hypot(b.x,b.y)).slice(0,3);
+            const near=entry.inline ? towns : towns.filter(t=>t.pop>0 && (this.site.kind!=='city' || t.id!==this.site.id) && Math.hypot(t.x,t.y)<22000)
+                .sort((a,b)=>Math.hypot(a.x,a.y)-Math.hypot(b.x,b.y)).slice(0,3);
             for(const t of near) {
                 if(entry!==this.entry)return;
                 const site=this.sites.find((s: any)=>s.kind==='city' && s.id===t.id);
                 if(!site)continue;
                 const {data:input}=await app.call('cityInput',{idx:t.id,worldKey:app.worldKey()});
                 if(entry!==this.entry || !input)return;
-                const {axes,variant,labelNames}=await G.TownView.prepareLayout(input,app.names['town:c:'+t.id]);
+                const {axes,variant,labelNames}=await G.TownView.prepareLayout(input,app.names['town:c:'+t.id],site.item);
                 if(entry!==this.entry)return;
                 const w=G.TownView.createWorker(), frame=input.frame;
-                const layer: any={site,worker:w,x:(this.wrap(frame.originX,f.originX)-f.originX)*f.metresX,
+                const layer: any={site,frame,worker:w,x:(this.wrap(frame.originX,f.originX)-f.originX)*f.metresX,
                     y:(frame.originY-f.originY)*f.metresY};
                 this.neighbours.push(layer);
                 await new Promise<void>(resolve => {
@@ -608,7 +940,11 @@ interface MapDetailScope {
                             r.cityName = this.title(site);
                             r.labelNames = labelNames;
                             r.setSkeleton(msg.skeleton);
-                            r.overlayMask = this.neighbourMask();
+                            this.shareShore(t.id, input, msg.skeleton);
+                            r.overlayMask = this.neighbourMask(entry.inline);
+                            r.onAtlas = entry.inline;
+                            if (entry.inline) this.prepareAtlas(r,input);
+                            layer.start = performance.now();
                             layer.renderer = r;
                             done();
                         } else if (msg.type === 'details') this.addDetails(layer, msg);
@@ -653,12 +989,12 @@ interface MapDetailScope {
             layer.dirty=true;
         }
         // 拖动和滚轮使用最近一次完整绘制的画面。停止后按当前米制比例精绘。
-        paintLayer(layer: any,cam: any,moving: any) {
+        paintLayer(layer: any,cam: TownCamera,moving: boolean) {
             const m=this.map, c=m.ctx, r=layer.renderer, cv=r.canvas, old=layer.snapshot;
             const {cx,cy,s,w,h,dpr}=cam;
             if (!(w > 0 && h > 0 && dpr > 0)) return;
             const z=old?s/old.s:1;
-            const dx=old?(w-old.w*z)/2+(old.cx-cx)*s:0;
+            const dx=old?(w-old.w*z)/2+(old.cx-cx)*s*(cam.stretch||1):0;
             const dy=old?(h-old.h*z)/2+(old.cy-cy)*s:0;
             const covered=old && dx<.1 && dy<.1 && dx+old.w*z>=w-.1 && dy+old.h*z>=h-.1;
             const fresh=old && !layer.dirty && z===1 && old.cx===cx && old.cy===cy && old.dpr===dpr && old.w>=w && old.h>=h;
@@ -671,14 +1007,14 @@ interface MapDetailScope {
                 const width=Math.ceil(W*renderDpr),height=Math.ceil(H*renderDpr);
                 if(cv.width!==width)cv.width=width;
                 if(cv.height!==height)cv.height=height;
-                const full={cx,cy,s,w:W,h:H,dpr:renderDpr};
-                r.draw(full);
+                const full={cx,cy,s,w:W,h:H,dpr:renderDpr,stretch:cam.stretch};
+                r.draw(full, this.inline ? c.canvas : null, m.texKey, h);
                 layer.snapshot=full;
                 layer.dirty=false;
                 c.drawImage(cv,(w-W)/2,(h-H)/2,W,H);
             }
             if(!r.sk || s<.33 || layer.waiting || moving)return;
-            const ids=r.visibleIds(cam,.2).filter((id: any)=>!r.hasDetail(id)).slice(0,180);
+            const ids=r.visibleIds(cam,.2).filter((id: number)=>!r.hasDetail(id)).slice(0,180);
             if(ids.length) {
                 layer.waiting=true;
                 layer.worker.postMessage({type:'detail',job:1,ids});
@@ -697,6 +1033,31 @@ interface MapDetailScope {
             c.save();
             c.setTransform(m.dpr,0,0,m.dpr,0,0);
             c.globalAlpha=this.fade*this.regionFade;
+            if (this.inline) {
+                for (const layer of [this,...this.neighbours]) {
+                    if (!layer.renderer) continue;
+                    const view=this.townCamera(layer.frame), h=layer.frame.half;
+                    if (Math.abs(view.cx)>view.w/(2*view.s*view.stretch)+h || Math.abs(view.cy)>view.h/(2*view.s)+h) continue;
+                    if (layer!==this) {
+                        const age=performance.now()-layer.start;
+                        c.globalAlpha=this.fade*this.regionFade*smooth(age/200);
+                        if (age<200) m.drawDynamic();
+                    }
+                    this.paintLayer(layer,view,moving);
+                    if (view.s<.18) {
+                        const sk=layer.renderer.sk, [x,y]=sk.center;
+                        const u=view.w/2+(x-view.cx)*view.s*view.stretch;
+                        const v=view.h/2+(y-view.cy)*view.s-Math.max(12,(sk.sitePlan?.radius||0)*view.s+7);
+                        c.font='bold 13px "Microsoft YaHei",sans-serif';
+                        c.textAlign='center'; c.lineWidth=3; c.lineJoin='round';
+                        c.strokeStyle='#faf4e0'; c.fillStyle='#513e2e';
+                        const name=this.title(layer.site);
+                        c.strokeText(name,u,v);c.fillText(name,u,v);
+                    }
+                }
+                c.restore();
+                return;
+            }
             if(!moving)this.textureAt(cam);
             this.paintLayer(this,cam,moving);
             const labels=[];

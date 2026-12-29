@@ -899,7 +899,7 @@
       "colonAny": 57
     },
     "src/ui/compo-map.ts": {
-      "colonAny": 57,
+      "colonAny": 56,
       "genericAny": 1,
       "arrayAny": 6
     },
@@ -925,7 +925,7 @@
       "asAny": 1
     },
     "src/ui/detail-inspector.ts": {
-      "colonAny": 22
+      "colonAny": 20
     },
     "src/ui/detail-labels.ts": {
       "colonAny": 19
@@ -977,7 +977,7 @@
       "doubleAssert": 1
     },
     "src/ui/map-detail.ts": {
-      "colonAny": 93,
+      "colonAny": 66,
       "doubleAssert": 1
     },
     "src/ui/military-map.ts": {
@@ -1037,10 +1037,10 @@
       "asAny": 1
     },
     "src/ui/parts/map/01-body.ts": {
-      "colonAny": 174
+      "colonAny": 160
     },
     "src/ui/parts/map/02-body.ts": {
-      "colonAny": 219,
+      "colonAny": 216,
       "asAny": 3
     },
     "src/ui/parts/map/03-body.ts": {

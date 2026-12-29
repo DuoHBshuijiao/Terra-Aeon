@@ -59,7 +59,7 @@
         c.restore();
     };
     // 桥梁：在道路与河流的实际交点，沿道路方向画两道护栏；只在该级道路与该级河流都显示时出现
-    MP.drawBridges = function (this: any, ks: any, lv: any) {
+    MP.drawBridges = function (this: any, ks: number[], lv: number) {
         const c = this.ctx, v = this.view, s = v.s;
         if (this.app.topic() === 'compo') { // 综合地图：手绘拱桥——纸色桥面盖住河水，两道微微拱起的栏杆，四角外撇的桥头，驿道桥再加桥墩短竖
             c.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
@@ -67,7 +67,7 @@
             c.lineJoin = 'round';
             const zk = Math.min(1.5, 0.9 + 0.2 * Math.log2(Math.max(1, this.zoomRel())));
             for (const [x, y, ang, imp, wcls, tier] of this.roadView().bridges) {
-                if (!bridgeVisible(imp, lv) || (tier !== undefined && tier > lv))
+                if (!bridgeVisible(imp, lv) || (tier !== undefined && tier > lv) || this.detail?.coversBridge?.(x,y))
                     continue;
                 for (const k of ks) {
                     const sx = v.x + (x + k * this.W) * s, sy = v.y + y * s;
@@ -81,7 +81,7 @@
         c.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
         c.lineCap = 'butt';
         for (const [x, y, ang, imp, wcls, tier] of this.roadView().bridges) {
-            if (!bridgeVisible(imp, lv) || (tier !== undefined && tier > lv))
+            if (!bridgeVisible(imp, lv) || (tier !== undefined && tier > lv) || this.detail?.coversBridge?.(x,y))
                 continue;
             const len = 2.6 + (wcls || 0) * 0.86, wid = [1.42, 1.16, .96][imp], ca = Math.cos(ang), sa = Math.sin(ang);
             for (const k of ks) {
@@ -869,14 +869,16 @@
         }
         // 城市分级显示：按重要性（人口 × 都城 × 国家大小）排序，按屏幕面积给名额并保持最小间距——全图只见大国都城与大都会，越放大越多
         const showSettlements = aux.cities && tab !== 'plates' && !terrainDraft;
-        const cityRoads: any = showSettlements && aux.roads && lv > 0 && !hist && !G.Studio?.roadDraft
+        const cityRoads: ArrayLike<number> | null = showSettlements && aux.roads && lv > 0 && !hist && !G.Studio?.roadDraft
             ? this.roadView().cityRoads : null;
         const regionalCapitals = showSettlements && !hist && tab === 'human' && topic === 'country' && lv >= 1 && !G.Studio?.politicalDraft && !G.Studio?.cityDraft;
         if (showSettlements && !G.Studio?.cityDraft) {
             const score = this.citySig(), zrC = Math.max(1, zr), cand: any = [];
             const minSep = PHONE_W(this.vw) ? [110, 70, 40, 0][lv] : [96, 60, 34, 0][lv], budget = lv >= 3 ? 1e9 : Math.round(this.vw * this.vh / Math.pow([235, 160, 105][lv] / Math.sqrt(zrC / [1, 2.5, 7][lv]), 2));
             const sel = this.selCity;
+            const drawnTowns = this.detail?.inline ? this.detail.drawnTowns : null;
             d.cities.forEach((ct: any, ci: any) => {
+                if (drawnTowns?.includes(ci)) return;
                 const cap = ct.capital !== undefined;
                 const ok = cap || (lv>=1 && ct.pop>0 && (ct.refuge || ct.ancientPort)) || ct.tier === 'metropolis' || (lv >= 1 && ct.tier === 'city') || (lv >= 2 && ct.tier === 'town' && ct.pop >= 2000) || lv >= 3 || (ct.seat !== undefined && topic === 'province' && lv >= 1);
                 const terminal = cityRoads?.[ci] === 1;
