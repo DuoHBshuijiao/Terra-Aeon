@@ -274,7 +274,9 @@ test('源码契约: 无 Hc 单图重摇省治选定、圣战夺地迁都兜底�
 
     const cloudsSrc = fs.readFileSync(path.join(root, 'src/globe/globe-clouds.js'), 'utf8');
     assert.ok(
-        cloudsSrc.includes('maxTextureSize') && cloudsSrc.includes('finally{bitmap.close();}'),
-        '云层贴图应支持 maxTextureSize 降采样并在 finally 关闭 bitmap'
+        cloudsSrc.includes('maxTextureSize') && cloudsSrc.includes('texture.dispose()'),
+        '程序化云层应限制体纹理尺寸并在退出时释放显存'
     );
+    assert.doesNotMatch(cloudsSrc, /createImageBitmap\(|fetch\(/);
+    assert.doesNotMatch(fs.readFileSync(path.join(root, 'src/globe/entry.js'), 'utf8'), /clouds\.jpg/);
 });

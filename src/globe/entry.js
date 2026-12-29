@@ -58,12 +58,11 @@ window.addEventListener('message', e => {
 });
 async function start(data) {
   if (typeof data.visible === 'boolean') latestHostVisible = data.visible;
-  let disposed = false, clouds = null, naturalSurface = null, celestial = null;
+  let disposed = false, naturalSurface = null, celestial = null, terrain = null;
   const closeIncomingBitmaps = () => {
     for (const k of ['albedo', 'water', 'relief']) {
       if (data[k] && typeof data[k].close === 'function') { try { data[k].close(); } catch (_e) {} }
     }
-    if (clouds && typeof clouds.close === 'function') { try { clouds.close(); } catch (_e) {} }
     if (data.themes) {
       for (const entry of Object.values(data.themes)) {
         if (entry?.bitmap && typeof entry.bitmap.close === 'function') {
@@ -83,13 +82,15 @@ async function start(data) {
   const manifest = await (await fetch('celestial/manifest.json')).json();
   for (const cat of ['textures', 'planetTextures']) for (const e of Object.values(manifest[cat])) for (const a of Object.values(e)) a.url = 'celestial/' + a.filename;
   manifest.ring.url = 'celestial/' + manifest.ring.filename; manifest.star.url = 'celestial/' + manifest.star.filename;
-  try { const r = await fetch('celestial/clouds.jpg'); clouds = await createImageBitmap(await r.blob(), { imageOrientation: 'flipY', colorSpaceConversion: 'none' }); } catch (e) { clouds = null; }
   if (disposed) { closeIncomingBitmaps(); return; }
   const gridDigest = 'world-' + data.cfg.seed;
-  const payload = { gridDigest, astronomy, celestialAssets: manifest,
+  // Scope the viewing preferences to this world and its astronomical parameters.
+  // Keep gridDigest unchanged for the original cloud/sky seeds and terrain assets.
+  const viewSignature = hex(await sha(JSON.stringify([data.worldKey ?? data.name, data.cfg])));
+  const payload = { gridDigest, viewSignature, astronomy, celestialAssets: manifest,
     naturalSurface: { inMemory: true, schema: 'world-atlas-natural-surface-v1', gridDigest, latitudeOrder: 'north-to-south', width: data.albedo.width, height: data.albedo.height,
-      albedo: { bitmap: data.albedo, width: data.albedo.width, height: data.albedo.height }, water: { bitmap: data.water, width: data.water.width, height: data.water.height },
-      clouds: clouds ? { bitmap: clouds, width: clouds.width, height: clouds.height } : null },
+      albedo: { bitmap: data.albedo, width: data.albedo.width, height: data.albedo.height }, water: { bitmap: data.water, width: data.water.width, height: data.water.height } },
+    climate: data.climate,
     relief: data.relief ? { bitmap: data.relief, width: data.relief.width, height: data.relief.height } : null };
 
   // 侧栏：世界名称、天体清单
