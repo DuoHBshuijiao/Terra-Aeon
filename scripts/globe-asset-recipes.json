@@ -1,0 +1,122 @@
+[
+    {
+        "name": "云杉",
+        "form": "spire",
+        "height": 16,
+        "width": 6.6,
+        "trunk": 0.18,
+        "foliage": "#386949",
+        "wood": "#725342",
+        "deciduous": false
+    },
+    {
+        "name": "北方冷杉",
+        "form": "spire",
+        "height": 19,
+        "width": 5.1,
+        "trunk": 0.32,
+        "foliage": "#39665a",
+        "wood": "#684c3b",
+        "deciduous": false
+    },
+    {
+        "name": "山地矮松",
+        "form": "spire",
+        "height": 7.2,
+        "width": 5,
+        "trunk": 0.14,
+        "foliage": "#668039",
+        "wood": "#78533c",
+        "deciduous": false
+    },
+    {
+        "name": "温带栎树",
+        "form": "round",
+        "height": 13,
+        "width": 10,
+        "trunk": 0.37,
+        "foliage": "#65943b",
+        "wood": "#614334",
+        "deciduous": true
+    },
+    {
+        "name": "林缘桦树",
+        "form": "round",
+        "height": 11.4,
+        "width": 5.8,
+        "trunk": 0.42,
+        "foliage": "#83a948",
+        "wood": "#c4c2ae",
+        "deciduous": true
+    },
+    {
+        "name": "雨林阔叶树",
+        "form": "round",
+        "height": 21,
+        "width": 13.6,
+        "trunk": 0.51,
+        "foliage": "#26724a",
+        "wood": "#604838",
+        "deciduous": false
+    },
+    {
+        "name": "稀树草原伞冠树",
+        "form": "umbrella",
+        "height": 8.5,
+        "width": 13.2,
+        "trunk": 0.64,
+        "foliage": "#929431",
+        "wood": "#644633",
+        "deciduous": true
+    },
+    {
+        "name": "热带季雨林伞冠树",
+        "form": "umbrella",
+        "height": 15,
+        "width": 15.5,
+        "trunk": 0.56,
+        "foliage": "#417f35",
+        "wood": "#694736",
+        "deciduous": true
+    },
+    {
+        "name": "地中海灌丛",
+        "form": "bush",
+        "height": 1.45,
+        "width": 2.6,
+        "trunk": 0.1,
+        "foliage": "#818a47",
+        "wood": "#785131",
+        "deciduous": false
+    },
+    {
+        "name": "苔原矮灌木",
+        "form": "bush",
+        "height": 0.7,
+        "width": 1.6,
+        "trunk": 0.1,
+        "foliage": "#997e4d",
+        "wood": "#6c4433",
+        "deciduous": true
+    },
+    {
+        "name": "高山碎岩",
+        "form": "rock",
+        "height": 2.2,
+        "width": 3.8,
+        "trunk": 0,
+        "foliage": "#838288",
+        "wood": "#595763",
+        "deciduous": false
+    },
+    {
+        "name": "荒漠砂岩",
+        "form": "rock",
+        "height": 3.8,
+        "width": 5.5,
+        "trunk": 0,
+        "foliage": "#bd875f",
+        "wood": "#825338",
+        "deciduous": false
+    }
+]

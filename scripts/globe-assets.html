@@ -1,0 +1,294 @@
+<!doctype html>
+<html lang="zh-CN">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width,initial-scale=1" />
+        <title>地表资产工坊 · 星球推演</title>
+        <style>
+            * {
+                box-sizing: border-box;
+            }
+            body {
+                margin: 0;
+                background: #f5f5ef;
+                color: #183530;
+                font:
+                    15px/1.55 'Segoe UI',
+                    'Microsoft YaHei',
+                    sans-serif;
+            }
+            main {
+                max-width: 1760px;
+                padding: 30px 3.3vw;
+                margin: auto;
+            }
+            .row,
+            header,
+            .caption,
+            label,
+            .actions {
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                gap: 10px;
+            }
+            header {
+                border-bottom: 1px solid #c7ceca;
+                padding-bottom: 21px;
+                margin-bottom: 23px;
+            }
+            h1,
+            h2,
+            p {
+                margin: 0;
+            }
+            h1 {
+                font-size: 29px;
+                letter-spacing: 0.05em;
+            }
+            h2 {
+                font-size: 18px;
+                font-weight: 600;
+            }
+            svg {
+                width: 48px;
+                height: 48px;
+            }
+            button,
+            select,
+            input {
+                font: inherit;
+                color: inherit;
+                accent-color: #216158;
+            }
+            button,
+            select {
+                cursor: pointer;
+                padding: 8px 13px;
+                border: 1px solid #cad4cc;
+                background: #fff;
+                border-radius: 7px;
+            }
+            button:hover {
+                background: #e4eae0;
+            }
+            button:focus-visible {
+                outline: 3px solid #c28438;
+            }
+            nav {
+                background: #e3e8df;
+                border-radius: 10px;
+                padding: 4px;
+            }
+            nav button {
+                background: transparent;
+                border: 0;
+                padding: 7px 17px;
+            }
+            [aria-pressed='true'],
+            .accent {
+                background: #1e574b;
+                color: #fff;
+                border-color: #1e574b;
+            }
+            .accent:hover,
+            [aria-pressed='true']:hover {
+                background: #153f37;
+            }
+            .grid {
+                display: grid;
+                grid-template-columns: 255px repeat(2, minmax(0, 1fr));
+                gap: 21px;
+            }
+            section,
+            article {
+                min-width: 0;
+            }
+            section {
+                border-right: 1px solid #cbd4ca;
+                padding-right: 20px;
+            }
+            select {
+                width: 100%;
+                margin: 12px 0;
+            }
+            label {
+                margin: 8px 0 0;
+            }
+            input[type='range'] {
+                width: 100%;
+                margin: 3px 0 5px;
+            }
+            input[type='color'] {
+                width: 54px;
+                height: 30px;
+                background: transparent;
+                border: 1px solid #c0ccc3;
+                border-radius: 4px;
+                cursor: pointer;
+            }
+            input[type='text'] {
+                min-width: 0;
+                width: 158px;
+                border: 1px solid #bdcbbd;
+                border-radius: 5px;
+                padding: 5px 8px;
+            }
+            input[type='number'] {
+                width: 95px;
+                text-align: right;
+                border: 1px solid #bdcbbd;
+                border-radius: 5px;
+                padding: 5px;
+            }
+            .actions {
+                margin: 13px 0;
+                gap: 6px;
+            }
+            .actions button {
+                flex: 1;
+                padding: 7px;
+                font-size: 14px;
+            }
+            input[type='checkbox'] {
+                width: 18px;
+                height: 18px;
+            }
+            canvas {
+                width: 100%;
+                display: block;
+                height: clamp(370px, 55vh, 720px);
+                background: #e4ebe3;
+                border-radius: 10px;
+                cursor: grab;
+                touch-action: none;
+            }
+            canvas:active {
+                cursor: grabbing;
+            }
+            output,
+            small,
+            footer,
+            .sub {
+                font-size: 14px;
+                color: #546d64;
+                font-variant-numeric: tabular-nums;
+            }
+            .sub {
+                margin: 5px 0 15px;
+            }
+            .caption {
+                margin-top: 14px;
+                flex-wrap: wrap;
+            }
+            .caption strong {
+                font-size: 18px;
+            }
+            b {
+                color: #297462;
+                font-family: Consolas, monospace;
+                margin-right: 10px;
+            }
+            footer {
+                margin-top: 27px;
+                border-top: 1px solid #cbd4ca;
+                padding-top: 14px;
+            }
+            footer strong {
+                color: #21493f;
+            }
+            @media (max-width: 1180px) {
+                .grid {
+                    grid-template-columns: 224px repeat(2, minmax(0, 1fr));
+                    gap: 12px;
+                }
+                main {
+                    padding: 18px 2vw;
+                }
+                .caption strong {
+                    font-size: 16px;
+                }
+                button {
+                    padding: 7px;
+                }
+                .caption button {
+                    font-size: 14px;
+                }
+            }
+        </style>
+    </head>
+    <body>
+        <main>
+            <header>
+                <div class="row">
+                    <svg viewBox="0 0 50 50" aria-hidden="true">
+                        <rect width="50" height="50" rx="15" fill="#1d534c" />
+                        <path fill="#d9ead5" d="M24 6 12 23h5L9 34h13v7h5v-7h14l-9-11h5Z" />
+                        <path fill="#89b896" d="M24 6v28h17l-9-11h5Z" />
+                        <circle cx="37" cy="12" r="4" fill="#edbc70" />
+                    </svg>
+                    <h1>地表资产工坊</h1>
+                </div>
+                <small>星球推演　 /　模型制作实验</small>
+                <nav aria-label="季节预览">
+                    <button aria-pressed="true">夏季</button><button aria-pressed="false">秋季</button
+                    ><button aria-pressed="false">冬季</button>
+                </nav>
+            </header>
+            <div class="grid">
+                <section>
+                    <div class="row">
+                        <h2>资产配方</h2>
+                        <button id="reset">重置</button>
+                    </div>
+                    <select id="recipe" aria-label="选择配方"></select>
+                    <label>名称<input type="text" id="name" maxlength="32" /></label>
+                    <label for="height">高度<output id="h"></output></label><input type="range" id="height" />
+                    <label for="width">宽度<output id="w"></output></label><input type="range" id="width" />
+                    <label for="trunk">裸干占比<output id="t"></output></label
+                    ><input type="range" min="0" max=".78" id="trunk" step=".01" />
+                    <div class="row">
+                        <label><span id="leaf">叶色</span><input type="color" id="foliage" /></label
+                        ><label><span id="bark">树干</span><input type="color" id="wood" /></label>
+                    </div>
+                    <label>落叶植物<input type="checkbox" id="deciduous" /></label>
+                    <label
+                        >形态种子<input type="number" id="seed" min="1" max="999999" value="111" /><button id="next">
+                            换形
+                        </button></label
+                    >
+                    <div class="actions">
+                        <button id="load">载入配方</button><button id="save" class="accent">保存配方</button>
+                    </div>
+                    <input id="file" type="file" accept=".json" hidden />
+                </section>
+                <article>
+                    <canvas></canvas>
+                    <div class="caption">
+                        <strong><b>A</b>体素造型</strong><button id="block">导出 GLB</button>
+                    </div>
+                    <div class="sub"></div>
+                </article>
+                <article>
+                    <canvas></canvas>
+                    <div class="caption">
+                        <strong><b>B</b>自动折面</strong><button id="facets">导出 GLB</button>
+                    </div>
+                    <div class="sub"></div>
+                </article>
+            </div>
+            <footer>
+                <div class="row">
+                    <strong id="status" role="status"></strong><span>左右拖动同步旋转　 ·　双击恢复视角</span>
+                </div>
+                <p>
+                    两种模型共用形态参数和季节规则。配方可重复编辑，GLB
+                    保存当前季节的单个模型，使用顶点色，根点位于地面。仅供试作，未写入游戏或存档。
+                </p>
+            </footer>
+        </main>
+        <script>
+            /*bundle*/
+        </script>
+    </body>
+</html>
