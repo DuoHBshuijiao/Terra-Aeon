@@ -10,7 +10,7 @@
     const clamp01 = (x: number): number => clamp(x, 0, 1);
     // 每平方千米的建成区人口（含院落与菜园的毛密度），只用来定窗口大小
     const DENSITY: Record<string, number> = { preindustrial: 11000, industrial: 15000 };
-    function riverWidth(q: number): number { q = M.max(1, q); return M.max(5, q < 20000 ? 2.1 * M.sqrt(q) : 297 * M.pow(q / 20000, 0.3)); }
+    function riverWidth(q: number): number { return G.Hydro.riverWidthMetres(q); }
     function briefWonder(w: any) {
         if (!w) return null;
         return {
@@ -564,18 +564,161 @@
             Cv.era !== prior.Cv.era || Cv.cities.length !== prior.Cv.cities.length) return false;
         return Cv.cities.every((c: any, i: number) => c.x === prior.Cv.cities[i].x && c.y === prior.Cv.cities[i].y);
     }
+    type AtlasPoint = { x: number; y: number };
+    type AtlasRoads = Record<string, Float32Array[]>;
+    // The town survey uses .45, whereas the coarse transport graph can still
+    // consider this strip dry. Correct only the projected, automatic land routes.
+    function skirtLakes(
+        W: number, H: number, lake: ArrayLike<number>, roads: AtlasRoads,
+        sources: Record<string, { src?: string }[]> | undefined,
+        key: (x: number, y: number) => number, cities: Set<number>,
+        dry: (x: number, y: number) => boolean
+    ): boolean {
+        const level = (x: number, y: number): number => G.Noise.surface(lake, W, H, x, y);
+        const shifts = new Map<number, AtlasPoint>();
+        const grades = ['trunk', 'regional', 'local'];
+        // Preserve junctions shared by opposite directions and different grades.
+        // Round to storage precision before testing, including across the dateline.
+        function relocate(x: number, y: number): AtlasPoint | undefined {
+            const id = key(x, y);
+            if (cities.has(id)) return;
+            if (shifts.has(id)) return shifts.get(id);
+            if (level(x, y) < .45) return;
+            const scale = M.max(.05, M.sin(M.PI * y / H));
+            for (let r = .005; r <= 1; r *= 1.25) {
+                let best: AtlasPoint | undefined, low = r < .12 ? .44 : .45;
+                for (let j = 0; j < 32; j++) {
+                    const angle = j * M.PI / 16;
+                    const u = M.fround(x + r * M.cos(angle) / scale), v = M.fround(y + r * M.sin(angle));
+                    const z = level(u, v);
+                    if (z < low && dry(u, v) && !cities.has(key(u, v))) {
+                        best = { x: u, y: v };
+                        low = z;
+                    }
+                }
+                if (best) {
+                    shifts.set(id, best);
+                    return best;
+                }
+            }
+            return undefined;
+        }
+        // Noise.surface is bounded by the surrounding cell corners. Most inland
+        // segments can therefore skip the fine shoreline probes entirely.
+        function nearLake(x: number, y: number, u: number, v: number): boolean {
+            const left = M.floor(M.min(x, u) - .5), right = M.ceil(M.max(x, u) - .5);
+            const bottom = M.min(H - 1, M.ceil(M.max(y, v) - .5));
+            for (let row = M.max(0, M.floor(M.min(y, v) - .5)); row <= bottom; row++)
+                for (let col = left; col <= right; col++)
+                    if (lake[row * W + ((col % W) + W) % W] >= .45) return true;
+            return false;
+        }
+        function clear(x: number, y: number, u: number, v: number, checkSea: boolean): boolean {
+            // At half-cell boundaries the interpolation clamp can change abruptly.
+            const dx = u - x, dy = v - y;
+            for (const [a, b] of [[x, u], [y, v]]) {
+                for (let k = M.ceil(M.min(a, b) - .5) + .5; k < M.max(a, b); k++) {
+                    const t = (k - a) / (b - a);
+                    for (const f of [t - .00001, t + .00001])
+                        if (f > 0 && f < 1 && level(x + dx * f, y + dy * f) >= .45) return false;
+                }
+            }
+            const n = 2 * M.max(1, M.ceil(M.hypot(dx, dy) * 192));
+            for (let i = 1; i < n; i++) {
+                const a = x + (u - x) * i / n, b = y + (v - y) * i / n;
+                if (level(a, b) >= .45 || (checkSea && i % 4 === 1 && !dry(a, b))) return false;
+            }
+            return true;
+        }
+        // Concave coves and narrow peninsulas may need several turns. Search
+        // only this segment's neighbourhood, then shorten by dry line of sight.
+        function detour(x: number, y: number, u: number, v: number): number[] {
+            if (!dry(x, y) || !dry(u, v)) return [];
+            if (y > v || (y === v && x > u)) {
+                const points = detour(u, v, x, y), reversed: number[] = [];
+                for (let i = points.length - 2; i >= 0; i -= 2) reversed.push(points[i], points[i + 1]);
+                return reversed;
+            }
+            const scale = M.max(.05, M.sin(M.PI * (y + v) / (2 * H)));
+            const distance = (a: number, b: number): number => M.hypot(a * scale, b);
+            const step = M.max(.025, distance(u - x, v - y) / 16);
+            type Node = AtlasPoint & { i: number; j: number; cost: number; estimate: number; parent?: Node };
+            const start: Node = { x, y, i: 0, j: 0, cost: 0, estimate: 0 };
+            const queue = [start], costs = new Map<number, number>([[0, 0]]);
+            const valid = (a: AtlasPoint, b: AtlasPoint): boolean => clear(a.x, a.y, b.x, b.y, true);
+            const goal = { x: u, y: v };
+            for (let visits = 0; queue.length && visits < 4096; visits++) {
+                let best = 0;
+                for (let i = 1; i < queue.length; i++)
+                    if (queue[i].estimate < queue[best].estimate) best = i;
+                const cur = queue[best];
+                queue[best] = queue[queue.length - 1];
+                queue.pop();
+                if (cur.cost > costs.get(cur.i * 16384 + cur.j)!) continue;
+                if (valid(cur, goal)) {
+                    const path: number[] = [];
+                    let end: AtlasPoint = goal;
+                    for (let p: Node | undefined = cur; p?.parent; p = p.parent) {
+                        if (valid(p.parent, end)) continue;
+                        path.push(p.y, p.x);
+                        end = p;
+                    }
+                    return path.reverse();
+                }
+                for (let di = -1; di <= 1; di++) for (let dj = -1; dj <= 1; dj++) {
+                    const i = cur.i + di, j = cur.j + dj, id = i * 16384 + j;
+                    const cost = cur.cost + step * M.hypot(di, dj);
+                    if (cost >= (costs.get(id) ?? Infinity)) continue;
+                    const a = M.fround(x + i * step / scale), b = M.fround(y + j * step);
+                    if (!dry(a, b) || !clear(cur.x, cur.y, a, b, true)) continue;
+                    costs.set(id, cost);
+                    queue.push({ x: a, y: b, i, j, cost, estimate: cost + distance(u - a, v - b), parent: cur });
+                }
+            }
+            return [];
+        }
+        let changed = false;
+        for (const grade of grades) {
+            if (!roads[grade]) continue;
+            roads[grade] = roads[grade].map((line, index) => {
+                const source = sources?.[grade]?.[index]?.src;
+                if (source === 'manual' || source === 'edited') return line;
+                let out: number[] | undefined;
+                let x = 0, y = 0, shifted = false;
+                for (let i = 0; i < line.length; i += 2) {
+                    const px = line[i], py = line[i + 1];
+                    const p = relocate(px, py);
+                    const u = p ? p.x + M.round((px - p.x) / W) * W : px, v = p ? p.y : py;
+                    const end = x + wrapD(u - x, W);
+                    let via: number[] | undefined;
+                    if (i && (shifted || p || nearLake(x, y, end, v)) && !clear(x, y, end, v, shifted || !!p))
+                        via = detour(x, y, end, v);
+                    if (p || via?.length) out ??= Array.from(line.subarray(0, i));
+                    if (via) out?.push(...via);
+                    out?.push(u, v);
+                    x = u;
+                    y = v;
+                    shifted = !!p;
+                }
+                if (!out) return line;
+                changed = true;
+                return Float32Array.from(out);
+            });
+        }
+        return changed;
+    }
     function projectSites(world: any, prior?: any, priorDisplay?: any) {
         const {P, Hy, Cv} = world, {W,H} = P;
         const naturals=Cv.naturals?.length ? G.NaturalWonders.project(world) : [];
         if (!Cv.cities?.length) return {...world,Cv:{...Cv,naturals}};
         const lake = Hy.lakeView || Hy.lakeSoft;
         // 路网顶点为 Float32。先对齐精度，再按道路分级制图的千分格识别公共节点。
-        const key = (x: any,y: any) => M.round(M.fround(y)*1000)*W*1000 + (M.round(M.fround(x)*1000)%(W*1000)+W*1000)%(W*1000);
+        const key = (x: number,y: number) => M.round(M.fround(y)*1000)*W*1000 + (M.round(M.fround(x)*1000)%(W*1000)+W*1000)%(W*1000);
         const moved = new Map(), canals = new Set((Cv.wonders||[]).filter((w: any)=>w.proto==='city-canal').map((w: any)=>w.city));
         let reuse = priorDisplay && sameSiteGrid(world, prior);
         const oldCanals = reuse && new Set((prior.Cv.wonders || []).filter((w: any) => w.proto === 'city-canal').map((w: any) => w.city));
         const occupied = new Set(Cv.cities.map((t: any)=>key(t.x,t.y)));
-        const dry = (x: any,y: any) => y>=0 && y<H && G.Noise.coastSurface(P.elev,W,H,x,y,true)>0 &&
+        const dry = (x: number,y: number): boolean => y>=0 && y<H && G.Noise.coastSurface(P.elev,W,H,x,y,true)>0 &&
             !(lake && G.Noise.surface(lake,W,H,x,y)>=.45);
         function projectCity(c: any, id: any) {
             if (!(c.pop>0) || c.treeCity) return c;
@@ -633,10 +776,11 @@
             }
             return projected;
         });
-        const roads={...Cv.roads}, lines=new Map();
+        const roads: AtlasRoads = {...Cv.roads}, lines = new Map<Float32Array, Float32Array>();
         // 同一节点也可能是另一段路的中间折点。经度使用线路所在的地图副本。
-        function project(line: any) {
-            if(lines.has(line))return lines.get(line);
+        function project(line: Float32Array): Float32Array {
+            const hit = lines.get(line);
+            if (hit) return hit;
             let copy=line;
             for(let i=0;i<line.length;i+=2) {
                 const city=moved.get(key(line[i],line[i+1]));
@@ -650,7 +794,9 @@
         }
         for(const grade of ['trunk','regional','local','rail','sea','seaTrunk'])
             if(roads[grade])roads[grade]=roads[grade].map(project);
-        const bridges=moved.size ? G.Society.roadBridges(P,Hy,roads) : Cv.bridges;
+        const rerouted = lake && !world.authoredGeography && skirtLakes(W, H, lake, roads, Cv.roadSources, key,
+            new Set<number>(cities.map((c: AtlasPoint) => key(c.x, c.y))), dry);
+        const bridges=moved.size || rerouted ? G.Society.roadBridges(P,Hy,roads) : Cv.bridges;
         return {...world, surveyedSites:true, Cv:{...Cv,cities,roads,bridges,naturals}};
     }
     // 根系沿世界树原生骨架生长，坐标用树心所在纬度的米制投影。
@@ -727,31 +873,28 @@
                 }
             }
         }
-        const toG = (x: any, y: any) => [c.x + (x + sx) / (1000 * kmX), c.y + (y + sy) / (1000 * kmY)];
-        const toL = (gx: any, gy: any) => { const xx = gx + M.round((c.x - gx) / W) * W; return [(xx - c.x) * 1000 * kmX - sx, (gy - c.y) * 1000 * kmY - sy]; };
+        const toG = (x: number, y: number): [number, number] => [c.x + (x + sx) / (1000 * kmX), c.y + (y + sy) / (1000 * kmY)];
+        const toL = (gx: number, gy: number): [number, number] => { const xx = gx + M.round((c.x - gx) / W) * W; return [(xx - c.x) * 1000 * kmX - sx, (gy - c.y) * 1000 * kmY - sy]; };
         const s = cell / (1000 * cellKm);
         const elevation = new Float32Array(n * n), land = new Float32Array(n * n), waterKind = new Uint8Array(n * n);
         const wetland = new Float32Array(n * n), freshLake = ctx.regionOnly ? null : new Uint8Array(n * n);
         const freshAt: any = freshLake && lakeOutflowSampler(P, Hy);
         const arable = ctx.regionOnly ? new Float32Array(n*n) : null;
         const lakeF = Hy.lakeView || Hy.lakeSoft;
+        const shore = { sea: NaN, bank: NaN };
         for (let j = 0; j < n; j++)
             for (let i = 0; i < n; i++) {
                 const [gx, gy] = toG(-half + i * cell, -half + j * cell), k = j * n + i;
                 const yy = M.min(H - 0.001, M.max(0, gy));
-                const sea = G.Noise.coastSurface(P.elev, W, H, gx, yy, true);
-                const lake = lakeF ? G.Noise.surface(lakeF, W, H, gx, yy) : 0;
-                let v = sea, kind = sea <= 0 ? 1 : 0;
-                if (kind === 0 && lake > 0.2) {
-                    const lv = (0.45 - lake) * 200;
-                    if (lv < v)
-                        v = lv;
-                    if (lv <= 0) {
-                        kind = 2;
-                        if (freshLake) freshLake[k] = freshAt(gx, yy);
-                    }
-                }
-                land[k] = v;
+                elevation[k] = R?.sampleElev ? R.sampleElev(gx, yy, s, 4, shore) : G.Noise.surface(P.elev, W, H, gx, yy);
+                // Older standalone renderers supply only elevation. Preserve
+                // their original survey convention when no bank data is available.
+                const sea = Number.isFinite(shore.sea) ? shore.sea : G.Noise.coastSurface(P.elev, W, H, gx, yy, true);
+                const bank = Number.isFinite(shore.bank) ? shore.bank :
+                    lakeF ? (.45 - G.Noise.surface(lakeF, W, H, gx, yy)) * 200 : 100;
+                const kind = sea <= 0 ? 1 : bank < 0 ? 2 : 0;
+                if (kind === 2 && freshLake) freshLake[k] = freshAt(gx, yy);
+                land[k] = kind === 1 || bank >= 50 ? sea : M.min(sea, bank || .0001);
                 waterKind[k] = kind;
                 if (arable && !kind && Cv.agri) {
                     // 以现有农业潜力、气候和生物群系约束垦地，不在雪线、荒漠、苔原或高山上播种。
@@ -766,41 +909,46 @@
                     const fringe = Hy.wetSoft ? G.Noise.surface(Hy.wetSoft, W, H, gx, yy) : 0;
                     wetland[k] = M.min(1, M.max(0, marsh, fringe));
                 }
-                elevation[k] = R && R.sampleElev ? R.sampleElev(gx, yy, s, 4) : G.Noise.surface(P.elev, W, H, gx, yy);
             }
         const derived = [];
         if (ctx.terrestrial && (sx || sy)) derived.push('实景窗口按附近可建陆地取样，河流与道路同步投影。');
         else if (sx || sy) derived.push(foundShore ? `\u6E2F\u57CE\uFF1A\u57CE\u5740\u6309\u4E16\u754C\u5CB8\u7EBF\u79FB\u5230\u5CB8\u8FB9\uFF08\u5411\u6C34\u4E00\u4FA7\u632A\u4E86 ${(M.hypot(sx, sy) / 1000).toFixed(1)} \u516C\u91CC\uFF09\u3002` : `\u6CB3\u6E2F\uFF1A\u57CE\u5740\u6309\u4E16\u754C\u6CB3\u9053\u79FB\u5230\u6CB3\u8FB9\uFF08\u5411\u6CB3\u4E00\u4FA7\u632A\u4E86 ${(M.hypot(sx, sy) / 1000).toFixed(1)} \u516C\u91CC\uFF09\u3002`);
         // —— 河道：世界河段裁到窗口，按世界流量公式定宽 ——
         const rivers = [], Rv = Hy.riversView || Hy.rivers, lim = ctx.regionOnly ? half : half * 1.6;
-        const inBox = (x: any, y: any, m: any) => x > -m && x < m && y > -m && y < m;
+        const inBox = (x: number, y: number, m: number): boolean => x > -m && x < m && y > -m && y < m;
         if (Rv)
             for (let k = 0; k < Rv.offs.length - 1; k++) {
                 const a = Rv.offs[k], z = Rv.offs[k + 1];
-                let seg: any[] = [], endsHere = false;
+                // Map and globe store surveyed widths at the start of each
+                // reach. Carry that width to its exit from the town window.
+                const widthAt = (i: number): number => {
+                    const measured = Rv.widths?.[i];
+                    return measured > 0 ? measured : riverWidth(Rv.pts[i * 7 + 2]);
+                };
+                let seg: number[] = [], endsHere = false;
                 const flush = () => { if (seg.length >= 6)
                     rivers.push({ pts: Float32Array.from(seg), mouth: endsHere }); seg = []; endsHere = false; };
                 for (let v = a; v < z; v++) {
-                    const [x, y] = toL(Rv.pts[v * 7], Rv.pts[v * 7 + 1]), w = riverWidth(Rv.pts[v * 7 + 2]);
+                    const [x, y] = toL(Rv.pts[v * 7], Rv.pts[v * 7 + 1]), w = widthAt(v);
                     const inside = inBox(x, y, lim);
                     if (inside) {
                         if (!seg.length && v > a) {
                             const [px, py] = toL(Rv.pts[(v - 1) * 7], Rv.pts[(v - 1) * 7 + 1]);
-                            seg.push(px, py, riverWidth(Rv.pts[(v - 1) * 7 + 2]));
+                            seg.push(px, py, widthAt(v - 1));
                         }
                         seg.push(x, y, w);
                         if (v === z - 1)
                             endsHere = true;
                     }
                     else if (seg.length) {
-                        seg.push(x, y, w);
+                        seg.push(x, y, Rv.widths?.[v - 1] || w);
                         flush();
                     }
                     else if (v + 1 < z) { // 两个顶点都在窗外但线段穿过窗口
                         const [nx, ny] = toL(Rv.pts[(v + 1) * 7], Rv.pts[(v + 1) * 7 + 1]);
                         // 跨经度接缝的河段两端在星球两侧，换算后是一条横贯半个星球的直线，不是穿过窗口的河
                         if (!inBox(nx, ny, lim) && M.hypot(nx - x, ny - y) < cellKm * 1000 * 4 && segBox(x, y, nx, ny, lim)) {
-                            rivers.push({ pts: Float32Array.from([x, y, w, nx, ny, riverWidth(Rv.pts[(v + 1) * 7 + 2])]), mouth: false });
+                            rivers.push({ pts: Float32Array.from([x, y, w, nx, ny, Rv.widths?.[v] || riverWidth(Rv.pts[(v + 1) * 7 + 2])]), mouth: false });
                         }
                     }
                 }

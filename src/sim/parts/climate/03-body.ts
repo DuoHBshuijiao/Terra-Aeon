@@ -101,6 +101,17 @@
             return false;
         }
     }
+    // JS 与 WASM 平流末步都只输出 rain = mu * r。用同一释放率还原降水前的上游水汽，
+    // 再按 precipEvap 的温度容量归一。仅供显示，既不改降水缓冲也不把结果反馈到推演。
+    function advectedVapour(rain: Float32Array, release: Float64Array, temperature: Float32Array): Uint8Array {
+        const out = new Uint8Array(rain.length);
+        for (let i = 0; i < rain.length; i++) {
+            const mu = release[i] > 0 ? rain[i] / release[i] : 0;
+            const capacity = Math.min(1.45, Math.max(0.18, (temperature[i] + 25) / 42));
+            out[i] = Math.round(255 * Math.max(0, Math.min(1, mu / capacity)));
+        }
+        return out;
+    }
     function simulate(P: any, cfg: any, progress: (stage: string, fraction: number) => void, drivingOnly = false) {
         // 驱动气候只用整数倍降采样，避免 downsample 的整格窗口漏掉东、南边缘。
         // 终态沿用原网格，局部副本也让风场订正读取匹配的 C。
@@ -246,12 +257,13 @@
         // 一季越长，海陆越接近各自的季节平衡温度。问卷的年长单位为当地太阳日。
         const seasonResponse = Math.min(1.65, Math.max(0.45, Math.sqrt(cfg.yearDays * cfg.day / (365.242 * 24))));
         const T0 = [], Ps = [], U = [], V = [], Pr = [];
+        const vapour: Uint8Array[] | undefined = drivingOnly ? undefined : [];
         const seasonalNoise = smoothstepSim(0, EARTH_TILT, tilt);
         const T0ann = new Float32Array(N);
         const itczN = G.Noise.simplex2(cfg.seed + 707);
         // 逐经度的赤道辐合带：跟随热赤道（夏季大陆把它拉向高纬 → 季风），沿经度平滑并带轻微摆动，
         // 不再是一条按纬度画死的直线（否则雨林带、沙漠边缘、风带都会被横向切成直线）。
-        function itczOf(T: any, s: number) {
+        function itczOf(T: Float32Array, s: number) {
             const base = 0.45 * decl[s], lim = Math.abs(decl[s]) * 1.05 + 4, out = new Float32Array(cW);
             if (itczCore(out, T, isLand, C.cosLat, C.lat, base, cW, cH))
                 return itczTailJs(out, s, base, lim, itczN, seasonalNoise, cW);
@@ -333,7 +345,7 @@
             V.push(v);
             // 降水：半拉格朗日水汽输送
             const M = new Float32Array(N), Mn = new Float32Array(N), rain = new Float32Array(N);
-            const itczWidth = Float32Array.from({ length: cW }, (_: any, x: number) => 7 + 1.5 * itczN(x / cW * 7, 70 + phase));
+            const itczWidth = Float32Array.from({ length: cW }, (_, x: number) => 7 + 1.5 * itczN(x / cW * 7, 70 + phase));
             const evap = new Float32Array(N), rateB = new Float32Array(N), background = new Float32Array(N);
             if (!precipEvap(M, evap, rateB, background, T, u, v, Pp, anomaly, isLand, lakeCover, distOcean, eC, C.lat, itczX, itczX.base, itczMix, itczWidth, itczN, phase, hE, fE, cW, cH))
                 precipEvapJs(M, evap, rateB, background, T, u, v, Pp, anomaly, isLand, lakeCover, distOcean, eC, C.lat, itczX, itczX.base, itczMix, itczWidth, itczN, phase, hE, fE, cW, cH);
@@ -349,6 +361,7 @@
 
             if (!advectIterate(M, rain, IT))
                 advectIterateJs(adv, M, Mn, evap, rain, IT, cW, cH);
+            vapour?.push(advectedVapour(rain, adv.r, T));
 
             const pr = new Float32Array(N), passing = new Float32Array(N), weightsByCell = new Float32Array(N);
             if (!precipFinal(pr, passing, weightsByCell, s, rain, background, isLand, coastLand, distLand, distOcean, eC, regionalLand, coastalAnomaly, seaBreeze, windSea, T, Pp, u, v, contin, fetch.east.sea, fetch.west.sea, fetch.equator.sea, fetch.east.lee, fetch.west.lee, influence, transient, C.lat, itczX, itczX.base, itczMix, normalBands, decl[s], tilt, cellKm, cfg.moisture, vapourGain, extraMoisture, hE, fE, cW, cH))
@@ -365,7 +378,7 @@
         G.SeasonalNormals.adjust(C, landC, eC, cellKm, hE, cfg, T0, T0ann, Ps, U, V, distOcean, coastalAnomaly, blurSim);
         seasonalWater(T0, Ps, landC, eC, fronts, frontWeight);
         const monsoon = seasonalOnshore(C, landC, U, V, cellKm);
-        return { cW, cH, f, cellKm, T0, T0ann, Ps, U, V, Pr, isLand, distOcean, distLand, anomaly, coastalAnomaly, curU, curV, monsoon, decl, hE, fE };
+        return { cW, cH, f, cellKm, T0, T0ann, Ps, U, V, Pr, isLand, distOcean, distLand, anomaly, coastalAnomaly, curU, curV, monsoon, decl, hE, fE, ...(vapour && { vapour }) };
     }
     // ---------- 全分辨率派生量 ----------
     const KOPPEN = [

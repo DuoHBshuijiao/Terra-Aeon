@@ -84,6 +84,7 @@
         Cv: {
             hist: { W: number; gdist?: unknown; civLib?: unknown };
             cities?: { x: number; y: number }[];
+            roads?: Record<string, Float32Array[]>;
             wonders?: { proto?: string; city?: number }[];
             naturals?: unknown[];
             works?: unknown;
@@ -110,7 +111,7 @@
         epoch?: number;
         snapshot?: boolean;
     }
-    function generateWor(cfg: any, post: any, terrainRaster: any, creation: any, current: any, creationFull: any, earthReference: any, checkpoint?: GenerateCheckpoint | null): void | Promise<void> {
+    function generateWor(cfg: any, post: (message: Record<string, unknown>, transfer?: Transferable[]) => void, terrainRaster: any, creation: any, current: any, creationFull: any, earthReference: any, checkpoint?: GenerateCheckpoint | null): void | Promise<void> {
         const t0 = Date.now();
         const prevCoastV = GWor.Noise.coastVersionOf ? GWor.Noise.coastVersionOf() : undefined;
         const targetCoastV = earthReference || cfg.terrainInput ? 1 : cfg.terrainV;
@@ -180,7 +181,7 @@
             published = true;
             return;
         }
-        let terrainBase: any = null;
+        let terrainBase: { P: object; K: object; Hy: object; M?: object } | null = null;
         if (authored) {
             const mask = creationFull?.human?.land, lakes = P.terrainImport?.lakes;
             if (!lakes || mask?.length !== P.elev.length)
@@ -376,7 +377,7 @@
             case 'soil': return [[w, ['soloSoil']]];
             case 'agri': return [[Cv, ['agri']]];
             case 'habit': return [[Cv, ['hab']]];
-            case 'sprecip': return [[K, ['Ps']]];
+            case 'sprecip': return [[K, ['Ps', 'vapour']]];
             case 'stemp': return [[K, ['T0']]];
             case 'smonsoon': return [[K, ['monsoon', 'U', 'V']]];
             case 'scurrent': return [[K, ['anomaly', 'coastalAnomaly', 'curU', 'curV']]];
@@ -465,8 +466,10 @@
                 const g2 = GWor.Society.run(P, Cl2, Hy, cCfg, phase('宜居度 · 重摇本图'), { M: w.M, geographyOnly: true });
                 Cv.hab = g2.hab;
             }
-            else if (topic === 'sprecip')
+            else if (topic === 'sprecip') {
                 K.Ps = K2.Ps;
+                K.vapour = K2.vapour;
+            }
             else if (topic === 'stemp')
                 K.T0 = K2.T0;
             else if (topic === 'smonsoon') {
@@ -702,9 +705,11 @@
             !(currents.anomaly instanceof Float32Array) || !(currents.speed instanceof Float32Array)) return;
         return layers;
     }
+    const projectedGrades = ['trunk', 'regional', 'local', 'rail', 'sea', 'seaTrunk'] as const;
     interface ProjectedDisplayCache {
         layers?: ReadyLayers;
-        version: 1;
+        version: 2;
+        changedLines: [typeof projectedGrades[number], number, Float32Array][];
         W: number;
         H: number;
         cityCount: number;
@@ -723,8 +728,8 @@
         return out;
     }
     function extractProjectedDisplay(
-        sourceWorld: { P?: { W: number; H: number }; Cv?: { cities?: { x: number; y: number }[]; wonders?: { proto?: string; city?: number }[]; naturals?: unknown[] } },
-        display: { surveyedSites?: boolean; Cv?: { cities?: { x: number; y: number }[]; bridges?: unknown; naturals?: unknown[] } } | null | undefined
+        sourceWorld: { P?: { W: number; H: number }; Cv?: { roads?: Record<string, Float32Array[]>; cities?: { x: number; y: number }[]; wonders?: { proto?: string; city?: number }[]; naturals?: unknown[] } },
+        display: { surveyedSites?: boolean; Cv?: { roads?: Record<string, Float32Array[]>; cities?: { x: number; y: number }[]; bridges?: unknown; naturals?: unknown[] } } | null | undefined
     ): ProjectedDisplayCache | null {
         const P = sourceWorld?.P, Cv = sourceWorld?.Cv, view = display?.Cv;
         if (!P || !Cv || !view) return null;
@@ -735,8 +740,17 @@
             const s = srcCities[id], v = viewCities[id];
             if (v !== s) movedCities.push([id, v.x, v.y]);
         }
+        // A lakeside detour can add vertices. Replaying city offsets alone
+        // would lose those bends and invalidate the cached bridge indices.
+        const changedLines: ProjectedDisplayCache['changedLines'] = [];
+        for (const grade of projectedGrades) {
+            const src = Cv.roads?.[grade] || [], dst = view.roads?.[grade] || [];
+            if (src.length !== dst.length) return null;
+            for (let i = 0; i < src.length; i++)
+                if (src[i] !== dst[i]) changedLines.push([grade, i, dst[i]]);
+        }
         return {
-            version: 1,
+            version: 2, changedLines,
             W: P.W,
             H: P.H,
             cityCount: srcCities.length,
@@ -754,7 +768,7 @@
         if (!raw || typeof raw !== 'object') return null;
         const cache = raw as Partial<ProjectedDisplayCache>;
         const P = nextWorld?.P, Cv = nextWorld?.Cv;
-        if (!P || !Cv || cache.version !== 1 || cache.W !== P.W || cache.H !== P.H) return null;
+        if (!P || !Cv || cache.version !== 2 || !Array.isArray(cache.changedLines) || cache.W !== P.W || cache.H !== P.H) return null;
         const srcCities = Cv.cities || [];
         if (cache.cityCount !== srcCities.length) return null;
         if (cache.naturalCount !== (Cv.naturals || []).length) return null;
@@ -767,44 +781,24 @@
         if (!srcCities.length) {
             return { ...nextWorld, Cv: { ...Cv, naturals: cache.naturals } };
         }
-        const W = P.W;
-        const key = (x: number, y: number) =>
-            Math.round(Math.fround(y) * 1000) * W * 1000 +
-            ((Math.round(Math.fround(x) * 1000) % (W * 1000)) + W * 1000) % (W * 1000);
         const cities = srcCities.slice();
-        const moved = new Map<number, { x: number; y: number }>();
         for (const entry of cache.movedCities) {
             if (!Array.isArray(entry) || entry.length !== 3) return null;
             const [id, x, y] = entry;
             if (!Number.isInteger(id) || id < 0 || id >= srcCities.length || !Number.isFinite(x) || !Number.isFinite(y)) return null;
-            const src = srcCities[id];
-            const projected = { ...src, x, y };
-            cities[id] = projected;
-            moved.set(key(src.x, src.y), projected);
+            cities[id] = { ...srcCities[id], x, y };
         }
         const roads: Record<string, Float32Array[]> = { ...(Cv.roads || {}) };
-        if (moved.size) {
-            const lines = new Map<Float32Array, Float32Array>();
-            const project = (line: Float32Array): Float32Array => {
-                const hit = lines.get(line);
-                if (hit) return hit;
-                let copy = line;
-                for (let i = 0; i < line.length; i += 2) {
-                    const city = moved.get(key(line[i], line[i + 1]));
-                    if (!city) continue;
-                    if (copy === line) copy = line.slice();
-                    copy[i] = city.x + Math.round((line[i] - city.x) / W) * W;
-                    copy[i + 1] = city.y;
-                }
-                lines.set(line, copy);
-                return copy;
-            };
-            for (const grade of ['trunk', 'regional', 'local', 'rail', 'sea', 'seaTrunk']) {
-                if (roads[grade]) roads[grade] = roads[grade].map(project);
-            }
+        for (const entry of cache.changedLines) {
+            if (!Array.isArray(entry) || entry.length !== 3) return null;
+            const [grade, index, line] = entry;
+            if (!projectedGrades.includes(grade) || !Number.isInteger(index) || !roads[grade]?.[index] ||
+                !(line instanceof Float32Array) || line.length < 4 || line.length % 2 || !line.every(Number.isFinite)) return null;
+            if (roads[grade] === Cv.roads?.[grade]) roads[grade] = roads[grade].slice();
+            roads[grade][index] = line;
         }
-        const bridges = moved.size ? cache.bridges : Cv.bridges;
-        if (moved.size && !Array.isArray(bridges)) return null;
+        const bridges = cache.bridges;
+        if (!Array.isArray(bridges)) return null;
         return { ...nextWorld, surveyedSites: true, Cv: { ...Cv, cities, roads, bridges, naturals: cache.naturals } };
     }
     function climateLegend(P: { W: number; H: number }, Cl: { koppen: ArrayLike<number>; biome: ArrayLike<number> }, Hy: { lake: ArrayLike<number>; basinOutlets: unknown }) {

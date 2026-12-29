@@ -123,12 +123,262 @@
             return [(rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255];
         });
     }
-    function globeAssets(w: number, h: number) {
+    interface GlobeTerrainWor {
+        width: number;
+        height: number;
+        elevation: Int16Array<ArrayBuffer>;
+        colors: Uint8Array<ArrayBuffer>;
+        ecology?: Uint8Array<ArrayBuffer>;
+        seed: number;
+        radiusKm: number;
+    }
+    interface GlobeClimateWor {
+        width: number;
+        height: number;
+        surface: Uint8Array<ArrayBuffer>;
+        air: Uint8Array<ArrayBuffer>;
+    }
+    interface GlobeAssetsWor {
+        albedo: Uint8ClampedArray<ArrayBuffer>;
+        water: Uint8ClampedArray<ArrayBuffer>;
+        relief: Uint8ClampedArray<ArrayBuffer>;
+        terrain: GlobeTerrainWor;
+        climate?: GlobeClimateWor;
+    }
+    interface GlobeClimateSourceWor {
+        cfg: { radius: number };
+        P: { W: number; H: number; elev: Float32Array };
+        Cl: { snow?: Uint8Array; snowLine?: Float32Array; biome: Uint8Array; veg?: Uint8Array };
+        Hy: {
+            lake: Uint8Array; lakeLv?: Float32Array; dispElev?: Float32Array; filled?: Float32Array;
+            wetland?: Uint8Array; wetSoft?: Float32Array; deltaSoft?: Float32Array;
+            rivers?: { pts: Float32Array; cells?: Int32Array };
+        };
+        K?: {
+            cW: number; cH: number; T0: Float32Array[]; Ps: Float32Array[]; U: Float32Array[]; V: Float32Array[];
+            vapour?: Uint8Array[];
+        };
+    }
+    // Hydro 顶点按 x,y,年均流量,春,夏,秋,冬排列，单位 m³/s。切角和汇流会使同一格有多个顶点。
+    // 每个输出像元只保留年均流量最大的河段，避免重复累加，也避免降采样漏掉细河。
+    function globeRiverIndex(
+        { P: { W, H }, Hy: { rivers } }: GlobeClimateSourceWor, width: number, height: number
+    ): Int32Array | undefined {
+        const pts = rivers?.pts, cells = rivers?.cells;
+        if (!pts?.length || !cells || cells.length * 7 !== pts.length) return;
+        const index = new Int32Array(width * height).fill(-1);
+        for (let k = 0; k < cells.length; k++) {
+            const i = cells[k], q = k * 7 + 2;
+            if (i < 0 || i >= W * H || !(pts[q] > 0)) continue;
+            const x = Math.floor((i % W + 0.5) * width / W);
+            const y = Math.floor((Math.floor(i / W) + 0.5) * height / H);
+            const j = y * width + x;
+            if (index[j] < 0 || pts[q] > pts[index[j]]) index[j] = q;
+        }
+        return index;
+    }
+    // 四张连续 RGBA，自北向南，沿用 Climate.SEASONS 的春分、夏至、秋分、冬至顺序。
+    // surface = 雪盖、冰川/海湖冰、叶量偏差、水文偏差。偏差编码为 128 + 127 * x。
+    // air = 水汽代理、凝结潜力、东风速分量、北风速分量。风分量编码为 128 + 4 * m/s。
+    function globeClimate(fields: GlobeClimateSourceWor): GlobeClimateWor | undefined {
+        const { K, Cl, Hy, P: { W, H, elev } } = fields;
+        if (!K || !(K.cW > 0 && K.cH > 0)) return;
+        const { cW, cH } = K;
+        function complete(series?: readonly ArrayLike<number>[]): boolean {
+            if (!Array.isArray(series) || series.length !== 4) return false;
+            for (const grid of series) if (grid?.length !== cW * cH) return false;
+            return true;
+        }
+        if (![K.T0, K.Ps, K.U, K.V].every(complete)) return;
+        const advected = complete(K.vapour) ? K.vapour : undefined;
+        const width = Math.min(W, 1024), height = Math.min(H, 512), n = width * height;
+        const surface = new Uint8Array(16 * n), air = new Uint8Array(16 * n);
+        const river = globeRiverIndex(fields, width, height), pts = Hy.rivers?.pts;
+        const unit = (v: number) => Math.min(1, Math.max(0, v));
+        const signed = (v: number) => 128 + Math.round(127 * Math.max(-1, Math.min(1, v)));
+        const wind = (v: number) => Math.min(255, Math.max(0, Math.round(128 + 4 * v)));
+        // 完成世界生成后 Cl.Ts / Cl.Ps 已释放。与点读一致，按格心还原四季海平面气温 °C
+        // 和季降水量 mm，复用单格缓冲，避免再建八张全分辨率图。
+        const T = Array.from({ length: 4 }, () => new Float32Array(1));
+        const rain = Array.from({ length: 4 }, () => new Float32Array(1));
+        const runoff = new Float64Array(4), evap = new Float64Array(4);
+        const leaf = new Float64Array(4), balance = new Float64Array(4);
+        const metres = Math.PI * fields.cfg.radius * 1000 / H;
+        const { sampleRow, sampleGrid } = GWor.Render;
+        for (let y = 0; y < height; y++) {
+            const gy = (y + 0.5) * H / height, iy = Math.floor(gy);
+            const row = sampleRow(gy, H, cW, cH);
+            const dx = metres * 2 * H / W * Math.max(0.05, Math.sin(Math.PI * gy / H));
+            for (let x = 0; x < width; x++) {
+                const gx = (x + 0.5) * W / width, ix = Math.floor(gx);
+                const i = iy * W + ix, j = y * width + x;
+                const lake = !!Hy.lake[i], land = !lake && elev[i] > 0;
+                const h = Math.max(0, lake ? Hy.lakeLv?.[i] ?? Hy.dispElev?.[i] ?? elev[i] : elev[i]);
+                const east = Math.max(0, elev[i + (ix + 1 < W ? 1 : 1 - W)]);
+                const west = Math.max(0, elev[i + (ix ? -1 : W - 1)]);
+                const north = Math.max(0, elev[iy ? i - W : i]);
+                const south = Math.max(0, elev[iy + 1 < H ? i + W : i]);
+                const dzdx = (east - west) / (2 * dx), dzdy = (north - south) / (2 * metres);
+                const lapse = 0.0065 * h, kind = Cl.snow?.[i], biome = Cl.biome[i];
+                let pack = 0, meanRain = 0;
+                for (let s = 0; s < 4; s++) {
+                    T[s][0] = sampleGrid(K.T0[s], gx, W, row, cW);
+                    rain[s][0] = Math.max(0, sampleGrid(K.Ps[s], gx, W, row, cW));
+                    const t = T[s][0] - lapse;
+                    // 与 waterYear 相同的雨雪分配和融雪能力。先走一年得到冬末积雪，再从春分开始输出。
+                    balance[s] = rain[s][0] * unit((2 - t) / 4) - 180 * Math.max(0, t);
+                    pack = Math.max(0, pack + balance[s]);
+                    meanRain += rain[s][0] * 0.25;
+                }
+                // 净积累留在多年冰雪库。四季均摊这个年增量，避免恒冷、恒定降雪时也出现逐季增厚和年末跳变。
+                const burial = Math.max(0, balance[0] + balance[1] + balance[2] + balance[3]) * 0.25;
+                const meanRun = land ? GWor.Climate.waterYear(T, rain, 0, h, runoff, evap) * 0.25 : 0;
+                const wet = Math.max(Hy.wetland?.[i] ?? 0, Hy.wetSoft?.[i] ?? 0, Hy.deltaSoft?.[i] ?? 0);
+                const q = river?.[j] ?? -1;
+                // 低平湿地、三角洲、闭流洼地和河漫滩可随季节涨落。普通山地不因一季多雨而变成水面。
+                const relief = Math.max(east, west, north, south, h) - Math.min(east, west, north, south, h);
+                const flat = unit(1 - relief / 100);
+                const pool = unit(((Hy.filled?.[i] ?? h) - h) / 3);
+                const flood = Math.max(wet, flat * Math.max(pool * 0.65, q >= 0 ? 1 : 0));
+                const evergreen = biome === 2 || biome === 5 || biome === 11 || biome === 13;
+                const canopy = Math.sqrt((Cl.veg?.[i] ?? 128) / 255) * (evergreen ? 0.38 : 1);
+                let meanLeaf = 0;
+                for (let s = 0; s < 4; s++) {
+                    const o = (s * n + j) * 4, prev = (s + 3) % 4;
+                    const t = T[s][0] - lapse, last = T[prev][0] - lapse, p = rain[s][0];
+                    const u = sampleGrid(K.U[s], gx, W, row, cW), v = sampleGrid(K.V[s], gx, W, row, cW);
+                    // 平流后的水汽占比为主，补入细格蒸散、降水和开阔水面影响。旧快照只用局地估计。
+                    // 风速在地形梯度上的投影给出迎风坡抬升，V 正向为北，数组行向南。
+                    const moisture = p / (p + 130);
+                    const localVapour = land ? unit(0.70 * moisture + 0.35 * unit(evap[s] / 145) + 0.12 * wet)
+                        : 0.22 + 0.45 * moisture + 0.32 * unit((t + 10) / 35);
+                    const vapor = advected ? 0.75 * sampleGrid(advected[s], gx, W, row, cW) / 255 + 0.25 * localVapour
+                        : localVapour;
+                    const lift = land ? unit((u * dzdx + v * dzdy) / 0.08) : 0;
+                    air[o] = Math.round(255 * vapor);
+                    air[o + 1] = Math.round(255 * unit(p / (p + 220) + 0.45 * vapor * lift));
+                    air[o + 2] = wind(u);
+                    air[o + 3] = wind(v);
+                    let ice: number, water = 0;
+                    if (land) {
+                        pack = Math.max(0, pack + balance[s] - burial);
+                        const snow = pack / (pack + 24);
+                        surface[o] = Math.round(255 * snow);
+                        // 保留气候推演确认的多年冰体。雪线附近的边缘覆盖随当季积累和消融变化。
+                        const margin = unit(1 + (h - (Cl.snowLine?.[i] ?? Infinity)) / 250);
+                        ice = kind === 2 ? 0.84 + 0.16 * unit((2 - t) / 8)
+                            : 0.45 * margin * snow * unit(meanRain / 45);
+                        const demand = Math.max(1, Math.min(375, 13.75 * t + 95) * 0.72);
+                        leaf[s] = unit((t - 1) / 13) * unit(evap[s] / demand) * (1 - snow);
+                        meanLeaf += leaf[s] * 0.25;
+                        const local = 0.7 * (runoff[s] - meanRun) / (meanRun + 20)
+                            + 0.3 * (p - meanRain) / (meanRain + 50);
+                        // 普通陆地保留径流信号供旱涝专题读取，最大 0.07 低于自然地表着色的泛滥阈值 0.10。
+                        water = flood * local + (1 - flood) * 0.07 * Math.max(-1, Math.min(1, local));
+                        if (pts && q >= 0) {
+                            const flow = (pts[q + s + 1] - pts[q]) / pts[q];
+                            water = 0.2 * water + (0.32 + 0.48 * flood) * flow;
+                        }
+                    } else {
+                        // 海水冰点低于淡水。上一季的温度体现水体热惯性，多年海冰保留最低覆盖。
+                        const freeze = lake ? 0 : -1.8;
+                        ice = Math.max(kind === 4 ? 0.76 : 0, unit((freeze + 1 - 0.8 * t - 0.2 * last) / 7));
+                        if (lake) water = (p - meanRain) / (meanRain + 50) / (1 + Math.max(0, h - elev[i]) / 5);
+                    }
+                    surface[o + 1] = Math.round(255 * ice);
+                    surface[o + 2] = 128;
+                    surface[o + 3] = signed(water);
+                }
+                if (land && canopy > 0 && kind !== 2) {
+                    for (let s = 0; s < 4; s++)
+                        surface[(s * n + j) * 4 + 2] = signed((4 / 3) * canopy * (leaf[s] - meanLeaf));
+                }
+            }
+        }
+        return { width, height, surface, air };
+    }
+    // 分块源与总览纹理独立。保留格心处未模糊、未加光照的 RGB，A 是水陆标记，冰雪不改变水面高程。
+    function globeTerrain(base: Float32Array, snow: readonly number[]): GlobeTerrainWor {
+        const { P, Cl, Hy, M, cfg } = world, W = P.W, H = P.H;
+        const elevation = new Int16Array(W * H), colors = new Uint8Array(W * H * 4);
+        // 北向首行，逐格传递原始群系和植被丰度。湖面与海洋共用非陆地标识。
+        const ecology = new Uint8Array(W * H * 2);
+        const realm = M?.surface && GWor.Render.realmPainter(world, 'globe');
+        const forest = P.ancient?.tree && GWor.Render.forestSurface(P.ancient.tree, 'globe');
+        const tint = [0, 0, 0, 0, 0, 0];
+        // 与 planet 的岩性编号一致，结晶岩、玄武岩、碳酸盐岩、碎屑岩。
+        const rock = [[143, 134, 127], [88, 86, 82], [166, 158, 136], [150, 120, 98]];
+        const dy = Math.PI * cfg.radius * 1000 / H;
+        const byte = (v: number): number => Math.min(255, Math.max(0, Math.round(v)));
+        for (let i = 0; i < elevation.length; i++) {
+            const h = Hy.lake[i] ? Math.max(1, Hy.lakeLv?.[i] ?? Hy.dispElev?.[i] ?? P.elev[i]) : P.elev[i];
+            // 量化为米后仍区分浅滩和海岸，海底保留负号。独立缓冲可以安全地转交给球体。
+            elevation[i] = h > 0 ? Math.min(32767, Math.max(1, Math.round(h))) : Math.max(-32768, Math.floor(h));
+        }
+        for (let y = 0; y < H; y++) {
+            const row = realm && GWor.Render.sampleRow(y + 0.5, H, W, H);
+            const dx = Math.max(0.05, Math.sin(Math.PI * (y + 0.5) / H)) * dy * 2 * H / W;
+            for (let x = 0; x < W; x++) {
+                const i = y * W + x, h = elevation[i], lake = !!Hy.lake[i], land = h > 0 && !lake;
+                const sn = snow[Cl.snow?.[i]] || 0;
+                let r: number, g: number, b: number;
+                if (land) {
+                    r = base[3 * i]; g = base[3 * i + 1]; b = base[3 * i + 2];
+                    const east = Math.max(0, elevation[i + (x + 1 < W ? 1 : 1 - W)]);
+                    const west = Math.max(0, elevation[i + (x ? -1 : W - 1)]);
+                    const north = Math.max(0, elevation[y ? i - W : i]);
+                    const south = Math.max(0, elevation[y + 1 < H ? i + W : i]);
+                    const slope = Math.hypot((east - west) / dx, (north - south) / dy) * 0.5;
+                    const exposed = Math.min(0.75, Math.max(0, (slope - 0.012) * 18) + Math.max(0, (h - 2600) / 3000));
+                    const stone = rock[P.lithology?.[i]] || rock[0];
+                    r += (stone[0] - r) * exposed;
+                    g += (stone[1] - g) * exposed;
+                    b += (stone[2] - b) * exposed;
+                    r += (240 - r) * sn;
+                    g += (243 - g) * sn;
+                    b += (246 - b) * sn;
+                } else {
+                    const depth = lake ? 900 : -h, t = Math.min(1, depth / 4500);
+                    const shallow = Math.max(0, 1 - depth / 160);
+                    r = 46 - 34 * t + 18 * shallow;
+                    g = 112 - 70 * t + 34 * shallow;
+                    b = 142 - 62 * t + 22 * shallow;
+                    const ice = Math.min(1, Math.max(0, (sn - 0.55) / 0.3));
+                    r += (226 - r) * ice;
+                    g += (233 - g) * ice;
+                    b += (240 - b) * ice;
+                }
+                if (realm && !lake) {
+                    tint[0] = r; tint[1] = g; tint[2] = b;
+                    if (realm(x + 0.5, y + 0.5, row, land, tint, h)) {
+                        r = tint[0]; g = tint[1]; b = tint[2];
+                    }
+                }
+                if (forest && land) {
+                    tint[0] = r; tint[1] = g; tint[2] = b;
+                    if (forest(x + 0.5, y + 0.5, tint)) {
+                        r = tint[0]; g = tint[1]; b = tint[2];
+                    }
+                }
+                colors[i * 4] = byte(r);
+                colors[i * 4 + 1] = byte(g);
+                colors[i * 4 + 2] = byte(b);
+                colors[i * 4 + 3] = land ? 255 : 0;
+                ecology[2 * i] = land ? Cl.biome[i] : 255;
+                ecology[2 * i + 1] = land ? byte(Cl.veg?.[i] ?? 128) : 0;
+            }
+        }
+        return { width: W, height: H, elevation, colors, ecology, seed: cfg.seed >>> 0, radiusKm: cfg.radius };
+    }
+    function globeAssets(w: number, h: number): GlobeAssetsWor {
         const { P, Cl, Hy } = world, W = P.W, H = P.H, N = W * H, e = P.elev;
         const albedo = new Uint8ClampedArray(w * h * 4), water = new Uint8ClampedArray(w * h * 4), relief = new Uint8ClampedArray(w * h * 4);
         const BIO = globeBiomeColors(GWor.Climate.BIOMES);
-        const SNOW = [0, 0.45, 1, 0.3, 1];
-        // 1) 每格地表色（含高山裸岩、积雪），只在陆地上做加权模糊：群系来自较粗的气候网格，直接取格会出现方块
+        const climate = globeClimate(world);
+        // 有四季场时底图只存岩土和液态水，冰雪交给当前日期绘制。旧世界保留静态着色。
+        if (climate) BIO[0] = BIO[12] || [142, 130, 118];
+        const SNOW = climate ? [] : [0, 0.45, 1, 0.3, 1];
+        // 1) 每格地表色，只在陆地上做加权模糊：群系来自较粗的气候网格，直接取格会出现方块
         let C = new Float32Array(N * 3), Wt = new Float32Array(N);
         for (let i = 0; i < N; i++) {
             if (e[i] <= 0 || Hy.lake[i])
@@ -170,21 +420,24 @@
                 }
             return O;
         };
+        const terrain = globeTerrain(C, SNOW);
         const RB = Math.max(2, Math.round(W / 700));
         for (let it = 0; it < 2; it++) {
             C = blur(C, 3, RB);
             Wt = blur(Wt, 1, RB);
         }
-        const snowF = new Float32Array(N);
-        for (let i = 0; i < N; i++)
-            snowF[i] = SNOW[Cl.snow[i]] || 0;
-        const snowB = blur(blur(snowF, 1, 2), 1, 2);
+        let snowB: Float32Array | undefined;
+        if (!climate && Cl.snow) {
+            const snowF = new Float32Array(N);
+            for (let i = 0; i < N; i++) snowF[i] = SNOW[Cl.snow[i]] || 0;
+            snowB = blur(blur(snowF, 1, 2), 1, 2);
+        }
         const kS = 1 / 25 / 25;
         const depthB = blur(blur(Float32Array.from(e, (v: number) => Math.min(0, v)), 1, 3), 1, 3);
         const kD = 1 / 49 / 49;
         const lakeF = blur(Float32Array.from(Hy.lake), 1, 1).map(v => v / 9);
         const bil = (A: ArrayLike<number>, x: number, y: number, ch = 1, c = 0) => {
-            let sx = x - 0.5, sy = Math.min(H - 1.001, Math.max(0, y - 0.5));
+            let sx = x - 0.5, sy = Math.max(0, Math.min(H - 1.001, y - 0.5));
             sx = ((sx % W) + W) % W;
             const x0 = sx | 0, tx = sx - x0, x1 = x0 + 1 === W ? 0 : x0 + 1, y0 = sy | 0, ty = sy - y0, y1 = Math.min(H - 1, y0 + 1);
             return (A[(y0 * W + x0) * ch + c] * (1 - tx) + A[(y0 * W + x1) * ch + c] * tx) * (1 - ty) + (A[(y1 * W + x0) * ch + c] * (1 - tx) + A[(y1 * W + x1) * ch + c] * tx) * ty;
@@ -202,7 +455,7 @@
                 // 轻微的域扭曲让群系过渡呈有机形状
                 const wx = gx + n2(gx * 0.11, gy * 0.11) * 0.9, wy = gy + n2(gy * 0.11 + 40, gx * 0.11) * 0.9;
                 const h0 = bil(e, gx, gy), lk = bil(lakeF, gx, gy) >= 0.5, isWater = h0 <= 0 || lk;
-                const sn = bil(snowB, gx, gy) * kS;
+                const sn = snowB ? bil(snowB, gx, gy) * kS : 0;
                 let r: number, g: number, b: number;
                 if (isWater) {
                     const d = lk ? 900 : Math.max(-h0 * 0.35, -bil(depthB, gx, gy) * kD), t = Math.min(1, d / 4500); // 湖泊与外海同一水色（按深水处理）
@@ -283,7 +536,7 @@
                 relief[o + 3] = 255;
             }
         }
-        return { albedo, water, relief };
+        return { albedo, water, relief, terrain, ...(climate && { climate }) };
     }
     function basinOutlet(P: { elev: Float32Array; editedLakes?: Uint8Array; terrainImport?: { lakes?: Uint8Array } }, Hy: { basinOutlets: ArrayLike<{ cell: number; kind: string }>; basinId: ArrayLike<number>; down: ArrayLike<number>; lake: ArrayLike<number> }, cell: number) {
         const shown = Hy.basinOutlets[Hy.basinId[cell] - 1];
@@ -310,7 +563,7 @@
         const { M, P } = fields;
         const wind = M.dom[i], tide = GWor.Render.magicTide(M, gy / P.H, season);
         const u = M.U[i], v = M.V[i];
-        let node: any, best = Infinity;
+        let node: { name: string } | undefined, best = Infinity;
         for (const n of M.nodes) {
             const dx = Math.abs(n.x - gx);
             const dist = Math.hypot(Math.min(dx, P.W - dx) * Math.sin(Math.PI * gy / P.H), n.y - gy);
@@ -346,7 +599,11 @@
         const row = GWor.Render.sampleRow(gy, H, W, H);
         // 各专题都查指针所在的同一原始网格。分类交界的混色仅影响显示。
         const outlet = wantBasin && (land || lake) ? basinOutlet(P, Hy, fi) : null;
-        let climateCell: any = null;
+        let climateCell: {
+            tmin: number; tmax: number; warmMonths: number;
+            temperatures: number[]; rain: number[]; summerRain: number; winterRain: number;
+            annualRunoff: number; seasonRunoff: number; monsoonReversal?: boolean;
+        } | null = null;
         let seasonRunoffs: Float64Array | null = null;
         if (land) {
             const lapse = Math.max(0, bed) * 0.0065;
@@ -400,7 +657,10 @@
         const human = fields.Hc?.Pol.human, snapshot = human?.snapshots.at(-1), region = fields.Hc ? Math.max(0, fields.Hc.regionF[fi]) : 0;
         const govDays = GWor.HistoryAdministration.presentValue(fields, fi, vi, true);
         const gov = GWor.HistoryAdministration.presentValue(fields, fi, vi, false);
-        const groups: any[] = [];
+        const groups: {
+            species: number; culture: number; cultureName: string | null;
+            religion: number; religionName: string | null; population: number;
+        }[] = [];
         if (land && region && snapshot)
             for (let p = snapshot.offsets[region]; p < snapshot.offsets[region + 1]; p++) {
                 const culture = snapshot.culture[p];
@@ -434,7 +694,7 @@
         };
     }
     // ---------- 地图与人物共用的道路、渡运及越野导航 ----------
-    let roadNet: any = null;
+    let roadNet: object | null = null;
     interface WorkerRoutePoint {
         x: number;
         y: number;
@@ -501,8 +761,10 @@
         GWor.Noise?.stopCoastTiles?.();
     }
     const STRIP_JOBS = new Map<number, StripRenderJob>(); // id -> job
+    let useMapHelpersWor = true;
     // Only predict from still-visible, full-resolution terrain jobs for this renderer.
     function mesoQueueWor(owner: object): StripRenderRegion[] {
+        if (!useMapHelpersWor) return [];
         const active = STRIP_JOBS.values().next().value;
         if (!active || active.work !== owner) return [];
         const regions: StripRenderRegion[] = [];

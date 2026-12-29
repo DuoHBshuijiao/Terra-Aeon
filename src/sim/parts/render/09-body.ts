@@ -223,6 +223,9 @@
                 const spacing = octs && topic === 'terrain' && !faithful && !surveyedRen && !edit && km < 4.5 && ensureMeso()
                     ? km <= 0.06 ? 20 : km <= 0.2 ? 50 : km <= 0.5 ? 100 : km <= 1 ? 200 : 500 : 0;
                 const lv0 = WRen / (s * 1400) < 2.5, aR = lv0 ? 0.2 : 0.3, aI = lv0 ? 0.32 : 0.46, CC = ST.contour ? hexRen(ST.contour) : [118, 105, 79], NL = CLV.length;
+                // Keep 100 m levels registered as 50 m subdivisions appear. Fade the
+                // overview's densely spaced lowland levels before its 4.5 km cutoff.
+                const minorFade = reliefFade((3.5 - km) / 3.2);
                 for (let py = 1; py < hRen - 1; py++)
                     for (let px = 1; px < w - 1; px++) {
                         const o = py * w + px;
@@ -250,9 +253,23 @@
                             idx = (k+1) % CONTOUR_MAJOR === 0;
                         }
                         const hw = idx ? 0.7 : 0.42, cov = Math.min(1, hw + 0.5 - best);
-                        if (cov <= 0)
-                            continue;
-                        const a = cov * (idx ? aI : aR) * CTA, oo = o * 4;
+                        let opacity = Math.max(0, cov) * (idx ? aI : aR);
+                        if (hillWeights && E < 1800) {
+                            const mix = regionalMix * reliefFade((1800 - E) / 900);
+                            const hill = hillWeights[o] / 255;
+                            const level = Math.max(1, Math.round(E / 100));
+                            const major = level % 5 === 0;
+                            const distance = Math.abs(E - level * 100) / gm;
+                            const line = Math.max(0, Math.min(1, (major ? 1.2 : 0.92) - distance));
+                            const half = Math.max(0, 0.88 - Math.abs(E - (Math.floor(E / 100) * 100 + 50)) / gm);
+                            // Fade subdivisions when neighbouring contours are only a few pixels apart.
+                            const hundred = major ? aI : aR * 0.9 * hill * reliefFade((60 - gm) / 35);
+                            const fifty = aR * minorFade * hill * 0.8 * reliefFade((28 - gm) / 16);
+                            const regional = Math.max(line * hundred, half * fifty);
+                            opacity += mix * (regional - opacity);
+                        }
+                        if (opacity <= 0) continue;
+                        const a = opacity * CTA, oo = o * 4;
                         outRen[oo] += (CC[0] - outRen[oo]) * a;
                         outRen[oo + 1] += (CC[1] - outRen[oo + 1]) * a;
                         outRen[oo + 2] += (CC[2] - outRen[oo + 2]) * a;
@@ -269,20 +286,20 @@
                     }
                 }
             }
-            if (!pad) {
-                if (surfaceRen)
-                    outRen.surfaceMask = surfaceRen;
-                // @ts-ignore 段内 return 在拼装后回到函数内，单独成段时是顶层 return
-                return outRen;
+            function finishRasterRen(): Uint8ClampedArray & { surfaceMask?: Uint8ClampedArray } {
+                if (!pad) {
+                    if (surfaceRen)
+                        outRen.surfaceMask = surfaceRen;
+                    return outRen;
+                }
+                const crop: Uint8ClampedArray & { surfaceMask?: Uint8ClampedArray } = new Uint8ClampedArray(req.w * req.h * 4), mask = surfaceRen ? new Uint8ClampedArray(req.w * req.h * 4) : null;
+                for (let y = 0; y < req.h; y++) {
+                    const from = ((y + pad) * w + pad) * 4, to = from + req.w * 4, at = y * req.w * 4;
+                    crop.set(outRen.subarray(from, to), at);
+                    if (mask && surfaceRen)
+                        mask.set(surfaceRen.subarray(from, to), at);
+                }
+                if (mask)
+                    crop.surfaceMask = mask;
+                return crop;
             }
-            const crop: Uint8ClampedArray & { surfaceMask?: Uint8ClampedArray } = new Uint8ClampedArray(req.w * req.h * 4), mask = surfaceRen ? new Uint8ClampedArray(req.w * req.h * 4) : null;
-            for (let y = 0; y < req.h; y++) {
-                const from = ((y + pad) * w + pad) * 4, to = from + req.w * 4, at = y * req.w * 4;
-                crop.set(outRen.subarray(from, to), at);
-                if (mask && surfaceRen)
-                    mask.set(surfaceRen.subarray(from, to), at);
-            }
-            if (mask)
-                crop.surfaceMask = mask;
-            // @ts-ignore 段内 return 在拼装后回到函数内，单独成段时是顶层 return
-            return crop;

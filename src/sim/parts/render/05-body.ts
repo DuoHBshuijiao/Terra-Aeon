@@ -37,8 +37,9 @@
         const BC = Uint8Array.from(G.Climate.BIOMES.flatMap((b: [unknown, string]) => hexRen(b[1])));
         const SC = Uint8Array.from(G.Soil.TYPES.flatMap((t: [unknown, unknown, string]) => hexRen(t[2])));
         const provCountry = Int16Array.from(Cv.provinces.map((p: { country: number }) => p.country));
-        const pal: any = {
+        const pal: ReturnType<typeof humanPalette> & Record<'system' | 'species' | 'plate' | 'basin' | 'dejure', Uint8Array> & Record<string, Uint8Array> = {
             ...humanPalette(Cv, provCountry),
+            system: new Uint8Array(Math.max(1, Cv.countries.length) * 3),
             species: Uint8Array.from(Cv.speciesLibraries.flatMap((s: { color: number[] }) => s.color)),
             plate: catPalette(PRen.plates.length, 0.4, 0.78, 6),
             basin: catPalette(HyRen.basinCount + 1, 0.45, 0.76, 7),
@@ -46,7 +47,6 @@
         };
         pal.basin.set([236, 232, 222], 0);
         // 行政制度：每个国家按制度类着色（行政制 / 封建制 / 游牧制……），同一制度的相邻国家靠国界区分
-        pal.system = new Uint8Array(Math.max(1, Cv.countries.length) * 3);
         // 一种制度一种颜色（参考 CK3 政体地图），同制度的国家连成一片；附庸保留本国制度色、略浅
         if (G.AdminSys) {
             const A = G.AdminSys, top = (i: number) => { let x = i; for (let g = 0; g < 8; g++) {
@@ -56,7 +56,7 @@
                 x = l;
             } return x; };
             Cv.countries.forEach((k: { sys: number }) => { k.sys = A.mapClass(k); });
-            Cv.countries.forEach((k: any, i: number) => { const t = top(i), cl = k.sys, c = A.COL[cl], w = t !== i ? 0.5 : 0.36; for (let j = 0; j < 3; j++)
+            Cv.countries.forEach((k: { sys: number }, i: number) => { const t = top(i), cl = k.sys, c = A.COL[cl], w = t !== i ? 0.5 : 0.36; for (let j = 0; j < 3; j++)
                 pal.system[i * 3 + j] = Math.round(c[j] * (1 - w) + 255 * w); });
         }
         const cellKmRen = 2 * Math.PI * world.cfg.radius / WRen;
@@ -68,11 +68,13 @@
             bytes: number;
         }
         const SURFACE_TILE_BUDGET = 32 * 1024 * 1024;
+        let surfaceBudgetRen = SURFACE_TILE_BUDGET;
         const surfaceTileCache = new Map<string, SurfaceTileEntry>();
         let surfaceTileBytes = 0;
         // One packed Float64 per land pixel, before applying topic strength.
         // Bound this LRU separately so switching topics cannot evict a surface.
         const SHADE_BUDGET = 6 * 1024 * 1024;
+        let shadeBudgetRen = SHADE_BUDGET;
         // Full-resolution overview strips use spare preview space only. Keep
         // a fixed prefix if the grid is too large, avoiding a full LRU churn.
         const overviewBands = new Map<string, SurfaceTileEntry>();
@@ -99,9 +101,9 @@
             let count = 0;
             for (let i = 0; i < cs.length; i++) if (cs[i] > 0) count++;
             const bytes = count * Float64Array.BYTES_PER_ELEMENT;
-            if (!count || bytes > limit) return;
+            if (!count || bytes > Math.min(limit, shadeBudgetRen)) return;
             dropShade(tile);
-            while (shadeBytes + bytes > SHADE_BUDGET || shadeTiles.size >= 64) {
+            while (shadeBytes + bytes > shadeBudgetRen || shadeTiles.size >= 64) {
                 const oldest = shadeTiles.keys().next().value;
                 if (!oldest) break;
                 dropShade(oldest);
@@ -116,14 +118,19 @@
             return hit;
         }
         function putSurfaceTile(key: string, entry: SurfaceTileEntry): void {
-            if (entry.bytes > SURFACE_TILE_BUDGET) return;
+            if (entry.bytes > surfaceBudgetRen) return;
             const prev = surfaceTileCache.get(key);
             if (prev) {
                 dropShade(prev);
                 surfaceTileBytes -= prev.bytes;
                 surfaceTileCache.delete(key);
             }
-            while (surfaceTileBytes + entry.bytes > SURFACE_TILE_BUDGET && surfaceTileCache.size > 0) {
+            trimSurfaceRen(entry.bytes);
+            surfaceTileCache.set(key, entry);
+            surfaceTileBytes += entry.bytes;
+        }
+        function trimSurfaceRen(reserved: number): void {
+            while (surfaceTileBytes + reserved > surfaceBudgetRen && surfaceTileCache.size > 0) {
                 const oldestKey = surfaceTileCache.keys().next().value;
                 if (oldestKey === undefined) break;
                 const oldest = surfaceTileCache.get(oldestKey);
@@ -133,8 +140,32 @@
                     surfaceTileBytes -= oldest.bytes;
                 }
             }
-            surfaceTileCache.set(key, entry);
-            surfaceTileBytes += entry.bytes;
+        }
+        // 每个渲染器独立管理可重建的派生数据。切勿释放原始地理字段、编辑底稿和 Hy.meso 河网。
+        function setCacheBudget(limitBytes: number): void {
+            const mib = 1024 * 1024;
+            if (!Number.isSafeInteger(limitBytes) || limitBytes < 128 * mib || limitBytes > 4096 * mib) return;
+            surfaceBudgetRen = Math.min(192 * mib, Math.floor(limitBytes / 16));
+            shadeBudgetRen = Math.min(SHADE_BUDGET, Math.floor(limitBytes / 64));
+            tableBudgetRen = Math.min(256 * mib, Math.floor(limitBytes / 8));
+            trimSurfaceRen(0);
+            trimTablesRen();
+            const bands = Math.min(40 * mib, Math.floor(limitBytes / 12));
+            if (overviewBytes + (firstFrameTerrain?.bytes || 0) > bands) clearOverviewBands();
+            if (firstFrameTerrain && firstFrameTerrain.bytes > bands) {
+                for (const band of firstFrameTerrain.bands.values()) dropShade(band);
+                firstFrameTerrain = undefined;
+            }
+            warmBytes = Math.min(warmBytes, shadeBudgetRen);
+            for (const tile of shadeTiles.keys()) {
+                if (shadeBytes <= shadeBudgetRen) break;
+                dropShade(tile);
+            }
+            if (limitBytes <= 256 * mib) {
+                // 笔刷暂存和视觉效果采样场均可从原始数据重新生成。
+                scratch = undefined;
+                glowC = depthOpenC = FORF = null;
+            }
         }
         // L1/L1.5 地貌控制场与 L2 中观 FastScape 水系缓存（惰性派生，零存档改动，供渲染与 sampleElev 共用）
         let geomorphPack: GeomorphFieldPack | null | undefined;
@@ -149,7 +180,7 @@
             aggradation: 0, aeolianX: 0, aeolianY: 0, sandSupply: 0
         };
         const fanSampleRen: AlluvialFanSample = { lift: 0, channelCut: 0, fanMask: 0 };
-        const mesoSampleRen = { deltaH: 0, order: 0, gradX: 0, gradY: 0 };
+        const mesoSampleRen = { deltaH: 0, order: 0, gradX: 0, gradY: 0, valleyOrder: 0, valleyProfile: 0 };
         function ensureGeomorph(): GeomorphFieldPack | null {
             if (geomorphPack !== undefined) return geomorphPack;
             const mod = G.GeomorphFields as GeomorphFieldsApi | undefined;
@@ -312,6 +343,10 @@
                 geoSampleRen.strikeSin2 = (S[a]*wa + S[b]*wb + S[c]*wc + S[d]*wd) * (1 / 127);
                 geoSampleRen.tectonicActivity = (T[a]*wa + T[b]*wb + T[c]*wc + T[d]*wd) * (1 / 255);
                 geoSampleRen.aggradation = (A[a]*wa + A[b]*wb + A[c]*wc + A[d]*wd) * (1 / 255);
+                if (km < 4.5) {
+                    const runoff = gp.localRunoff;
+                    geoSampleRen.localRunoff = (runoff[a]*wa + runoff[b]*wb + runoff[c]*wc + runoff[d]*wd) / 255;
+                }
                 geoSampleRen.sandSupply = 0;
                 if (km < 2.5 && geoSampleRen.aggradation > 0.3) {
                     const sand = gp.sandSupply;
@@ -354,6 +389,342 @@
             return limit * Math.tanh(residual / limit) *
                 reliefFade((e - 450) / 1200) * reliefFade((12 - km) / 6);
         }
+        // 地形格中心的坡向和起伏只取自水文校正后的陆地。噪声、湖岸落差与缩放
+        // 都不能把真正的平原变成山地。沿扫描线复用当前四格，不分配全图缓冲。
+        interface SlopeCellRen { dx: number; dy: number; relief: number }
+        interface SpurCellRen extends SlopeCellRen { low: number; high: number }
+        const slopeCornersRen: SpurCellRen[] = Array.from({ length: 4 }, () => ({ dx: 0, dy: 0, relief: 0, low: 0, high: 0 }));
+        let slopeOriginRen = -1;
+        function slopeCellRen(cell: SlopeCellRen, x: number, row: number): void {
+            const i = row + x, z = elevDRen[i];
+            cell.dx = cell.dy = cell.relief = 0;
+            if (z <= 0 || HyRen.lake[i]) return;
+            let dx = 0, dy = 0, total = 0, count = 0;
+            for (let v = -1; v <= 1; v++) {
+                const r = row + v * WRen;
+                if (r < 0 || r >= HRen * WRen) continue;
+                for (let u = -1; u <= 1; u++) {
+                    const k = r + (x + u + WRen) % WRen;
+                    if (i === k || elevDRen[k] <= 0 || HyRen.lake[k]) continue;
+                    const dz = elevDRen[k] - z;
+                    total += Math.abs(dz) * (u && v ? Math.SQRT1_2 : 1);
+                    dx += u * dz;
+                    dy += v * dz;
+                    count++;
+                }
+            }
+            cell.dx = dx / (6 * cellKmRen);
+            cell.dy = dy / (6 * cellKmRen);
+            cell.relief = total / (Math.max(1, count) * cellKmRen);
+        }
+
+        // 山脚由邻近低地和山体的相对位置确定。海面与湖面都不能充当山脚基准。
+        function spurCellRen(cell: SpurCellRen, x: number, row: number): void {
+            slopeCellRen(cell, x, row);
+            let low = Infinity, high = -Infinity;
+            for (let r = Math.max(0, row - 2 * WRen); r <= Math.min((HRen - 1) * WRen, row + 2 * WRen); r += WRen) {
+                for (let u = -2; u <= 2; u++) {
+                    const k = r + (x + u + WRen) % WRen, z = elevDRen[k];
+                    if (z <= 0 || HyRen.lake[k]) continue;
+                    low = Math.min(low, z);
+                    high = Math.max(high, z);
+                }
+            }
+            cell.low = low === Infinity ? 0 : low;
+            cell.high = high === -Infinity ? 0 : high;
+        }
+
+        // Displace the foot of the range over several spurs. Two wavelengths keep
+        // the valley mouths independent of the much finer ridge spacing.
+        function foothillRen(x: number, y: number): number {
+            const u = x + 8 * j2(x / 26, y / 26);
+            const v = y + 8 * n2Ren(x / 26, y / 26);
+            return 0.75 * n2Ren(u / 78, v / 78) + 0.38 * j2(u / 35, v / 35);
+        }
+
+        // Symmetric samples along the regional strike give a continuous ridge belt even
+        // where the unoriented axis flips sign. The shorter waves follow the local slope.
+        function rangeRen(x: number, y: number, ax: number, ay: number): number {
+            const u = (x + 7 * j2(x / 58, y / 58)) / 31;
+            const v = (y + 7 * n2Ren(x / 58, y / 58)) / 31;
+            const a = ax * 0.235, b = ay * 0.235;
+            let ridge = j2(u, v);
+            for (let i = 1; i <= 4; i++) {
+                const weight = 1 - 0.044 * i * i;
+                ridge += weight * (j2(u + i * a, v + i * b) + j2(u - i * a, v - i * b));
+            }
+            return ridge * 0.235;
+        }
+
+        // Renderer-local scratch for one synchronous height sample. Transfer
+        // bedding only after the valley, ridge warp and FastScape are combined.
+        const outcropRen = { exposure: 0, dip: 0 };
+        // A monotone shelf with a steeper riser midway between its contacts.
+        // The offset and its derivative match on either side of a period.
+        function bedStepRen(height: number, thickness: number): number {
+            const cycle = height / thickness + 0.5;
+            const t = cycle - Math.floor(cycle);
+            return thickness * (reliefFade((t - 0.30) / 0.40) - t);
+        }
+        // 每级的沟谷沿上一级坡面延伸。相邻锚点的相位平滑混合，将相位导数
+        // 传给下一层，支脊在坡折处转向。锚点按世界坐标取种，跨经线周期重复。
+        function branchHeightRen(gx: number, gy: number, km: number, aggr: number, drainage: number,
+            sample: typeof mesoSampleRen, mountain: number, elevation: number, xKm: number, yKm: number,
+            strikeC2: number, strikeS2: number, fan: number, fill: number): number {
+            const x = gx - 0.5, y = Math.max(0, Math.min(HRen - 1, gy - 0.5));
+            const ix = Math.floor(x), iy = Math.floor(y), tx = x - ix, ty = y - iy;
+            const left = ((ix % WRen) + WRen) % WRen, row = iy * WRen;
+            if (slopeOriginRen !== row + left) {
+                const right = left + 1 === WRen ? 0 : left + 1;
+                const next = Math.min(iy + 1, HRen - 1) * WRen;
+                spurCellRen(slopeCornersRen[0], left, row);
+                spurCellRen(slopeCornersRen[1], right, row);
+                spurCellRen(slopeCornersRen[2], left, next);
+                spurCellRen(slopeCornersRen[3], right, next);
+                slopeOriginRen = row + left;
+            }
+            const a = slopeCornersRen[0], b = slopeCornersRen[1], c = slopeCornersRen[2], d = slopeCornersRen[3];
+            const wa = (1 - tx) * (1 - ty), wb = tx * (1 - ty), wc = (1 - tx) * ty, wd = tx * ty;
+            const relief = wa * a.relief + wb * b.relief + wc * c.relief + wd * d.relief;
+            const mask = reliefFade((relief - 0.42) / 1.5) * (1 - reliefFade((aggr - 0.32) / 0.55)) *
+                Math.min(1, drainage);
+            // The fan catalogue sees the unfilled geological surface. Confirm a slope
+            // on the display surface too, especially over level, flood-filled basins.
+            const deposit = fill * reliefFade((relief - 0.45) / 1.9);
+            if (mask <= 0) return deposit;
+            // Start with established, connected stream reaches. Short tributaries
+            // only appear where the underlying contributing area supports them.
+            const rock = mountain * reliefFade((relief - 3) / 10);
+            // Keep high alpine divides stable as the existing summit attenuation takes over.
+            const alpineDetail = 1 - reliefFade((elevation - 3400) / 1200);
+            const trunk = sample.valleyProfile;
+            const tributary = reliefFade((sample.valleyOrder - 15) / 56);
+            const valley = Math.max(trunk, 0.46 * tributary);
+            const slope = 2.5 + Math.min(70, 0.95 * relief);
+            const low = wa * a.low + wb * b.low + wc * c.low + wd * d.low;
+            const high = wa * a.high + wb * b.high + wc * c.high + wd * d.high;
+            const rise = Math.max(0, elevation - low);
+            // Continue the P2 drainage profile down the same flanks. The input
+            // runoff has already been log-compressed. A high, flat plateau, a
+            // depositional fan and an established bed all have little headroom.
+            // Use only the inherited lithology and catchment, never a tile seed.
+            const erodibility: Float32Array | undefined = PRen.erodibility;
+            let incision = 0, rockStrength = 0;
+            if (erodibility && relief > 5 && rise > 80 && trunk < 0.65 && fan < 1) {
+                const right = (left + 1) % WRen, next = Math.min(iy + 1, HRen - 1) * WRen;
+                const k = wa * erodibility[row + left] + wb * erodibility[row + right] +
+                    wc * erodibility[next + left] + wd * erodibility[next + right];
+                rockStrength = 1 - reliefFade(k / 1.14);
+                const flow = reliefFade(geoSampleRen.localRunoff) * (0.78 + 0.22 * tributary);
+                incision = reliefFade((relief - 5) / 15) * reliefFade((rise - 80) / 360) *
+                    (1 - reliefFade(trunk / 0.65)) * (1 - fan) * (1 - aggr) *
+                    (0.38 + 0.83 * flow) * Math.min(1.22, Math.max(0, k)) *
+                    (1 - 0.51 * reliefFade((relief - 38) / 40));
+            }
+            const front = reliefFade((high - low - 240) / 360) * (1 - reliefFade((rise - 430) / 680)) *
+                reliefFade((3.5 - km) / 2.3) * (1 - rock);
+            let dx = wa * a.dx + wb * b.dx + wc * c.dx + wd * d.dx;
+            let dy = wa * a.dy + wb * b.dy + wc * c.dy + wd * d.dy;
+            const circumference = WRen * cellKmRen;
+            const regional = reliefFade((high - low - 340) / 480) * reliefFade((relief - 2.4) / 5) *
+                reliefFade((4.3 - km) / 2.5) * (1 - reliefFade((elevation - 3100) / 950));
+            const seam = Math.min(200, circumference * 0.25);
+            const wrap = reliefFade((xKm - circumference + seam) / seam);
+            let belt = 0, range = 0;
+            if (regional || front) {
+                belt = foothillRen(xKm, yKm);
+                if (wrap) belt += (foothillRen(xKm - circumference, yKm) - belt) * wrap;
+            }
+            if (regional) {
+                const confidence = Math.min(1, Math.sqrt(strikeC2 * strikeC2 + strikeS2 * strikeS2));
+                const axis = 0.5 * Math.atan2(strikeS2, strikeC2);
+                const ax = Math.cos(axis), ay = Math.sin(axis);
+                range = rangeRen(xKm, yKm, ax, ay);
+                if (wrap) range += (rangeRen(xKm - circumference, yKm, ax, ay) - range) * wrap;
+                range *= confidence;
+                // Turn families of spurs together, then let them diverge on the two flanks.
+                const steering = regional * (0.60 * belt + (0.36 + 1.12 * front) * range);
+                const along = (dx * ax + dy * ay) * confidence * regional * (1 - front) * 0.55;
+                const tx = dx - along * ax, ty = dy - along * ay;
+                dx = tx - steering * ty;
+                dy = ty + steering * tx;
+            }
+            const divideKm = 21;
+            let period = Math.max(1, Math.round(circumference / divideKm));
+            let height = 0, gain = 1 - regional * (0.16 + 0.22 * front), spur = 0;
+            // Use the same strike and phases as the erosion pass. The largest
+            // two bands carry the divide. The remaining bands have only the
+            // relief left on its walls, so they cannot dam a parent thalweg.
+            // Keep old worlds without a rock field on the original profile.
+            // Limit the unscaled amplitude in metres by both the catchment
+            // relief and its grade, tapering again on already extreme slopes.
+            const reliefBudget = !erodibility ? 0 : Math.min(860, 0.37 * (high - low), 37 * slope) *
+                reliefFade((relief - 3) / 11) * reliefFade((rise - 20) / 280) *
+                (1 - reliefFade(trunk / 0.78)) * (1 - 0.80 * tributary) * (1 - fan) *
+                (1 - 0.61 * reliefFade((relief - 28) / 24));
+            let divide = 0, shoulder = 1, wallGradient = 0, parentFlank = 0, parentCrest = 0;
+            let dip = 112 * belt + 71 * range, exposure = 0, fracture = 0;
+            // The parent phase determines both the orientation and available
+            // wall height of the tributary. Narrower cuts merge into the old
+            // gully instead of crossing its floor. Fade only the new relief,
+            // so resolving a finer band never moves the upstream watershed.
+            let wall = 1;
+            const bands = incision > 0 || reliefBudget > 0 ? 8 : 6;
+            for (let band = 0; band < bands; band++, period *= 2) {
+                const span = circumference / period;
+                if (span <= 3.7 * km) break;
+                const fade = reliefFade((span / km - 3.7) / 3.5);
+                const u = gx * period / WRen, v = gy * period / WRen;
+                const px = Math.floor(u), py = Math.floor(v);
+                const fx = u - px, fy = v - py, wx = reliefFade(fx), wy = reliefFade(fy);
+                const len = Math.sqrt(dx * dx + dy * dy + 0.04 * slope * slope);
+                // A finer valley opens upslope then turns toward the parent's
+                // thalweg. Opposite flanks feed opposite sides of that valley.
+                // Rotate the phase normal without shortening the wavelength or
+                // changing the inherited grade. Never steer by the tile origin.
+                const fork = band >= 2 && band <= 5 && reliefBudget > 0
+                    ? parentFlank * (0.22 + 0.20 * parentCrest) * reliefFade(reliefBudget / 360) : 0;
+                const inv = fork ? 1 / (len * Math.sqrt(1 + fork * fork)) : 1 / len;
+                const nx = (-dy - dx * fork) * inv, ny = (dx - dy * fork) * inv;
+                let crest = 0, flank = 0;
+                // Both rows use the same pair of periodic column keys.
+                const column = px >= 0 && px < period ? px : ((px % period) + period) % period;
+                const h0 = Math.imul(column, 0x9e3779b1);
+                const h1 = Math.imul(column + 1 === period ? 0 : column + 1, 0x9e3779b1);
+                for (let j = 0; j <= 1; j++) {
+                    const key = Math.imul(py + j, 0x1b873593) ^ world.cfg.seed ^ Math.imul(band, 0x85ebca6b);
+                    for (let i = 0; i <= 1; i++) {
+                        let h = key ^ (i ? h1 : h0);
+                        h = Math.imul(h ^ (h >>> 16), 0x7feb352d);
+                        h ^= h >>> 15;
+                        const rx = fx - i + ((h & 65535) / 65536 - 0.5) * 0.84;
+                        const ry = fy - j + ((h >>> 16) / 65536 - 0.5) * 0.84;
+                        const phase = (nx * rx + ny * ry) * (1.6 * 2 * Math.PI);
+                        const w = (i ? wx : 1 - wx) * (j ? wy : 1 - wy);
+                        crest += w * Math.cos(phase);
+                        flank -= w * Math.sin(phase);
+                    }
+                }
+                let active = (nx * nx + ny * ny) * gain;
+                const coherence = 1 / Math.sqrt(0.26 + crest * crest + flank * flank);
+                crest *= coherence;
+                flank *= coherence;
+                if (band === 0 && front) {
+                    // 长支脊向低地伸出，侧谷从另一侧楔入。细支脊只在仍有高差的脊背上展开。
+                    const support = reliefFade(0.41 + 1.05 * belt + 0.08 * crest - 0.90 * trunk +
+                        regional * (0.60 * range + 0.16 * crest));
+                    // Isolated low knobs at the ends of eroding spurs. Require both a mountain
+                    // behind the foot and a little local relief. Leave flat basins and channels open.
+                    const knob = reliefFade((rise - 8) / 32) * (1 - reliefFade((rise - 95) / 135)) *
+                        reliefFade((range + 0.44 * belt - 0.07) / 0.43) * (1 - reliefFade(2.6 * trunk));
+                    const taper = reliefFade((rise - 6) / (52 + 150 * (1 - support)));
+                    const persistence = 1 - front * (1 - taper * (0.40 + 0.63 * support));
+                    active *= persistence;
+                    gain *= persistence;
+                    const amplitude = slope * 24 * Math.tanh(rise / (slope * 24));
+                    spur = front * (amplitude * (1.42 * support - 0.90) + Math.min(105, slope * 13) * knob);
+                }
+                if (band < 6) height += active * fade * span * slope * 0.155 * (crest - 0.48 * crest * crest);
+                if (reliefBudget > 0) {
+                    // A convex spur tip, a straight scree flank and a narrow
+                    // V-cut. Persist the restriction at the channel bottom
+                    // through all smaller bands, not just the following one.
+                    // A faulted shoulder pinches the smaller crests to an
+                    // arête. Rotate the cut with the upstream flank instead
+                    // of lifting a second independent set of hills.
+                    const edge = band < 3 ? 0 : fracture * Math.max(0, 0.85 - Math.abs(flank));
+                    let profile = crest * (0.75 + 0.39 * crest * crest + 0.74 * edge);
+                    if (band >= 1 && band <= 5) {
+                        // Recess a V-shaped trough. Pinch the rim into a scarp
+                        // on the exposed side of the parent buttress. These
+                        // contacts run along the rib, not along elevation lines.
+                        const cut = reliefFade((-crest - 0.06) / 0.55) *
+                            Math.max(0, 0.94 - Math.abs(flank));
+                        const lip = 0.19 + 0.28 * parentCrest - 0.32 * fracture;
+                        const scarp = reliefFade((crest - lip + 0.19) / 0.38) -
+                            reliefFade((crest - lip + 0.82) / 1.64);
+                        const face = reliefFade(0.36 + 0.88 * parentFlank * flank + 0.52 * fracture);
+                        profile += (0.87 * face * scarp - 0.43 * cut) * (0.34 + 0.83 * wallGradient);
+                        // Differential weathering of a jointed wall. Resistive
+                        // ledges break at the same dip as the parent scarp.
+                        if (band >= 3 && face > 0 && rockStrength > 0) {
+                            const joint = reliefFade((fracture - 0.18) / 0.53);
+                            profile += rockStrength * face * wallGradient *
+                                ((0.3 + joint) * scarp - 0.35 * joint * cut);
+                        }
+                    }
+                    const scale = band === 0 ? 0.8 : band === 1 ? 1.65 : band === 2 ? 1.36 : band < 6 ? 2.87 : 1.76;
+                    const wallScale = band < 3 ? 1 : 0.58 + 0.84 * wallGradient;
+                    const resolved = band < 4 ? fade : reliefFade((span / km - 3.7) / 1.8);
+                    divide += scale * span / divideKm * resolved * shoulder * profile * active * wallScale;
+                    // Only long waves tilt the beds. Their dip cannot change
+                    // when a finer grid resolves an additional side channel.
+                    if (band >= 1 && band <= 4) {
+                        dip += span * (8.7 * crest + 4.2 * flank);
+                        exposure += Math.abs(flank) * shoulder * active;
+                        fracture = 0.38 * fracture + 0.62 * reliefFade(0.52 + 0.95 * flank - 0.42 * crest);
+                    }
+                    if (band > 0) {
+                        shoulder *= 0.52 + 0.48 * reliefFade(1.32 + 1.70 * crest);
+                        wallGradient = 0.28 * wallGradient + 0.72 * Math.abs(flank);
+                    }
+                    parentFlank = flank;
+                    parentCrest = crest;
+                }
+                if (incision > 0 && band >= 1) {
+                    // Incise a concave profile with a broad shoulder and a
+                    // narrow floor. Limit short waves by a physical slope
+                    // budget; avoid amplifying the tallest existing cliffs.
+                    const trough = Math.max(0, 0.28 - crest);
+                    const section = 0.50 * crest - 0.64 * trough * trough;
+                    const rate = Math.min(33, slope) * (band === 1 ? 1.10 : band < 5 ? 1.49 : 0.78);
+                    height += incision * rate * span * section * wall * fade * active;
+                    if (band >= 3 && wallGradient > 0) {
+                        // The derivative of the inherited phase vanishes at a
+                        // trough and at a crest. Cut only the trough. Keep a
+                        // V-shaped core on exposed walls, and end it where it
+                        // joins a parent valley. No extra phase or noise taps.
+                        const notch = Math.max(0, 1 - 1.42 * Math.abs(flank));
+                        const floor = reliefFade((-crest - 0.12) / 0.51);
+                        const resolved = reliefFade((span / km - 4) / 5);
+                        // Feed paired tributaries into the same trough. Their
+                        // separation closes at the parent channel and their
+                        // banks inherit its orientation; no octave reseeding.
+                        const divideWidth = reliefFade((parentCrest + 0.58) / 0.94);
+                        const side = Math.abs(flank - 0.17 * parentFlank);
+                        const split = Math.max(0, 1 - Math.abs(side - 0.43 * divideWidth) * 4.1);
+                        const branch = split * split * (0.64 + 0.36 * parentFlank * flank);
+                        const bank = reliefFade((0.38 - side) / 0.38) * divideWidth;
+                        height += incision * rate * span * active * resolved * wall * wallGradient *
+                            floor * (0.30 * bank - 1.24 * branch) * (1 - tributary);
+                        height -= incision * rate * span * active * resolved * wall *
+                            wallGradient * floor * notch * (1.35 * notch + 0.62 * fracture);
+                    }
+                    wall = 0.20 + 0.80 * reliefFade(0.80 + 0.89 * crest);
+                }
+                const steerWall = band > 0 && band < 5 ? 0.44 * wallGradient * reliefFade(reliefBudget / 540) : 0;
+                const bend = (0.73 - 0.095 * rock * alpineDetail + 0.10 * front + steerWall) * slope * flank * active;
+                dx = dx * 0.91 + bend * nx;
+                dy = dy * 0.91 + bend * ny;
+                gain *= 1.035 - 0.18 * rock * alpineDetail + 0.07 * front;
+            }
+            if (km < 0.12 && exposure > 0) {
+                // Break the shelves where jointed ribs intersect the bed.
+                // Fracture and dip stop evolving at the same parent scale.
+                outcropRen.dip = dip + 39 * fracture;
+                outcropRen.exposure = mask * reliefFade((exposure - 0.28) / 1.45) *
+                    reliefFade(reliefBudget / 420) * (1 - tributary) * (1 - aggr) *
+                    (1 - reliefFade(trunk / 0.45)) * (1 - fan) * (1 - 0.82 * fracture);
+            }
+            // 依据已有汇水面积加深沟底，同时压低跨越沟底的支脊。保留主河床与湖岸收口。
+            const channel = reliefFade((sample.valleyOrder - 18) / 45) * reliefFade((cellKmRen / 16 / km - 0.85) / 1.6);
+            const ridges = height * (1 - 0.32 * channel) * (1 - rock * (0.12 * alpineDetail + 0.74 * reliefFade(1.75 * valley)));
+            const cut = channel * Math.min(2.1, cellKmRen / 9);
+            const spine = regional * range * Math.min(710, 28 * slope, 0.94 * rise) *
+                (1 - 0.8 * valley) * (1 - 0.42 * front);
+            return deposit + mask * ((ridges + spur + spine + divide * reliefBudget) * (1 - 0.72 * fan * (1 - reliefFade(2 * trunk))) -
+                slope * (cut + rock * (Math.min(3.9, cellKmRen / 4.4) * valley - cut)));
+        }
         function uplandHeight(gx: number, gy: number, km: number, e: number, floor: number, strength: number, rawBase?: number,
             prepared?: number, inputs?: Float64Array, index = 0): number {
             if (km >= 12 || e <= floor + 2 || faithful || surveyedRen || PRen.surveyedRelief) return e;
@@ -389,15 +760,28 @@
             d = (d * drainage + Math.max(0, drainage - 1) * 110 * reliefFade(1 - km / 12)) * bedrockMask;
             // L2 中观 FastScape 树枝状侵蚀 + L3 顺坡微冲沟（近景 km < 4.5 渐入）
             let mesoDelta = 0;
+            outcropRen.exposure = 0;
             if (serial > 0) {
                 const mt = G.MesoTerrain as {
                     sampleMeso?: (cache: unknown, gx: number, gy: number, out: typeof mesoSampleRen, heightOnly?: boolean) => typeof mesoSampleRen;
                 } | undefined;
                 if (mc && mt?.sampleMeso) {
                     const wave = Math.min(2.5, cellKmRen / 16);
-                    mt.sampleMeso(mc, gx, gy, mesoSampleRen, km >= wave / 3);
+                    const branching = naturalRelief && km > 0;
+                    const mountain = branching ? reliefFade((e - 1200) / 1050) * reliefFade((3.5 - km) / 2.3) : 0;
+                    const flowKm = mountain > 0 ? 3.5 : branching ? cellKmRen / (16 * 0.85) : wave / 3;
+                    mt.sampleMeso(mc, gx, gy, mesoSampleRen, km >= flowKm);
                     const mesoFade = serial;
                     mesoDelta = mesoSampleRen.deltaH * mesoFade;
+                    if (branching) {
+                        // 高山已经有较强的构造脊和侵蚀高差，减弱细分以保留雪坡的受光方向。
+                        const alpine = 1 - 0.5 * reliefFade((e - 3400) / 1600);
+                        // Retain the outlet deposits as fine erosion replaces the coarse noise.
+                        const fan = gp ? fanSampleRen.fanMask : 0;
+                        const fill = fanDelta * (1 - reliefFade(2 * mesoSampleRen.valleyProfile));
+                        mesoDelta += mesoFade * alpine * branchHeightRen(gx, gy, km, aggr, drainage,
+                            mesoSampleRen, mountain, e, x, y, strikeC2, strikeS2, fan, fill);
+                    }
                     // Band-limit fine relief below the erosion grid: fold-free warp on octave 1
                     // with C1 4-direction downslope elongation, and decoupled isotropic fine octaves.
                     if (km < wave / 3) {
@@ -467,6 +851,15 @@
             }
             const headroom = e - floor;
             let delta = (ridgeOffset(gx, gy, km, e, rawBase, prepared) * bedrockMask + (d * scale + fanDelta) * (1 - serial) + mesoDelta + duneDelta) * strength * reliefFade(headroom / 130);
+            if (outcropRen.exposure > 0) {
+                // The three displacements share the same folded datum and
+                // sum to less than unit weight: no vertical order reversal.
+                const z = e + delta + outcropRen.dip;
+                let step = 0.18 * reliefFade((0.12 - km) / 0.09) * bedStepRen(z, 68);
+                if (km < 0.031) step += 0.15 * reliefFade((0.031 - km) / 0.024) * bedStepRen(z, 19);
+                if (km < 0.008) step += 0.14 * reliefFade((0.008 - km) / 0.006) * bedStepRen(z, 4.6);
+                delta += step * outcropRen.exposure * Math.min(1, strength) * reliefFade(headroom / 130);
+            }
             if (delta > 0) {
                 const capBlend = reliefFade((e - 4600) / 1200);
                 if (capBlend > 0) {
@@ -489,7 +882,7 @@
         // 分类数据的颜色：四邻格按双线性权重混合 → 自然渐变（不出现方块）
         const SNOW_AMT = [0, 0.34, 0.86, 0.22, 0.8];
         const civCol = (topic: string, vi: number, out: number[]) => {
-            let id = -1, arr: any = null;
+            let id = -1, arr: ArrayLike<number> = [];
             if (topic === 'country' || topic === 'govern' || topic === 'heritage' || topic === 'poi') {
                 id = Cv.country[vi];
                 arr = pal.country;
@@ -565,7 +958,7 @@
             v[i] = k.liege;
             any = true;
         } }); return any ? v : null; })();
-        const fullCol = (topic: string, f: number, out: any) => {
+        const fullCol = (topic: string, f: number, out: number[]) => {
             const y = (f / WRen) | 0, x = f - y * WRen, vi = Math.min(vH - 1, y >> 1) * vW + Math.min(vW - 1, x >> 1);
             // 标签取政区标签场（与显示用湖岸一致）：显示为陆地的湖岸格也有国家，显示为湖面的格不画国界
             const m = POL ? POL.MF[f] : null, k = m === null ? Cv.countryF[f] : m >= 2000000 ? m - 2000000 : m >= 1000000 ? provCountry[m - 1000000] : m < -1 ? -2 : m;
@@ -615,8 +1008,8 @@
         // 软层在半分辨率网格上：松散国家的格记“预乘透明度的颜色”，无主陆地记透明（参与平均、使边缘淡出），疆界清晰的国家与水面不参与；
         // 两遍方框模糊后逐像素双线性取样，叠在部族底色上
         const GRADK = Cv.countries.map((k: { gradKm: number }) => k.gradKm > 0 ? k.gradKm : 0), anyGrad = GRADK.some((v: number) => v > 0);
-        let SOFT: any = null;
-        function softLayer() {
+        let SOFT: Float32Array[] | null = null;
+        function softLayer(): Float32Array[] | null {
             if (SOFT || !anyGrad)
                 return SOFT;
             const N0 = vW * vH, Rk = (Cv.hist && Cv.hist.R) || world.cfg.radius || 6371;
@@ -673,7 +1066,8 @@
         }
         // 软层取样：返回透明度（0 表示不覆盖），颜色写入 softC
         const softC = [0, 0, 0];
-        function softAt(gx: number, rp: any) {
+        function softAt(gx: number, rp: ReturnType<typeof sampleRow>): number {
+            if (!SOFT) return 0;
             const L = SOFT, cov = bilinR(L[4], gx, rp, vW);
             if (!(cov > 1e-4))
                 return 0;
@@ -686,7 +1080,7 @@
             return Math.min(1, a / cov);
         }
         // 文明 / 语言影响：核心浓、边缘淡，交界处两侧颜色相互渗透（与实际治理同样的渐变表达）
-        function gradient(name: string, arr: any, gw: number, gh: number) {
+        function gradient(name: string, arr: Uint8Array, gw: number, gh: number): void {
             const id = name === 'culture' ? Cv.culture : Cv.language, N0 = gw * gh;
             // 到异族（或无主地）边界的距离 → 影响强度
             const dd = new Float32Array(N0).fill(1e9), qq = new Int32Array(N0);
@@ -719,7 +1113,7 @@
                 A[i * 3 + 2] *= Wt[i];
             }
             const R = 5;
-            const pass = (S: any, ch: number, horiz: boolean) => {
+            const pass = (S: Float32Array, ch: number, horiz: boolean): Float32Array<ArrayBuffer> => {
                 const O = new Float32Array(S.length);
                 if (horiz)
                     for (let y = 0; y < gh; y++) {
@@ -764,15 +1158,36 @@
             }
         }
         // 预计算每格颜色表（RGB），渲染时只做无闭包的双线性混合
-        const tables = new Map();
+        interface RenderColorTable {
+            arr: Uint8Array;
+            gw: number;
+            gh: number;
+            lab?: ArrayLike<number>;
+            map?: (m: number) => number;
+            bytes: number;
+        }
+        const tables = new Map<string, RenderColorTable>();
+        let tableBytesRen = 0, tableBudgetRen = Infinity;
+        function trimTablesRen(): void {
+            for (const [name, table] of tables) {
+                // 综合专题可同时读取两张表。保留最近两张，避免大世界每个条带都重建整张表。
+                if (tableBytesRen <= tableBudgetRen || tables.size <= 2) break;
+                tables.delete(name);
+                tableBytesRen -= table.bytes;
+            }
+        }
         function table(name: string) {
-            if (tables.has(name))
-                return tables.get(name);
-            let gw: number, gh: number, fn: any;
+            const hit = tables.get(name);
+            if (hit) {
+                tables.delete(name);
+                tables.set(name, hit);
+                return hit;
+            }
+            let gw: number, gh: number, fn: (i: number, o: number[]) => void;
             if (name === 'compoBio') {
                 gw = WRen;
                 gh = HRen;
-                fn = (i: number, o: any) => { const k = ClRen.biome[i], c = k === 255 || !CBIO[k] ? CPAPER : CBIO[k]; o[0] = c[0]; o[1] = c[1]; o[2] = c[2]; };
+                fn = (i, o) => { const k = ClRen.biome[i], c = k === 255 || !CBIO[k] ? CPAPER : CBIO[k]; o[0] = c[0]; o[1] = c[1]; o[2] = c[2]; };
             }
             else if (name === 'plates') {
                 gw = cWRen;
@@ -787,18 +1202,18 @@
             else if (name === 'dejureRoot' && Cv.dejureRootF) {
                 gw = WRen;
                 gh = HRen;
-                fn = (f: number, o: any) => dejureCol(f, o, Cv.dejureRootF);
+                fn = (f, o) => dejureCol(f, o, Cv.dejureRootF);
             }
             else if (FULL[name] && Cv.countryF) {
                 gw = WRen;
                 gh = HRen;
                 political();
-                fn = (f: number, o: any) => fullCol(name, f, o);
+                fn = (f, o) => fullCol(name, f, o);
             }
             else {
                 gw = vW;
                 gh = vH;
-                fn = (i: number, o: any) => civCol(name, i, o);
+                fn = (i, o) => civCol(name, i, o);
             }
             const arr = new Uint8Array(gw * gh * 3);
             for (let i = 0; i < gw * gh; i++) {
@@ -817,7 +1232,7 @@
                         A[i * 3 + 2] = arr[i * 3 + 2];
                     }
                 const R = 2, T = new Float32Array(N0 * 3), T1 = new Float32Array(N0);
-                const pass = (S3: any, S1: any) => {
+                const pass = (S3: Float32Array, S1: Float32Array) => {
                     for (let y = 0; y < gh; y++)
                         for (let x = 0; x < gw; x++) {
                             let r = 0, g2 = 0, b2 = 0, w2 = 0;
@@ -860,7 +1275,7 @@
                         arr[i * 3 + 2] = A[i * 3 + 2] / Wt[i];
                     }
             }
-            const t: any = { arr, gw, gh };
+            const t: RenderColorTable = { arr, gw, gh, bytes: arr.byteLength };
             if (name === 'dejure' && Cv.dejureF && gw === WRen)
                 t.lab = Cv.dejureF; // 法理：按头衔取清晰边缘
             else if (name === 'dejureRoot' && Cv.dejureRootF && gw === WRen)
@@ -868,9 +1283,12 @@
             else if (FULL[name] && Cv.countryF && gw === WRen) { // 标签：省份图按省，其余按国；无国家的陆地区分名义宣称与荒野
                 const M = political().MF, toLab = name === 'province' ? ((m: number) => m) : topicOf;
                 t.lab = name === 'province' ? M : Int32Array.from(M, topicOf);
+                if (name !== 'province') t.bytes += M.length * Int32Array.BYTES_PER_ELEMENT;
                 t.map = toLab;
             }
             tables.set(name, t);
+            tableBytesRen += t.bytes;
+            trimTablesRen();
             return t;
         }
         // 政区标签（全分辨率）：1000000+省 / 2000000+无省的国家 / -1 名义宣称的无主地 / -3 荒野 / -4 冰盖 / -2 水
@@ -1015,7 +1433,8 @@
                 return wa * a[px] + wb * b[px] + wc * c[px] + wd * d[px];
             };
         }
-        function bl3(t: { gw: number; gh: number; arr: ArrayLike<number> }, gx: number, gy: number) {
+        function bl3(t: { gw: number; gh: number; arr: ArrayLike<number> } | null, gx: number, gy: number) {
+            if (!t) throw Error('缺少当前专题的颜色表');
             const gw = t.gw, gh = t.gh, A = t.arr;
             const fx = gx / WRen * gw - 0.5, fy = Math.min(gh - 1.001, Math.max(0, gy / HRen * gh - 0.5));
             const x0 = Math.floor(fx), y0 = fy | 0, tx = fx - x0, ty = fy - y0;
@@ -1032,7 +1451,11 @@
         const cIds = new Int32Array(16), cWt = new Float64Array(16), wx4 = new Float64Array(4), wy4 = new Float64Array(4);
         const bspW = (t: number, o4: { [index: number]: number }) => { const u = 1 - t; o4[0] = u * u * u / 6; o4[1] = (3 * t * t * t - 6 * t * t + 4) / 6; o4[2] = (-3 * t * t * t + 3 * t * t + 3 * t + 1) / 6; o4[3] = t * t * t / 6; };
         let crispLab = -9; // 最近一次 crisp() 取到的标签（松散国家的软层要知道这一像素归谁）
-        function crispRen(t: any, gx: number, gy: number) {
+        function crispRen(t: RenderColorTable | null, gx: number, gy: number): number[] {
+            if (!t?.lab) {
+                crispLab = -9;
+                return bl3(t, gx, gy);
+            }
             if (surveyedRen) {
                 const at = Math.floor(gy) * WRen + ((Math.floor(gx) % WRen + WRen) % WRen);
                 if (elevRen[at] <= 0 || HyRen.lake[at]) {
@@ -1057,7 +1480,7 @@
             for (let n = 1; uni && n < 16; n++)
                 if (L[cIds[n]] !== l0)
                     uni = false;
-            let best: any, bw: any;
+            let best: number, bw: number;
             if (uni) {
                 best = l0;
                 bw = 1;
@@ -1128,7 +1551,7 @@
             return acc;
         }
         // 在 (gx, gy) 处对“格 → 颜色”函数做双线性混合；gw/gh 为该数据网格尺寸
-        function blend(gx: number, gy: number, gw: number, gh: number, colorAt: any) {
+        function blend(gx: number, gy: number, gw: number, gh: number, colorAt: (index: number, color: number[]) => void): number[] {
             const fx = gx / WRen * gw - 0.5, fy = Math.min(gh - 1.001, Math.max(0, gy / HRen * gh - 0.5));
             const x0 = Math.floor(fx), y0 = fy | 0, tx = fx - x0, ty = fy - y0;
             const xa = ((x0 % gw) + gw) % gw, xb = (xa + 1) % gw, ya = y0, yb = Math.min(gh - 1, y0 + 1);

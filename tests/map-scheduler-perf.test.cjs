@@ -203,7 +203,7 @@ test('TileStore batches debounced writes into one readwrite tx, serves pending r
 
 function loadMapWorker(overrides = {}) {
     const raw = fs.readFileSync(path.join(__dirname, '../site/engine/core/worker.js'), 'utf8');
-    const patched = raw.replace(/\}\)\(\);\s*$/, 'GWor.__testMap = { STRIP_JOBS, runStrips, scheduleStrips, handle, populationDensityScale }; })();');
+    const patched = raw.replace(/\}\)\(\);\s*$/, 'GWor.__testMap = { STRIP_JOBS, runStrips, scheduleStrips, handle, populationDensityScale, mesoQueueWor }; })();');
     const scheduled = [];
     const G = {
         Creation: { natureConfigKey() {} },
@@ -235,6 +235,33 @@ function loadMapWorker(overrides = {}) {
 
     return { ...G.__testMap, scheduled };
 }
+
+test('worker clamps queued overview budgets and pauses speculative helpers until memory recovers', () => {
+    const stopped = [];
+    const { STRIP_JOBS, handle, mesoQueueWor } = loadMapWorker({
+        MesoTerrain: { stopParallel: () => stopped.push('meso') },
+        Noise: { stopCoastTiles: () => stopped.push('coast') }
+    });
+    const req = { overview: true, terrainBudget: 40 * 1024 * 1024 };
+    const replies = [];
+    const work = {};
+    STRIP_JOBS.set(1, { work, req: { nativeBands: true, topic: 'terrain', w: 256, h: 256, s: 0.25 } });
+    STRIP_JOBS.set(7, { req });
+    assert.equal(mesoQueueWor(work).length, 1);
+    const send = limitBytes => handle({ type: 'mapCacheBudget', limitBytes, id: 12 }, reply => replies.push(reply));
+    send(-1);
+    assert.equal(replies.at(-1).type, 'error');
+    assert.equal(req.terrainBudget, 40 * 1024 * 1024);
+    send(128 * 1024 * 1024);
+    assert.equal(replies.at(-1).type, 'mapCacheBudget');
+    assert.equal(replies.at(-1).id, 12);
+    assert.equal(STRIP_JOBS.get(7).req, req);
+    assert.equal(req.terrainBudget, Math.floor((128 * 1024 * 1024) / 12));
+    assert.deepEqual(stopped, ['meso', 'coast']);
+    assert.equal(mesoQueueWor(work).length, 0);
+    send(2048 * 1024 * 1024);
+    assert.equal(mesoQueueWor(work).length, 1);
+});
 
 test('map generation accepts explicit row areas for worlds without surface population or history', () => {
     const { populationDensityScale } = loadMapWorker();

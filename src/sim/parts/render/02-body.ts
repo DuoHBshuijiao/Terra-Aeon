@@ -1,4 +1,4 @@
-    function lakeDepth(L: ArrayLike<number>, SZ: any, W: number, H: number, drawn?: any) {
+    function lakeDepth(L: ArrayLike<number>, SZ: ArrayLike<number> | null | undefined, W: number, H: number, drawn?: ArrayLike<number>) {
         const N = W * H, D = new Float32Array(N), INF = 1e9;
         for (let i = 0; i < N; i++)
             D[i] = L[i] ? INF : 0;
@@ -309,7 +309,8 @@
     }
     // 河谷只调整陆地高程。港城和航线在 projectSites 中贴合真实岸线，显示层不再挖湾。
     type ValleyDataRen = { cnt: Int32Array; ids: Int32Array; Sf: Float64Array };
-    function valleyKit({ W, H }: { W: number; H: number }, marine: any, baseAt: (x: number, y: number) => number, terrainChannels: any, initial?: ValleyDataRen | null) {
+    function valleyKit({ W, H }: { W: number; H: number }, marine: any, baseAt: (x: number, y: number) => number, terrainChannels: { rivers?: { pts: ArrayLike<number>; offs: ArrayLike<number> }; qth?: number } | null,
+        initial?: ValleyDataRen | null, bankNoise?: (x: number, y: number) => number) {
         const N = W * H;
         const wrapX = (x: number) => ((x % W) + W) % W;
         let kit: ValleyDataRen | null | undefined = initial; // 首次放大出图时才建（约百万次地表采样），之后整张世界复用
@@ -337,7 +338,7 @@
             apply(gx: number, gy: number, elevation: number): number { return kit ? applyKit(kit, gx, gy, elevation) : elevation; }
         };
         function buildKit() {
-        const R = terrainChannels.rivers, qth = terrainChannels.qth || 1;
+        const R = terrainChannels?.rivers, qth = terrainChannels?.qth || 1;
         const seaV = (x: number, y: number) => G.Noise.coastSurface(marine, W, H, x, y, true);
         const S: number[] = []; // 河谷段：x0 y0 x1 y1 f0 f1 r0 r1 b0 b1 k0 k1（f 谷底高程，r 谷壁影响半径，b 谷底半宽，单位：格；k 下切强度）
         if (R && R.pts && R.offs) {
@@ -365,6 +366,14 @@
                     z[k] = baseAt(wrapX(x), ys[k]); // 与地图同一张地表（三次插值 + 海岸、湖岸收口，不含细节起伏）
                     const lq = Math.log10(Math.max(1, pts[(a + k) * 7 + 2] / qth));
                     rw[k] = Math.max(0.3, Math.min(1.3, 0.32 + 0.24 * lq));
+                    // Vary the valley shoulders at reach scale. Sample only at shared
+                    // vertices, so the meso worker and the point sampler use the same widths.
+                    if (bankNoise && z[k] > 400) {
+                        const u = wrapX(x), v = ys[k];
+                        const fade = Math.min(1, (z[k] - 400) / 750, u / 2, (W - u) / 2);
+                        rw[k] *= 1 + fade * (0.39 * bankNoise(u * 0.53, v * 0.53) +
+                            0.15 * bankNoise(u * 1.16, v * 1.16));
+                    }
                     bw[k] = Math.min(0.14, 0.04 + 0.03 * lq);
                 }
                 for (let k = n - 2; k >= 0; k--)

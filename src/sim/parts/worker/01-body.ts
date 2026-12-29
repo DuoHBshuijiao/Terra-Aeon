@@ -28,8 +28,34 @@
         };
     }
     const GWor = self as typeof self & WorkerScriptScope;
+    interface GlobeMesoMetricsWor {
+        cx: number;
+        cy: number;
+        cellMeters: number;
+        meanders?: {
+            bends: number; cutoffs: number;
+            bend?: { gx: number; gy: number };
+            oxbow?: { gx: number; gy: number };
+        };
+        sediment: {
+            erodedM3: number; depositedM3: number; importedM3: number; exportedM3: number;
+            outletM3: number; suspendedM3: number; diffusionRoundoffM3: number;
+            incomingM3s: number; outgoingM3s: number;
+        } | undefined;
+    }
+    interface GlobeGridSliceWor {
+        deadline: number;
+        channelScale: number;
+        meso?: GlobeMesoMetricsWor;
+        row?: number;
+        elevation?: Float32Array;
+        water?: Uint8Array;
+    }
     interface WorkerMapRenderer {
+        sampleGlobeGrid?(x0: number, y0: number, step: number, width: number, rows: number, km: number,
+            stepX: number, slice: GlobeGridSliceWor): { elevation: Float32Array; water: Uint8Array; channels?: Uint8Array } | null;
         pal: Record<string, ArrayLike<number>>;
+        setCacheBudget?(limitBytes: number): void;
         political?(): {
             C: { A: ArrayLike<number>; B: ArrayLike<number>; off: ArrayLike<number>; pts: Float32Array };
             topicOf(member: number): number;

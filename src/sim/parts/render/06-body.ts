@@ -46,13 +46,13 @@ declare const renderBody: any;
         };
         function samplePopulation(gx: number, row: any, out: any) {
             popPrep();
-            const occupation = bilinR(POP_OCC, gx, row, vW);
-            out[0] = occupation > 0 ? bilinR(POP_DEN, gx, row, vW) / occupation : 0;
+            const occupation = bilinR(POP_OCC!, gx, row, vW);
+            out[0] = occupation > 0 ? bilinR(POP_DEN!, gx, row, vW) / occupation : 0;
             out[1] = occupation;
             return out;
         }
         const rowP = (gy: number, gw: number, gh: number) => sampleRow(gy, HRen, gw, gh);
-        const bilinR = (A: any, gx: number, rp: any, gw: number) => sampleGrid(A, gx, WRen, rp, gw);
+        const bilinR = (A: ArrayLike<number>, gx: number, rp: ReturnType<typeof sampleRow>, gw: number): number => sampleGrid(A, gx, WRen, rp, gw);
         const plateAt = (i: number, o: any) => { const k = PRen.plate[i]; if (k < 0 || !PRen.plates.length) {
             o[0] = 216;
             o[1] = 221;
@@ -89,7 +89,7 @@ declare const renderBody: any;
             }
             return (FORF = B);
         };
-        const lakeMasks: any = {};
+        const lakeMasks: Record<number, Float32Array> = {};
         // 海色用平滑后的水深：陆架浅色带渐变展开，不再沿格子走出锯齿
         const depthSoftRen = (() => {
             const depth = seaDepthSampler((x, y) => elevRen[y * WRen + x], WRen, HRen), field = new Float32Array(WRen * HRen);
@@ -226,7 +226,7 @@ declare const renderBody: any;
         }
         // 1.4.6 显示湖岸：相对湖面高度场（与海岸同一套连续地表），湖岸 = 湖面高度的等高线
         const terrainChannels = faithful ? null : G.Hydro.riverTerrain(HyRen);
-        const valleys = faithful ? null : valleyKit(PRen, marineElev, (gx, gy) => baseElevAt(gx, gy), terrainChannels);
+        const valleys = faithful ? null : valleyKit(PRen, marineElev, (gx, gy) => baseElevAt(gx, gy), terrainChannels, undefined, naturalRelief ? j2 : undefined);
         const LREL = HyRen.lakeRel || null, LLV = HyRen.lakeLv || null, LNR = HyRen.lakeNear || null, lakeRels: Record<number, Float32Array> = {};
         G.Noise.setLakeNear(LREL, LNR);
         // 填平洼地遮罩：推演填平的成块平地（海边 0–2.5 m 的洼地、湖边填到湖面或溢口高度的平台）及其外一圈。
@@ -397,9 +397,9 @@ declare const renderBody: any;
         const LAKE_BAND = 8;
         function lakeLiftW(e: number, Lp: number) { const u = (e - (Lp - LAKE_BAND)) / (LAKE_BAND - 0.5); return u <= 0 ? 0 : u >= 1 ? 1 : u * u * (3 - 2 * u); }
         // 湖港附近沿用城图的连续湖面。按格索引，只在港区采样，远岸保留世界地形的细节。
-        const lakePorts = new Map();
+        const lakePorts = new Map<number, { x: number; y: number; cellX: number }[]>();
         const cellY = Math.PI * world.cfg.radius / HRen;
-        function setLakePorts(cities: any) {
+        function setLakePorts(cities: Iterable<{ type?: string; pop: number; x: number; y: number }>): void {
             lakePorts.clear();
             for (const c of cities) {
                 if (c.type !== 'lake-port' || !(c.pop > 0)) continue;
@@ -408,8 +408,9 @@ declare const renderBody: any;
                 for(let j=Math.floor(c.y-30/cellY); j<=c.y+30/cellY; j++)
                     for(let i=Math.floor(c.x-30/cellX); i<=c.x+30/cellX; i++) {
                         const k=j*WRen+(i%WRen+WRen)%WRen;
-                        if(!lakePorts.has(k)) lakePorts.set(k,[]);
-                        lakePorts.get(k).push(port);
+                        const entries = lakePorts.get(k);
+                        if (entries) entries.push(port);
+                        else lakePorts.set(k, [port]);
                     }
             }
         }
@@ -422,8 +423,35 @@ declare const renderBody: any;
                 distance2=Math.min(distance2,((dx-Math.round(dx/WRen)*WRen)*p.cellX)**2+((gy-p.y)*cellY)**2);
             }
             if(distance2>=900)return level;
-            const bank=(.45-G.Noise.surface(LAKE_VIEW,WRen,HRen,gx,gy))*200;
-            const t=Math.max(0,(Math.sqrt(distance2)-12)/18);
+            // The smooth port mask can have kilometres of identical columns.
+            // Warp its coordinates only in the bank band, anchored to the same
+            // world-space shoreline at every tile resolution. This cannot
+            // create a shoreline inside a uniform lake or move a port centre.
+            const distance = Math.sqrt(distance2);
+            let mask = G.Noise.surface(LAKE_VIEW, WRen, HRen, gx, gy);
+            const strength = reliefFade((distance - 0.14) / 0.38) *
+                (1 - reliefFade((Math.abs(mask - 0.45) - 0.018) / 0.025));
+            if (strength > 0) {
+                const lng = 2 * Math.PI * (gx / WRen - Math.floor(gx / WRen));
+                const lat = Math.PI * (gy / HRen - 0.5);
+                const ring = world.cfg.radius * Math.cos(lat);
+                const y = world.cfg.radius * Math.sin(lat);
+                const u = ring * Math.cos(lng) + 0.57 * y;
+                const v = ring * Math.sin(lng) - 0.81 * y;
+                const scaleX = Math.max(0.05 * cellY, 2 * Math.PI * ring / WRen);
+                const reach = strength * Math.min(1, cellY / 8);
+                // A run of identical display cells at 0.45 can span many kilometres.
+                // Bend the contour in metre space outside the harbour. The two
+                // frequencies displace the existing mask, never the water level.
+                const bend = reliefFade((distance - 0.7) / 2.2) * Math.min(1, scaleX / 6);
+                const dx = 0.108 * n2Ren(u * 0.62, v * 0.62) + 0.021 * j2(u * 3.8, v * 3.8) +
+                    bend * (0.71 * n2Ren(u * 0.17, v * 0.17) + 0.17 * j2(u * 0.39, v * 0.39));
+                const dy = 0.108 * j2(u * 0.62, v * 0.62) + 0.021 * n2Ren(u * 3.8, v * 3.8) +
+                    bend * (0.71 * j2(u * 0.17, v * 0.17) + 0.17 * n2Ren(u * 0.39, v * 0.39));
+                mask = G.Noise.surface(LAKE_VIEW, WRen, HRen, gx + dx * reach / scaleX, gy + dy * reach / cellY);
+            }
+            const bank = (0.45 - mask) * 200;
+            const t=Math.max(0,(distance-12)/18);
             return bank+(level-bank)*t*t*(3-2*t);
         }
         function baseElevAt(gx: number, gy: number) {

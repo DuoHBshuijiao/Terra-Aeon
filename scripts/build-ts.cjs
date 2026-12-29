@@ -343,6 +343,7 @@ const entries = [
   ["src/sim/parts/render/03-body.ts", "site/engine/core/parts/render/03-body.js"],
   ["src/sim/parts/render/05-body.ts", "site/engine/core/parts/render/05-body.js"],
   ["src/sim/parts/render/06-body.ts", "site/engine/core/parts/render/06-body.js"],
+  ["src/sim/parts/render/07-body.ts", "site/engine/core/parts/render/07-body.js"],
   ["src/sim/parts/render/08-body.ts", "site/engine/core/parts/render/08-body.js"],
   ["src/sim/parts/render/09-body.ts", "site/engine/core/parts/render/09-body.js"],
   ["src/sim/parts/render/12-body.ts", "site/engine/core/parts/render/12-body.js"],

@@ -76,6 +76,20 @@ function makeWorld(W, H, radius) {
     };
 }
 
+test('changing the renderer budget keeps terrain and lighting deterministic', () => {
+    const G = loadContext();
+    const world = makeWorld(64, 32, 6371);
+    const original = world.P.elev.slice();
+    const renderer = G.Render.create(world);
+    const req = { x0: 28, y0: 15, s: 0.25, w: 48, h: 24, topic: 'terrain', aux: { coast: false, snow: true } };
+    const pixels = renderer.render(req);
+    for (const budget of [128, 256, 512, 2048, 4096]) {
+        renderer.setCacheBudget(budget * 1024 * 1024);
+        assert.deepEqual(renderer.render(req), pixels);
+        assert.deepEqual(world.P.elev, original);
+    }
+});
+
 function pxRgb(rgba, w, x, y) {
     const i = (y * w + x) * 4;
     return [rgba[i], rgba[i + 1], rgba[i + 2]];

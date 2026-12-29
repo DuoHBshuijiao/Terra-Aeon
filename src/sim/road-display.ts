@@ -4,7 +4,8 @@
     const grades = ['trunk', 'regional', 'local'];
 
     // 在两个固定点之间去掉小弧，山口和岸边限制截弯的幅度。
-    function generalize(line: any, start: number, end: number, locks: any, land: any, height: any) {
+    function generalize(line: Float32Array, start: number, end: number, locks: Set<number> | null,
+        clear: (x: number, y: number, u: number, v: number) => boolean, height: (x: number, y: number) => number): Float32Array {
         const out = [line[start], line[start+1]];
         function append(a: number, b: number) {
             const x = line[a], y = line[a+1], u = line[b], v = line[b+1];
@@ -18,7 +19,7 @@
                 const error = Math.max(Math.hypot(px-cx, py-cy)/.053, Math.abs(height(px,py)-height(cx,cy))/32);
                 if (error > max) { cut = j; max = error; }
             }
-            if (cut >= 0 && (max > 1 || !land.segment(x,y,u,v,0))) {
+            if (cut >= 0 && (max > 1 || !clear(x,y,u,v))) {
                 append(a,cut);
                 append(cut,b);
             } else out.push(u,v);
@@ -30,6 +31,19 @@
     function roadDisplay({ P, Hy, Cv }: any) {
         const { W, H, elev } = P;
         const land = G.NavigationOverland.surface(P, Hy);
+        // Do not let zoom-level simplification shortcut a surveyed lakeside bend.
+        const lake = Hy.lakeView || Hy.lakeSoft;
+        function clear(x: number, y: number, u: number, v: number): boolean {
+            if (!land.segment(x, y, u, v, 0)) return false;
+            if (!lake) return true;
+            const dx = u - x - W * Math.round((u - x) / W), dy = v - y;
+            const steps = Math.ceil(Math.hypot(dx, dy) * 32);
+            for (let i = 0; i <= steps; i++) {
+                const t = i / (steps || 1);
+                if (G.Noise.surface(lake, W, H, x + dx * t, y + dy * t) >= .44) return false;
+            }
+            return true;
+        }
         const height = (x: number,y: number) => G.Noise.surfaceRaw(elev,W,H,x,y);
         const key = (x: number,y: number) => Math.round(y*1000)*W*1000 + (Math.round(x*1000) % (W*1000) + W*1000) % (W*1000);
         // 一条路也可能直接经过城址，没有另一条路在此起止。
@@ -64,7 +78,7 @@
             const source = Cv.roadSources?.[grade]?.[index]?.src;
             const authored = source === 'manual' || source === 'edited';
             const bridges = crossings.get(line) || [];
-            const locks = bridges.length ? new Set(bridges.flatMap((b: any) => [b[7]-2,b[7]])) : null;
+            const locks = bridges.length ? new Set<number>(bridges.flatMap((b: number[]) => [b[7]-2,b[7]])) : null;
             let a = nodes.get(key(line[0],line[1])), start = 0, length = 0;
             for (let j = 2; j < line.length; j += 2) {
                 length += Math.hypot(line[j]-line[j-2],line[j+1]-line[j-1]);
@@ -72,7 +86,7 @@
                 if (!b) continue;
                 // 首尾同点的完整环道不能简化成零长度线。
                 if (a !== b || authored || (j-start >= 6 && length > 0)) edges.push({a,b,rank,grade,length,authored,
-                    pts:authored || a === b ? line.subarray(start,j+2) : generalize(line,start,j,locks,land,height),
+                    pts:authored || a === b ? line.subarray(start,j+2) : generalize(line,start,j,locks,clear,height),
                     bridges:bridges.filter((br: any) => br[7]>start && br[7]<=j)});
                 start = j; a = b; length = 0;
             }

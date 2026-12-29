@@ -1,1 +1,1 @@
-        function renderBody(req, edit, surfaceWork) {
+            if (paused || req.field === 'height') return paused ? null : heightFieldRen();

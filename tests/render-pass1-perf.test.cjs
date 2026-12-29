@@ -722,8 +722,8 @@ test('Cross-topic SurfaceTile LRU cache skips Pass 1 and produces 0-diff pixels 
     }
 });
 
-test('upland relief, snow and hillshade match the original full-field sampler at multiple scales', () => {
-    const G = loadContext(['geomorph-fields.js']);
+function uplandDigest(renderSource) {
+    const G = loadContext(['geomorph-fields.js'], performance, renderSource);
     // Isolate shading from erosion while keeping the close-range lighting filters enabled.
     G.MesoTerrain = { createCache: () => ({}), sampleMeso: (_cache, _x, _y, out) => out };
     const world = makeRichWorld();
@@ -750,5 +750,162 @@ test('upland relief, snow and hillshade match the original full-field sampler at
         digest.update(renderer.render({ ...req, topic: 'stemp', season: 1 }));
         digest.update(renderer.render({ ...req, aux: { snow: false } }));
     }
-    assert.equal(digest.digest('hex'), '44c5992d04b9c28014dd8ada86440c604fca5058cc32ee97f035cf8d62d1099d');
+    return digest.digest('hex');
+}
+
+const withoutHills = source => source.replace('const regionalMix =', 'const regionalMix = false &&');
+const withoutRange = source => source
+    .replace('const regional = reliefFade', 'const regional = 0 * reliefFade')
+    .replace('const knob = reliefFade', 'const knob = 0 * reliefFade')
+    .replace('const fan = gp ?', 'const fan = false && gp ?')
+    .replace('const fill = fanDelta', 'const fill = 0 * fanDelta')
+    .replace('naturalRelief ? j2', 'false ? j2');
+const withoutMountainPass = source => withoutRange(source)
+    .replace('const mountain = branching', 'const mountain = false && branching')
+    .replace('const front =', 'const front = 0 *')
+    .replace('mountain = regionalMix', 'mountain = 0 * regionalMix');
+const withoutBranches = source => withoutMountainPass(source)
+    .replace('const branching =', 'const branching = false &&')
+    .replace('const weight = broadWeight -', 'const weight = broadWeight - 0 *');
+
+test('upland relief, snow and hillshade preserve the reference outside the regional pass', () => {
+    assert.equal(uplandDigest(source => withoutHills(withoutBranches(source))), '44c5992d04b9c28014dd8ada86440c604fca5058cc32ee97f035cf8d62d1099d');
+    assert.equal(uplandDigest(withoutBranches), 'ab0c1c439101bb35248cebf51029fcda65eccd341eaec4d16d49355075c90957');
+    assert.equal(uplandDigest(withoutMountainPass), '6b4ec7c1dbbd2bb0593eb25c435f7bdf7b717a2f5c17eb217d7eb8db3487ca4c');
+    assert.equal(uplandDigest(withoutRange), 'e8a800bffc30c6b71dee0f887596162a195c96a12ab03c210de8c38137f8d08b');
+    assert.equal(uplandDigest(), '4217080967f57af4bebe68a5936b3c5385d679de5cf1baf9bed75cc359d8b760');
+});
+
+test('outlet sediment survives the close-up transition, with an open bed and no lift outside the fan', () => {
+    const G = loadContext(['geomorph-fields.js']);
+    let channel = 0, fan = 0;
+    G.MesoTerrain = {
+        createCache: () => ({}),
+        sampleMeso: (_cache, _x, _y, out) => Object.assign(out, { valleyProfile: channel })
+    };
+    G.GeomorphFields.sampleFanDelta = (_pack, _x, _y, out) =>
+        Object.assign(out, { lift: 40 * fan, channelCut: 6 * fan, fanMask: fan });
+    const world = makeRichWorld();
+    world.cfg.radius = 300;
+    for (const key of ['lake', 'lakeSoft', 'lakeView', 'lakeSize', 'lakeLv']) world.Hy[key].fill(0);
+    world.Hy.lakeRel.fill(1000);
+    world.P.elev.fill(350);
+    const height = () => G.Render.create(world).render({
+        topic: 'terrain', field: 'height', x0: 24, y0: 14, s: 0.02, w: 2, h: 2, pad: 1
+    }).height[0];
+    const plain = height();
+    fan = 1;
+    assert.equal(height(), plain, 'a buried slope break must not raise the filled plain');
+    for (let i = 0; i < world.P.elev.length; i++)
+        world.P.elev[i] += 160 * Math.max(-1, Math.min(1, (i % world.P.W) - 24));
+    fan = 0;
+    const outlet = height();
+    fan = 1;
+    assert.ok(height() > outlet + 20, 'outlet sediment disappeared when the fine erosion grid took over');
+    channel = 1;
+    const bed = height();
+    fan = 0;
+    assert.ok(Math.abs(height() - bed) < 1, 'a fan must not fill its active channel');
+    channel = 0;
+    assert.equal(height(), outlet);
+});
+
+test('sub-ridges rotate with the slope, spare flat ground and incise converging flow', () => {
+    const W = 64;
+    const cellKm = 18;
+    const request = { topic: 'terrain', x0: 24, y0: 14, s: 1 / 32, w: 96, h: 96, pad: 2 };
+    const draw = (axis, flow, transform, base = 650, profile = 0) => {
+        const G = loadContext(['geomorph-fields.js'], performance, transform);
+        G.MesoTerrain = {
+            createCache: () => ({}),
+            sampleMeso: (_cache, _x, _y, out) => Object.assign(out, { valleyOrder: flow, valleyProfile: profile })
+        };
+        const world = makeRichWorld();
+        world.cfg.radius = (W * cellKm) / (2 * Math.PI);
+        for (const key of ['lake', 'lakeSoft', 'lakeView', 'lakeSize', 'lakeLv']) world.Hy[key].fill(0);
+        world.Hy.lakeRel.fill(1000);
+        const { elev } = world.P;
+        for (let i = 0; i < elev.length; i++) {
+            const offset = axis === 'x' ? i % W - 25 : axis === 'y' ? Math.floor(i / W) - 15 : 0;
+            elev[i] = base + 90 * Math.max(-5, Math.min(5, offset));
+        }
+        const renderer = G.Render.create(world);
+        const field = { ...request, field: 'height' };
+        const z = renderer.render(field).height;
+        const wrap = renderer.render({ ...field, x0: field.x0 - W }).height;
+        assert.deepEqual(z, wrap);
+        return { z, pixels: Buffer.from(renderer.render(request)) };
+    };
+    // A connected reach cuts through spurs even when local contributing area is low.
+    const alpine = draw('x', 0, undefined, 2800).z;
+    const reach = draw('x', 0, undefined, 2800, 1).z;
+    const previous = draw('x', 0, withoutMountainPass, 2800).z;
+    let cutSum = 0, shortRelief = 0, oldRelief = 0;
+    for (let i = request.w; i < alpine.length - request.w; i++) {
+        cutSum += alpine[i] - reach[i];
+        shortRelief += Math.abs(alpine[i - request.w] - 2 * alpine[i] + alpine[i + request.w]);
+        oldRelief += Math.abs(previous[i - request.w] - 2 * previous[i] + previous[i + request.w]);
+    }
+    assert.ok(cutSum / alpine.length > 1, 'connected reaches should survive local dips in stream order');
+    assert.ok(shortRelief < oldRelief, 'short spurs should recede on high slopes');
+    const plain = draw(null, 95);
+    const flatReference = draw(null, 95, withoutBranches);
+    assert.deepEqual(Buffer.from(plain.z.buffer), Buffer.from(flatReference.z.buffer));
+    assert.deepEqual(plain.pixels, flatReference.pixels);
+    for (const axis of ['x', 'y']) {
+        const original = draw(axis, 0, withoutBranches).z;
+        const ridge = draw(axis, 0).z;
+        const valley = draw(axis, 95).z;
+        const delta = ridge.map((v, i) => v - original[i]);
+        let dx = 0, dy = 0, cut = 0;
+        for (let i = request.w; i < delta.length; i++) {
+            if (i % request.w === 0) continue;
+            dx += Math.abs(delta[i] - delta[i - 1]);
+            dy += Math.abs(delta[i] - delta[i - request.w]);
+            cut += ridge[i] - valley[i];
+        }
+        assert.ok(axis === 'x' ? dy > dx * 1.15 : dx > dy * 1.15, axis + ' slope ' + dx + '/' + dy);
+        assert.ok(cut / delta.length > 1, 'greater catchment must deepen valleys');
+    }
+});
+
+test('regional terrain retains low contours, protects plains and does not leak into height or thematic tiles', () => {
+    // Keep the 4.5 km contour transition distinct from the s = 1/4 octave boundary.
+    const cellKm = (2 * Math.PI * 6371) / 2176;
+    const make = (flat, transform) => {
+        const G = loadContext(['geomorph-fields.js'], performance, transform);
+        G.MesoTerrain = { createCache: () => ({}), sampleMeso: (_cache, _x, _y, out) => out };
+        const world = makeRichWorld();
+        const { W, elev } = world.P;
+        world.cfg.radius = (W * cellKm) / (2 * Math.PI);
+        for (const key of ['lake', 'lakeSoft', 'lakeView', 'lakeSize', 'lakeLv']) world.Hy[key].fill(0);
+        world.Hy.lakeRel.fill(1000);
+        for (let i = 0; i < elev.length; i++) {
+            elev[i] = flat ? 200 : 238 + 70 * Math.sin((i % W) * 0.84) + 52 * Math.cos(Math.floor(i / W) * 0.95);
+        }
+        return G.Render.create(world);
+    };
+    const request = km => ({ x0: 22, y0: 13, w: 52, h: 32, pad: 1, s: km / cellKm, topic: 'terrain' });
+    const hills = make(false), original = make(false, withoutHills);
+    const plain = make(true), plainOriginal = make(true, withoutHills);
+    const difference = (a, b) => a.reduce((sum, n, i) => sum + Math.abs(n - b[i]), 0) / a.length;
+    for (const km of [4.886, 2.443, 1.222, 0.611, 0.305, 0.153]) {
+        const q = request(km);
+        const bare = { ...q, aux: { coast: false } };
+        const field = { ...q, field: 'height' };
+        const pixels = hills.render(q);
+        assert.ok(difference(pixels, hills.render(bare)) > 0.01, 'visible low contours at ' + km);
+        assert.ok(difference(hills.render(bare), original.render(bare)) > 0.2, 'hillshade at ' + km);
+        assert.deepEqual(Buffer.from(plain.render(bare)), Buffer.from(plainOriginal.render(bare)));
+        assert.deepEqual(Buffer.from(hills.render(field).height.buffer), Buffer.from(original.render(field).height.buffer));
+        const biome = { ...q, topic: 'biome' };
+        assert.deepEqual(Buffer.from(hills.render(biome)), Buffer.from(original.render(biome)));
+        const right = hills.render({ ...q, x0: q.x0 + 26 * q.s, w: 26 });
+        for (let row = 0; row < q.h; row++) {
+            const start = (row * q.w + 26) * 4;
+            assert.deepEqual(right.subarray(row * 104, row * 104 + 104), pixels.subarray(start, start + 104));
+        }
+    }
+    const across = difference(hills.render(request(4.500001)), hills.render(request(4.499999)));
+    assert.ok(across < 0.1, 'stable lowland contours across the meso threshold');
 });
