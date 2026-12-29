@@ -6,7 +6,7 @@ type CivicPlaceOpt = {
   minA?: number;
   inside?: boolean;
   sep?: number;
-  sepAll?: any;
+  sepAll?: number;
   jit?: number;
   text?: string;
   label?: boolean | string;
@@ -118,7 +118,8 @@ type CivicFrame = {
             if (lot.area < minA || lot.area > Math.max(maxA, minA * 1.5)) continue;
             const [x, y] = cen(lot);
             if (placed.some((q) => Math.hypot(q[0] - x, q[1] - y) < (opt.sep || 0))) continue;
-            if (opt.sepAll && out.some((o) => Math.hypot(o.x - x, o.y - y) < opt.sepAll)) continue;
+            const separation = opt.sepAll;
+            if (separation && out.some((o) => Math.hypot(o.x - x, o.y - y) < separation)) continue;
             const s0 = score(x, y, lot);
             if (!isFinite(s0)) continue;
             const s = s0 + R() * (opt.jit || 30);
@@ -186,6 +187,29 @@ type CivicFrame = {
       if (P2>=500) place("academy", 1, district, {...publicLot, text: "公立学校"});
       if (P2 >= 3500 || P2>=500 && (input.city.seat || input.city.capital))
         place("hospital", 1, (x, y) => district(x, y) + .24 * dMkt(x, y), {...publicLot, text: P2 < 10000 ? "公共诊所" : "市立医院"});
+    }
+    // 营地、山地和岛港的公共用地不由屋顶所属的三大类决定。
+    const venues: Record<string, [string,string,string]> = {
+      steppe: ["会盟厅","牧场仓库","商队驿站"],
+      archipelago: ["聚会议厅","船货仓库","水手会馆"],
+      cordillera: ["山地议事厅","公共粮仓","山道驿站"],
+      savanna: ["集会厅","谷物仓库","商队旅舍"],
+      local: ["议事厅","公共仓库","旅舍"]
+    };
+    const venue=venues[p.tradition];
+    if (venue && CP.kind!=="fort" && CP.kind!=="pass") {
+      const [hall,store,inn]=venue;
+      if (!modern && !CP.seat && P2>=900 && !blocks.some(b=>b.role==="townhall" || b.role==="yamen"))
+        place("townhall",1,dMkt,{minA:260,maxA:small?1300:5500,text:hall,publicService:true});
+      if (P2>=2000 || CP.portCity) place("warehouse",1,(x,y)=>CP.portCity?dWater(x,y):dMkt(x,y),
+        {minA:280,maxA:small?1100:4400,text:store});
+      if (!small) place("caravanserai",1,(x,y)=>walled?dGate(x,y):dMkt(x,y),{minA:700,text:inn,publicService:true});
+      if (!small && input.city.naming?.faith) {
+        const faith=input.city.naming.faith.lib;
+        const role=faith==="rel-crescent" ? "masjid" : faith==="rel-awakening" ? "buddhist" : "church";
+        place(role,1,dMkt,{minA:600,text:"礼拜所"});
+      }
+      return out.filter(o=>o.label).map(o=>({role:o.role,municipal:o.municipal,text:o.text || ROLE_LABEL[o.role],x:o.x,y:o.y,kind:"landmark"}));
     }
     if (small) {
       const central = (x: number, y: number, b: any) => dMkt(x, y) + b.area / 80;

@@ -30,7 +30,7 @@ interface FortifyMoat {
   var WALL_LABEL: Record<string, string> = { rect: "\u65B9\u57CE", follow: "\u987A\u5730\u5F62\u57CE\u5899", round: "\u5706\u57CE", bastion: "\u68F1\u5821", none: "\u4E0D\u7B51\u57CE" };
   function resolveCity(input: any, want: any, axes: any, p: any, site: any, R: () => number): any {
     const c = input.city, L = (!want.culture || want.culture === "auto") && c.lib && c.lib.plan || {}, notes: string[] = [];
-    const pick = (v: any, d: any) => v && v !== "auto" ? v : d;
+    const pick = (v: unknown, d: string): string => typeof v==="string" && v && v !== "auto" ? v : d;
     let hasSea = false;
     if (site.fine) {
       for (let k = 0; k < site.fine.kind.length; k += 97) if (site.fine.kind[k] === 1) {
@@ -46,7 +46,7 @@ interface FortifyMoat {
       else if (c.fort?.siteType === "route-gate" || c.fort?.siteType === "mountain-pass") kind = "pass";
       else if (c.type === "fort") kind = "fort";
       else if (axes.terrain === "pass" || c.type === "pass") kind = axes.terrain === "plain" || axes.terrain === "river" || axes.terrain === "estuary" ? "fort" : "pass";
-      else if (c.tier === "site") kind = "fort";
+      else if (c.tier === "site" && c.fort) kind = "fort";
       else if (/port/.test(c.type || "") && hasSea) kind = "port";
       else if (c.seat) kind = "seat";
       else kind = "town";
@@ -70,6 +70,13 @@ interface FortifyMoat {
     }
     const defPlan = cul === "east" ? "axial" : cul === "mideast" ? "maze" : kind === "capital" && R() < 0.4 ? "radial" : "organic";
     let plan2 = pick(want.plan, pick(L.plan, pick(p && p.preferredPlan, defPlan)));
+    // 普通民居沿山谷、岸线生长，不套用文化库给平原都城的中轴或方格。
+    const adapt = (!want.plan || want.plan==="auto") && !L.custom && !c.deep && !c.wonderCity;
+    if (adapt && !["capital","pass","fort"].includes(kind)) {
+      if (["mountain","valley"].includes(axes.terrain) ||
+          (["river","estuary"].includes(axes.terrain) && (plan2==="axial" || plan2==="grid"))) plan2="organic";
+      else if (p?.tradition==="steppe") plan2="radial";
+    }
     let defWall = plan2 === "axial" || plan2 === "grid" ? "rect" : plan2 === "radial" ? "round" : "follow";
     if (cul === "east" && defWall === "rect" && kind !== "capital" && kind !== "pass") {
       const t = axes.terrain, h = R();
@@ -77,6 +84,7 @@ interface FortifyMoat {
       defWall = h < pRect ? "rect" : h < pRect + pRound ? "round" : "follow";
     }
     let wall = pick(L.wall, defWall);
+    if (adapt && plan2==="organic" && wall==="rect") wall="follow";
     const medieval = c.era === "medieval";
     const wallFrom = medieval && !L.custom ? 1000 : +L.wallFrom > 0 ? +L.wallFrom : cul === "east" ? 1500 : cul === "west" ? 1200 : 2e3;
     const smallTown = kind === "town" && c.tier === "town";
@@ -207,7 +215,7 @@ interface FortifyMoat {
       notes.push("外沿以悬崖为界，传送阵连通城内外，不设城墙和护城河。");
     }
     // 特殊城镇可改变营地的街路布局，但游牧聚落仍保持开放。
-    if (regime === "nomad") wall = "none";
+    if (regime === "nomad" || (adapt && c.tier==="site" && kind==="town" && !c.formerCapital)) wall = "none";
     if(wall==="none")moat="none";
     const big = kind === "capital" ? [1.15, 1.4, 1.7][grade - 1] : kind === "seat" ? 1.1 : 1;
     const scale = Math.sqrt(Math.max(0,c.fort?.capacity ?? c.population));

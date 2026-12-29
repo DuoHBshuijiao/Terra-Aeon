@@ -550,6 +550,22 @@ interface LfLineBounds {
     }
     return { rec, order, count: o };
   }
+  function alignChannelToAtlas(channel: number[], world: ArrayLike<number>, weight: (x:number,y:number)=>number): void {
+    const points: number[]=[];
+    for(let i=0;i<world.length;i+=3) points.push(world[i],world[i+1]);
+    const line=new LfLine(points);
+    for(let i=0;i<channel.length;i+=2) {
+      const x=channel[i], y=channel[i+1];
+      const q=line.near(x,y,Infinity);
+      if(!q) continue;
+      const [u,v]=line.at(q.s);
+      // 以投影点和河曲中离边缘更近者为准，避免河曲横向偏移后在边缘折返。
+      const blend=Math.min(weight(x,y),weight(u,v));
+      if(blend===1) continue;
+      channel[i]=u+(x-u)*blend;
+      channel[i+1]=v+(y-v)*blend;
+    }
+  }
   function shapeLand(input: any, want: any): any {
     const now2 = () => typeof performance !== "undefined" ? performance.now() : 0;
     const T0 = now2();
@@ -587,6 +603,10 @@ interface LfLineBounds {
     if (wantT === "hill") sigma = Math.max(sigma, 160);
     if (wantT === "valley" || wantT === "mountain" || wantT === "pass") sigma = Math.max(sigma, 480);
     const special = input.city.wonderSite || input.city.workSite || input.city.naturalSite;
+    // 城镇内部保留局地起伏，图幅边缘回到世界采样的河轴及海湖分界。
+    const atlas = !special && !input.city.deep && !input.city.fort && !wantT && f.metresX>0 && f.metresY>0;
+    const edgeWeight = (x: number,y: number): number =>
+      lfStep(Math.max(cell*2,half*.12),Math.max(cell*4,half*.4),half-Math.max(Math.abs(x),Math.abs(y)));
     const passTown = wantT === "pass" && !input.city.fort && !special;
     // 手选山口的窗口已经带有原始山脊高差。避免再以整幅高差叠加一座雪山。
     if (passTown && !reg.sigma) sigma = Math.min(650, sigma);
@@ -659,7 +679,7 @@ interface LfLineBounds {
     const riverAnchors: number[][] = [];
     {
       const wetW = (x: number, y: number) => pbil(land0, x, y) <= 0;
-      const densify = (src: any): number[] => {
+      const densify = (src: ArrayLike<number>): number[] => {
         const m = src.length / 3, out2 = [];
         const g = (k: number, o: number) => src[Math.max(0, Math.min(m - 1, k)) * 3 + o];
         const cr = (a0: number, a1: number, a2: number, a3: number, t: number) => 0.5 * (2 * a1 + (-a0 + a2) * t + (2 * a0 - 5 * a1 + 4 * a2 - a3) * t * t + (-a0 + 3 * a1 - 3 * a2 + a3) * t * t * t);
@@ -727,6 +747,8 @@ interface LfLineBounds {
           pieces.push(r);
           continue;
         }
+        // 仅约束真正伸出窗口的河段，城内源头、人工渠和独立水系沿用各自的地形。
+        const anchored = atlas && r.pts.some((v:number,i:number)=>i%3!==2 && Math.abs(v)>=half);
         const D = densify(r.pts), m = D.length / 3, wet = new Uint8Array(m);
         for (let i2 = 0; i2 < m; i2++) wet[i2] = wetW(D[i2 * 3], D[i2 * 3 + 1]) ? 1 : 0;
         let i = 0;
@@ -738,7 +760,7 @@ interface LfLineBounds {
           const wq = D[Math.min(j, m - 1) * 3 + 2] || 20, ext = Math.round((wq * 2 + 60) / 30);
           const a = i > 0 ? Math.max(0, i - ext) : 0, b = j < m ? Math.min(m, j + ext) : m;
           const seg = D.slice(a * 3, b * 3);
-          if (seg.length >= 9 && (j - i) * 30 > 120) pieces.push({ pts: Float32Array.from(seg), mouth: j < m, mouthStart: i > 0, src: r });
+          if (seg.length >= 9 && (j - i) * 30 > 120) pieces.push({ pts: Float32Array.from(seg), mouth: j < m, mouthStart: i > 0, src: r, anchored });
           i = j;
         }
       }
@@ -925,6 +947,8 @@ interface LfLineBounds {
       const sinu = 1.03 + (1 - rough) * (0.1 + 0.4 * R()) * Math.min(1, Math.max(0, (fBase - w) / (w * 5))) * (w > 120 ? 0.45 : w > 60 ? 0.8 : w < 16 ? 0.6 : 1) + rough * 0.04 * R();
       const mc: any = simAxis.length >= 10 ? meanderChannel(simAxis, w, { belt: (u: number) => floorAt(u + s00) - w * 0.9, sinu, seed: hash32(seed, "meander", ri), damp: dampAt, tEnd }) : { pts: Array.from(axis), scars: [] };
       const ch = simAxis.length >= 10 ? Array.from(axis.slice(0, i0)).concat(mc.pts, Array.from(axis.slice(i1 + 2))) : mc.pts;
+      // 河曲演化后再对齐世界折线，避免边界约束改变上游里程和城内桥址。
+      if (r.anchored) alignChannelToAtlas(ch,r.src.pts,edgeWeight);
       const bank = 1.4 + confine * 1.6 + Math.min(2, w * 0.012);
       rivers.push({ F, axisPts: axis, wl, w, floorAt, floorMax, bank, mouth: r.mouth, src: r, ch, mc, regAt, line: new LfLine(ch) });
     }
@@ -1356,6 +1380,12 @@ interface LfLineBounds {
           sd = (lr < cell * 1.2 ? pbil(SD, x, y) : sd) + coastWiggle(x, y, 0.7 * Math.max(0.06, Math.min(1, lr * 3 / 1200)));
         }
         else sd += coastWiggle(x, y, 1);
+        // 与三维岸线的过渡带同宽（完整图幅的 8%）。先混合有符号岸距，再塑造岸坡。
+        const weight=atlas ? lfStep(0,half*.16,half-Math.max(Math.abs(x),Math.abs(y))) : 1;
+        if (weight<1) {
+          const parent=pbil(SD,x,y);
+          sd=parent+(sd-parent)*weight;
+        }
         const base = lake ? lakeLevelAt(x, y) : 0;
         let z = dem[k] - (1 - flat2) * sink * (lake ? 0.4 : 1) * (1 - lfStep(-sinkL * 0.2, sinkL, sd));
         if (flat2 > 0) {
@@ -1365,7 +1395,12 @@ interface LfLineBounds {
           else if (sd < 0 && zf > base - 0.3) zf = base - 0.3 + sd * 1e-3;
           z = z * (1 - flat2) + zf * flat2;
         }
-        dem[k] = lake && sd <= 0 ? Math.min(z, base - 0.3 + sd * 3e-3) : z;
+        if (lake && sd<=0) z=Math.min(z,base-.3+sd*3e-3);
+        if (weight<1 && (sd>0)!==(z>base)) {
+          const profile=base+sd*shoreK;
+          z=profile+(z-profile)*weight;
+        }
+        dem[k]=z;
       }
     }
     lap("fine");
@@ -1449,10 +1484,11 @@ interface LfLineBounds {
           if (!pc) continue;
           if (lvl[k] > -1e8 && dem[k] < lvl[k] && wkind[k] !== 3) continue;
           const sdv = pbil(rv.F.sd, x, y);
-          if (Math.abs(sdv) > band && !start2 && !end) continue;
+          const boundary = rv.src.anchored && edgeWeight(x,y)<1;
+          if (Math.abs(sdv) > band && !start2 && !end && !boundary) continue;
           const q = pc & 1 ? line.near(x, y, reach + rv.w) : null;
           const mouth = q && (start2 && q.s <= start2.length ? start2 : end && q.s >= L - end.length ? end : null);
-          if (Math.abs(sdv) > band && !mouth) continue;
+          if (Math.abs(sdv) > band && !mouth && !(boundary && q)) continue;
           const WL = mouth ? mouth.level : wlAt(rv, pbil(rv.F.s, x, y));
           let z = dem[k], wet = false, floodOK = false;
           if (q) {
@@ -1465,7 +1501,7 @@ interface LfLineBounds {
                 break;
               }
             }
-            const reg2 = rv.regAt(x, y);
+            const reg2 = rv.regAt(x, y)*(rv.src.anchored ? edgeWeight(x,y) : 1);
             if (reg2 < 0.6) nearMouth = true;
             const halfWidth = rv.w * 0.5 * (1 - reg2) + widthAt(q.s) / 2 * (1 + 0.3 * Math.min(1, ak * 1.3)) * bankN * reg2;
             const b = Math.max(cfx * 0.75, halfWidth), u = q.d * q.side / b;

@@ -79,8 +79,8 @@
     estuary: { contourWeight: 0.3, shoreWeight: 1.8, arterialWeight: 0.6, maxSlope: 0.2, slopeCost: 2, waterAttract: 0.7, floodBand: 22, shoreBuffer: 9, densityFalloff: 1.1, terraces: false }
   };
   function autoAxes(input: any, site: any, want: any = {}) {
-    const manual = (k: any) => k && k !== "auto";
-    const lib = input.city.lib;
+    const manual = (k: unknown): k is string => typeof k==="string" && !!k && k !== "auto";
+    const lib = input.city.lib || {};
     const worldCulture = chooseTradition(lib);
     if(input.city.deep)return {axes:{culture:worldCulture,material:"stone",terrain:input.city.deep.kind==="cave"?"valley":"plain"},
       why:{culture:lib.label,material:"就地采石并按岩层走向修筑台基",terrain:input.city.deep.terrain}};
@@ -162,6 +162,25 @@
   function resolveParams(axes: any, input: any, variant: any) {
     const T = TRADITIONS[axes.culture], M = MATERIALS[axes.material];
     const p = { ...BASE, ...CULTURE2[T.family], ...T.params, ...M.params, ...TERRAIN[axes.terrain] };
+    // 先处理街坊、民居对环境的响应。材料与人工选择的规划仍由各自的轴决定。
+    const highland = axes.terrain==="mountain" || axes.terrain==="valley" || axes.terrain==="hill";
+    const wet = input.climate?.precipMm > 1000 || !!input.climate?.snow;
+    if (axes.culture==="cordillera") {
+      p.terraces=highland;
+      if (highland) { p.gridWeight=.23; p.contourWeight=2; p.blockDepth=38; }
+      p.roof=wet ? "gable" : "flat";
+    } else if (axes.culture==="local" || axes.culture==="savanna") {
+      if (highland) { p.terraces=true; p.blockDepth=48; p.contourWeight=1.65; }
+      if (input.climate?.precipMm<350 && !wet) {
+        p.roof="flat";
+        p.plans=P(.14,.08,.61,.17);
+        p.fieldKind="orchard";
+      } else if (wet) {
+        p.roof="gable";
+        p.eave=Math.max(.9,p.eave);
+        p.plans=P(.19,.09,.12,.60);
+      }
+    }
     p.plans = { ...p.plans };
     p.storeys = [...p.storeys];
     p.axes = { culture: T.family, material: M.family, terrain: axes.terrain };
@@ -176,7 +195,7 @@
     const k = input.key;
     p.seed = hash32(TOWN_SEED_TAG, k.worldSeed, k.gridW, k.cityIndex, k.year, variant);
     // 建筑轮廓不因切换历史年份、镜头或缓存键而重新抽签。
-    p.architectureSeed = hash32(k.worldSeed, k.cityIndex, input.city.lib.id, variant);
+    p.architectureSeed = hash32(k.worldSeed, k.cityIndex, input.city.lib?.id || "", variant);
     if (axes.material === "wood") {
       p.plans.detached += 0.1;
       p.plans.row *= 0.85;

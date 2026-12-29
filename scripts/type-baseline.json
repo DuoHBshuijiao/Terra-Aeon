@@ -667,7 +667,7 @@
       "genericAny": 3
     },
     "src/town/building-materials.ts": {
-      "colonAny": 5
+      "colonAny": 4
     },
     "src/town/capital-courts.ts": {
       "colonAny": 8,
@@ -688,7 +688,7 @@
       "colonAny": 5
     },
     "src/town/civic.ts": {
-      "colonAny": 63,
+      "colonAny": 62,
       "arrayAny": 12,
       "genericAny": 1
     },
@@ -714,7 +714,7 @@
       "arrayAny": 3
     },
     "src/town/fortify.ts": {
-      "colonAny": 151,
+      "colonAny": 149,
       "arrayAny": 14,
       "asAny": 1
     },
@@ -784,7 +784,7 @@
       "colonAny": 20
     },
     "src/town/landform.ts": {
-      "colonAny": 27,
+      "colonAny": 26,
       "arrayAny": 13
     },
     "src/town/landscape-art.ts": {
@@ -854,16 +854,16 @@
       "colonAny": 2
     },
     "src/town/skeleton.ts": {
-      "colonAny": 2303,
+      "colonAny": 2265,
       "asAny": 47,
-      "arrayAny": 189
+      "arrayAny": 186
     },
     "src/town/stronghold.ts": {
       "colonAny": 12,
       "arrayAny": 1
     },
     "src/town/styles.ts": {
-      "colonAny": 13,
+      "colonAny": 12,
       "genericAny": 2,
       "asAny": 1
     },

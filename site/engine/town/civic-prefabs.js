@@ -22,6 +22,9 @@
   };
   // 每行分别选择建筑谱系、主材、院落组织、正厅、入口、侧翼和站房。
   const traditions={
+    cordillera:    ["west","stone","terraces","stoneHall","stoneGate","logStore","flatStop"],
+    savanna:       ["mideast","mudbrick","court","greatHall","timberGate","roundhouse","canopyStop"],
+    local:         ["west","auto","hearth","greatHall","timberGate","logStore","timberStop"],
     east:          ["east","auto","axis","throne","paifang","wing","tileStop"],
     jiangnan:      ["east","auto","water","riverHall","moonGate","coveredWalk","canopyStop"],
     shancheng:     ["east","redstone","terraces","ridgeHall","tileGate","gallery","tileStop"],

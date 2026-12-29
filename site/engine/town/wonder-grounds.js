@@ -2356,12 +2356,12 @@
         const now = performance.now();
 
         for (const p of list) {
-            const sx = cam2.w / 2 + (p.x - cam2.cx) * s;
+            const sx = cam2.w / 2 + (p.x - cam2.cx) * s * (cam2.stretch || 1);
             const sy = cam2.h / 2 + (p.y - cam2.cy) * s;
             if (sx < -120 || sy < -60 || sx > cam2.w + 120 || sy > cam2.h + 60) continue;
 
             const isFocus = renderer && renderer.focusWonderId === p.w.id;
-            const halfW = M.max(22, (p.bw * 0.56) * s);
+            const halfW = M.max(22, (p.bw * 0.56) * s * (cam2.stretch || 1));
             const halfH = M.max(22, (p.bd * 0.56) * s);
             const age = isFocus ? (now - (renderer.focusAt || 0)) : 9999;
             if (isFocus && age < 2400) {

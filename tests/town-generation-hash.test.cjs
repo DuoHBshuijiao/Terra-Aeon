@@ -11,7 +11,8 @@ const vm = require("node:vm");
 
 const ROOT = path.join(__dirname, "..");
 const PINNED_HASH = "b988a059afd0040d";
-const COASTAL_HASH = "667d043d7f589c51";
+// 海岸在图幅外缘回归世界水陆采样，地块和港口选址相应变化。
+const COASTAL_HASH = "eebcfab78e1e5d97";
 const VALLEY_HASH = "8d6ed893c3d31481";
 
 function loadWorker(onPost) {
@@ -124,7 +125,7 @@ function valleyInput(seed) {
     return inp;
 }
 
-async function generate(withWasm, makeInput = syntheticInput) {
+async function generate(withWasm, makeInput = syntheticInput, auto = false) {
     const msgs = [];
     const worker = loadWorker(m => msgs.push(m));
     if (withWasm) {
@@ -135,7 +136,8 @@ async function generate(withWasm, makeInput = syntheticInput) {
         worker.TownPathKernel.bindCostKernel(wasm);
         worker.TownPathKernel.bindTerrainPrep(wasm);
     }
-    const axes = { culture: "auto", material: "auto", terrain: "auto", kind: "auto", plan: "auto" };
+    // 旧钉值对应华北合院与中轴路网，明确锁定它们，避免依赖未知库的默认值。
+    const axes = { culture: auto ? "auto" : "east", material: "auto", terrain: "auto", kind: "auto", plan: auto ? "auto" : "axial" };
     await worker.onmessage({ data: { type: "skeleton", job: 1, input: makeInput(7), axes, variant: 0 } });
     const err1 = msgs.find(m => m.type === "error");
     assert.ok(!err1, "skeleton 报错: " + (err1 && err1.message));
@@ -146,6 +148,22 @@ async function generate(withWasm, makeInput = syntheticInput) {
     const err2 = msgs.find(m => m.type === "error");
     assert.ok(!err2, "audit 报错: " + (err2 && err2.message));
     return { report: msgs.find(m => m.type === "audit").report, skeleton: sk.skeleton };
+}
+
+// 同时保留原始无明确文化的输入，验证新自动分支在两条计算路径一致。
+for (const [make, hash] of [
+    [syntheticInput, "ca19ad29d390c8c5"],
+    [coastalInput, "24f332fb53c47504"],
+    [valleyInput, "3fe3e1d1598c5474"],
+]) {
+    test(`未知文化 ${make.name} 自动采用乡土建筑，JS 与 WASM 一致`, { timeout: 180000 }, async () => {
+        for (const wasm of [false, true]) {
+            const { report, skeleton } = await generate(wasm, make, true);
+            assert.equal(report.ok, true);
+            assert.equal(skeleton.axes.culture, "local");
+            assert.equal(report.hash, hash);
+        }
+    });
 }
 
 test("town 生成: JS 兜底路径 layoutHash 钉死", { timeout: 180000 }, async () => {

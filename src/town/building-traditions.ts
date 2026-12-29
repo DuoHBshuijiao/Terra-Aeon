@@ -37,6 +37,7 @@ interface BuildingTradition {
 }
 interface TraditionLibrary {
     plan?: { tradition?: string } | null;
+    family?: unknown;
     id?: unknown;
     style?: unknown;
     cat?: unknown;
@@ -441,6 +442,22 @@ interface TraditionLibrary {
         wLane: 3
       }
     },
+    cordillera: {
+      label: "高地石砌台地", family: "west", preferredPlan: "grid",
+      params: { gridWeight: .75, cardinal: .08, jitter: .16, blockLen: 76, blockDepth: 48,
+        lotFront: 12, lotDepth: 18, plans: P(.24,.12,.48,.16), coverage: .46, roof: "gable",
+        wStreet: 4.8, wLane: 2.3, fieldKind: "strip", terraces: true }
+    },
+    savanna: {
+      label: "旷野围院聚落", family: "mideast", preferredPlan: "organic",
+      params: { gridWeight: .12, radialWeight: .62, jitter: .43, blockLen: 110, blockDepth: 85,
+        lotFront: 19, lotDepth: 24, plans: P(.08,.05,.47,.4), coverage: .32, roof: "hip",
+        wStreet: 6, wLane: 3.4, fieldKind: "orchard", deadEndLanes: .28 }
+    },
+    local: {
+      label: "乡土建筑", family: "west", preferredPlan: "organic",
+      params: { gridWeight: .32, radialWeight: .32, plans: P(.28,.14,.24,.34), lotFront: 13, lotDepth: 23 }
+    },
     // —— 幻想城市风格 ——
     sylvan: {
       label: "\u7CBE\u7075\u6797\u57CE",
@@ -526,6 +543,18 @@ interface TraditionLibrary {
     }
   };
   var BY_ID: Record<string, string> = {
+    "han-classical": "east",
+    "east-hybrid": "japanese",
+    "phono-celtic": "celtic",
+    "phono-cordillera": "cordillera",
+    "phono-desert": "mideast",
+    "phono-germanic": "west",
+    "phono-island": "archipelago",
+    "phono-maritime": "mediterranean",
+    "phono-roman": "mediterranean",
+    "phono-savanna": "savanna",
+    "phono-slavic": "slavic",
+    "phono-steppe": "steppe",
     "realistic-00": "east",
     "realistic-01": "west",
     "realistic-02": "mediterranean",
@@ -574,7 +603,7 @@ interface TraditionLibrary {
     "swahili"
   ];
   var BY_CAT: Record<string, string> = {
-    agrarian: "east",
+    agrarian: "local",
     maritime: "mediterranean",
     pastoral: "steppe",
     highland: "iranian",
@@ -582,14 +611,21 @@ interface TraditionLibrary {
     "new-world": "arctic"
   };
   function chooseTradition(lib: TraditionLibrary | null | undefined): string {
-    if (!lib || typeof lib !== "object") return "east";
+    if (!lib || typeof lib !== "object") return "local";
     const choice = lib.plan?.tradition;
-    if (Object.hasOwn(TRADITIONS, choice as string)) return choice as string;
-    if (typeof lib.id === "string" && BY_ID[lib.id]) return BY_ID[lib.id];
+    if (typeof choice === "string" && Object.hasOwn(TRADITIONS, choice)) return choice;
+    if (typeof lib.id === "string" && Object.hasOwn(BY_ID, lib.id)) return BY_ID[lib.id];
+    // 新文化库可能借用另一库的词条编号，不能由编号 0 推断为华夏。
+    const families: Record<string,string> = {
+      sinitic:"east", japanese:"japanese", korean:"korean", germanic:"west", latin:"mediterranean",
+      romance:"mediterranean", slavic:"slavic", steppe:"steppe", persian:"iranian", arabic:"mideast",
+      indic:"southasian", malay:"archipelago", celtic:"celtic", finnic:"boreal", arctic:"arctic",
+      savanna:"savanna", cordillera:"cordillera"
+    };
+    if (typeof lib.family==="string" && Object.hasOwn(families,lib.family)) return families[lib.family];
     const s = Number(lib.style);
     if (Number.isInteger(s) && s > 0 && s < BY_STYLE.length) return BY_STYLE[s];
-    if (s === 0 && (lib.cat === "agrarian" || lib.cat == null)) return "east";
-    if (typeof lib.cat === "string" && BY_CAT[lib.cat]) return BY_CAT[lib.cat];
-    return "east";
+    if (typeof lib.cat === "string" && Object.hasOwn(BY_CAT,lib.cat)) return BY_CAT[lib.cat];
+    return "local";
   }
 

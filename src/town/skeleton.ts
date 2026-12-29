@@ -1875,8 +1875,44 @@ declare const DBGF: any;
     return shaped;
   }
   // Site roads terminate only at a matching structure or at the frame.
-  function frameRoadEnds(pts: any, half: any) : any{
-    const out: any[] = [];
+  type GateApproach = { x: number; y: number; cls: number; outlet?: [number,number] | null; derived?: boolean; extra?: boolean };
+  function mergeGateApproaches(gates: GateApproach[]): GateApproach[] {
+    // 世界道路可以共用城门，但不能按方向合并图幅上的不同出口。只对推测的入口限量。
+    gates.sort((a,b) => Number(!!b.outlet)-Number(!!a.outlet) || a.cls-b.cls || Math.atan2(a.y,a.x)-Math.atan2(b.y,b.x));
+    const merged: GateApproach[] = [];
+    for (const gt of gates) {
+      const end = gt.outlet;
+      if (end) {
+        if (merged.some(m=>m.outlet && Math.hypot(m.outlet[0]-end[0],m.outlet[1]-end[1])<1)) continue;
+      } else if (merged.length>=8 || merged.some(m=>Math.abs(angDiff(Math.atan2(m.y,m.x),Math.atan2(gt.y,gt.x)))<.26)) continue;
+      merged.push(gt);
+    }
+    return merged;
+  }
+  function worldRoadCrossings(input: {
+    frame:{half:number}; roads:{pts:ArrayLike<number>}[]; rivers:{pts:ArrayLike<number>}[];
+    city:{deep?:unknown;fort?:unknown}
+  }): [number,number][] {
+    const out: [number,number][]=[];
+    if (input.city.deep || input.city.fort || !input.rivers.length) return out;
+    const h=input.frame.half;
+    for (const {pts:a} of input.roads) {
+      if (!frameRoadEnds(a,h).length) continue;
+      for (let i=2;i<a.length;i+=2) {
+        const ax=a[i-2], ay=a[i-1], bx=a[i], by=a[i+1];
+        if (Math.min(ax,bx)>h || Math.max(ax,bx)<-h || Math.min(ay,by)>h || Math.max(ay,by)<-h) continue;
+        for (const {pts:b} of input.rivers) for (let j=3;j<b.length;j+=3) {
+          const hit=segX(ax,ay,bx,by,b[j-3],b[j-2],b[j],b[j+1]);
+          if (!hit) continue;
+          const x=ax+(bx-ax)*hit[0], y=ay+(by-ay)*hit[0];
+          if (Math.max(Math.abs(x),Math.abs(y))<h && !out.some(([u,v])=>Math.hypot(x-u,y-v)<2)) out.push([x,y]);
+        }
+      }
+    }
+    return out;
+  }
+  function frameRoadEnds(pts: ArrayLike<number>, half: number): [number, number][] {
+    const out: [number, number][] = [];
     for (let i = 2; i < pts.length; i += 2) {
       const ax = pts[i - 2], ay = pts[i - 1], dx = pts[i] - ax, dy = pts[i + 1] - ay;
       for (const side of [-half, half]) for (const vertical of [true, false]) {
@@ -1885,7 +1921,7 @@ declare const DBGF: any;
         const t = (side - (vertical ? ax : ay)) / v;
         if (t < 0 || t > 1) continue;
         const x = vertical ? side : ax + dx * t, y = vertical ? ay + dy * t : side;
-        if (Math.max(Math.abs(x), Math.abs(y)) <= half + 0.01 && !out.some((p: any): any => Math.hypot(p[0] - x, p[1] - y) < 1))
+        if (Math.max(Math.abs(x), Math.abs(y)) <= half + 0.01 && !out.some(p => Math.hypot(p[0] - x, p[1] - y) < 1))
           out.push([x, y]);
       }
     }
@@ -2211,8 +2247,11 @@ declare const DBGF: any;
     for (let i = 2; i < p.length; i += 2) {
       const a = p.slice(i - 2, i), b = p.slice(i, i + 2);
       const ends = frameRoadEnds([...a, ...b], half)
-        .sort((u: any, v: any) : any => Math.hypot(u[0] - a[0], u[1] - a[1]) - Math.hypot(v[0] - a[0], v[1] - a[1]));
-      if (!run.length && ends.length) run.push(...ends.shift());
+        .sort((u,v) => Math.hypot(u[0] - a[0], u[1] - a[1]) - Math.hypot(v[0] - a[0], v[1] - a[1]));
+      if (!run.length) {
+        const entry=ends.shift();
+        if (entry) run.push(...entry);
+      }
       if (!run.length) continue;
       if ((inside as any)(...b)) run.push(...b);
       else if (ends.length) {
@@ -4879,6 +4918,8 @@ const water=site.fbil(site.fine.cd,x,y);
       T[k] = +(t2 - t).toFixed(1);
       t = t2;
     };
+    // 世界桥标记会按比例尺合并，仍可从城外道路与世界河段的实际交点恢复候选位置。
+    const atlasBridges: [number,number][] = input.atlasBridges?.length ? input.atlasBridges : worldRoadCrossings(input);
     if (!input.fine) input = shapeLand(input, want);
     const offshore=(input.city.wonders||[]).find((w: any): any=>w.proto==="fort-sea");
     if(offshore)input.fortIslet=fortIslet(input,offshore);
@@ -5413,18 +5454,19 @@ const water=site.fbil(site.fine.cd,x,y);
     const g: any = new RoadGraph(1.5);
     const edgeS = half - cell * 2;
     const outlets = /* @__PURE__ */ new Map();
-    const inRouteFrame = (x: any, y: any) : any => Math.max(Math.abs(x), Math.abs(y)) <= edgeS + 0.01;
-    const canExit = (x: any, y: any) : any => frameOutlet(site, x, y, 0, 0, p.wArterial) !== null;
-    const planExit = (pts: any, start: any, w: any) : any => {
+    const inRouteFrame = (x: number, y: number): boolean => Math.max(Math.abs(x), Math.abs(y)) <= edgeS + 0.01;
+    const canExit = (x: number, y: number): boolean => frameOutlet(site, x, y, 0, 0, p.wArterial) !== null;
+    const planExit = (pts: ArrayLike<number>, start: boolean, w: number): [number, number] | null => {
       const i = start ? 0 : pts.length - 2, step = start ? 2 : -2;
       let j = i + step;
       while (j + step >= 0 && j + step < pts.length && Math.hypot(pts[i] - pts[j], pts[i + 1] - pts[j + 1]) < cell * 0.65) j += step;
       return frameOutlet(site, pts[i], pts[i + 1], pts[i] - pts[j], pts[i + 1] - pts[j + 1], w);
     };
-    let gates: any[] = [];
-    const clsOf: any = { trunk: 0, regional: 1, local: 2 };
+    let gates: GateApproach[] = [];
+    const clsOf: Record<string,number> = { trunk: 0, regional: 1, local: 2 };
     for (const r of input.roads) {
       const P2 = r.pts, c0 = clsOf[r.cls];
+      const ends = frameRoadEnds(P2, half);
       let entered = false;
       for (let i = 2; i < P2.length; i += 2) {
         const ax = P2[i - 2], ay = P2[i - 1], bx = P2[i], by = P2[i + 1];
@@ -5433,12 +5475,21 @@ const water=site.fbil(site.fine.cd,x,y);
           if (da > 0 === db > 0) continue;
           const tt = da / (da - db), x = ax + (bx - ax) * tt, y = ay + (by - ay) * tt;
           if (Math.abs(x) <= edgeS + 1e-6 && Math.abs(y) <= edgeS + 1e-6) {
-            gates.push({ x, y, cls: c0 });
+            // 路由网格比图幅内缩两格。记住同一条世界道路真正穿出图幅的点。
+            const outlet = ends.reduce<[number,number] | null>((best,point) =>
+              Math.hypot(point[0]-x,point[1]-y)<(best ? Math.hypot(best[0]-x,best[1]-y) : cell*8) ? point : best,null);
+            gates.push({ x, y, cls: c0, outlet });
             entered = true;
           }
         }
       }
-      if (!entered) {
+      // 掠过角点的路可能只穿越外侧两格，仍须为每个交点保留独立的接驳位置。
+      for (const outlet of ends) {
+        if (gates.some(gt=>gt.outlet === outlet)) continue;
+        const scale = edgeS / half;
+        gates.push({x:outlet[0]*scale, y:outlet[1]*scale, cls:c0, outlet});
+      }
+      if (!entered && !ends.length) {
         let bd = Infinity, bx = 0, by = 0;
         for (let i = 2; i < P2.length; i += 2) {
           const ax = P2[i - 2], ay = P2[i - 1], cx = P2[i], cy = P2[i + 1], dx = cx - ax, dy = cy - ay, L2 = dx * dx + dy * dy, tt = L2 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / L2)) : 0, x = ax + dx * tt, y = ay + dy * tt, d = Math.hypot(x, y);
@@ -5454,20 +5505,20 @@ const water=site.fbil(site.fine.cd,x,y);
         }
       }
     }
-    gates.sort((a: any, b: any) : any => a.cls - b.cls || Math.atan2(a.y, a.x) - Math.atan2(b.y, b.x));
-    const merged: any[] = [];
-    for (const gt of gates) {
-      const a = Math.atan2(gt.y, gt.x);
-      if (merged.some((m: any) : any => Math.abs(angDiff(Math.atan2(m.y, m.x), a)) < 0.26)) continue;
-      merged.push(gt);
-    }
-    gates = merged.slice(0, 8);
+    gates = mergeGateApproaches(gates);
     const costA = buildCost(site, p, false);
+    const bridgeCells: [number, number, number, number][] = [];
     for (let k = 0; k < N; k++) {
       if (!inRouteFrame(site.X(k % n), site.Y(Math.floor(k / n)))) costA[k] = Infinity;
       if (!isFinite(costA[k])) continue;
       if (site.riverD[k] < Math.max(cell * 0.75, 4)) {
         const w = site.riverWidthAt(site.X(k % n), site.Y(k / n | 0));
+        // 已有世界桥的河段可在附近寻找双跨桥址。仅在普通通路不通时启用，海湖、城墙仍不可穿越。
+        if (w>p.maxBridgeSpan && w<=2*p.maxBridgeSpan && atlasBridges.length) {
+          const x=site.X(k%n), y=site.Y(Math.floor(k/n));
+          const d=Math.min(...atlasBridges.map(([u,v])=>Math.hypot(x-u,y-v)));
+          if (d < half * .60 && !site.seaAt(x, y)) bridgeCells.push([k, costA[k] + 32 + w * .25 + d / cell, d, w]);
+        }
         costA[k] = w > p.maxBridgeSpan ? Infinity : costA[k] + 18 + w * 0.25;
       } else if (site.riverD[k] < p.floodBand) costA[k] += 0.6;
     }
@@ -5484,7 +5535,7 @@ const water=site.fbil(site.fine.cd,x,y);
         gates.push({ x: o.x, y: o.y, cls: 2, derived: true });
       }
       if (gates.length) notes.push("\u4E16\u754C\u9053\u8DEF\u7F51\u6CA1\u6709\u7ECF\u8FC7\u672C\u57CE\u7A97\u53E3\uFF1A\u57CE\u95E8\u65B9\u5411\u6309\u5730\u5F62\u4EE3\u4EF7\u6700\u4F4E\u7684\u51FA\u53E3\u63A8\u5BFC\u3002");
-    } else if (gates.some((gg: any) : any => gg.derived)) notes.push("\u90E8\u5206\u4E16\u754C\u9053\u8DEF\u53EA\u5728\u57CE\u56FE\u7A97\u53E3\u5916\u64E6\u8FC7\uFF1A\u6309\u5176\u6700\u8FD1\u70B9\u65B9\u5411\u63A8\u5BFC\u57CE\u95E8\u3002");
+    } else if (gates.some(gg => gg.derived)) notes.push("\u90E8\u5206\u4E16\u754C\u9053\u8DEF\u53EA\u5728\u57CE\u56FE\u7A97\u53E3\u5916\u64E6\u8FC7\uFF1A\u6309\u5176\u6700\u8FD1\u70B9\u65B9\u5411\u63A8\u5BFC\u57CE\u95E8\u3002");
     {
       const wantGates = CP.kind === "fort" ? 1 : CP.kind === "pass" ? 2 :
         !fort && input.city.population<500 ? 2 : Math.max(3, Math.min(7, Math.round(2 + Math.sqrt(input.city.population) / 110)));
@@ -5548,7 +5599,7 @@ const water=site.fbil(site.fine.cd,x,y);
       }
       if (!found) gt.cls = -1;
     }
-    gates = gates.filter((gt: any) : any => gt.cls >= 0);
+    gates = gates.filter(gt => gt.cls >= 0);
     if (fort && fort.wall !== "open") {
       const fixedGates = fixedFortApproach ? fort.gates : null;
       for (const P2 of [fort.ring, ...fort.wings]) for (let i = 2; i < P2.length; i += 2) {
@@ -5589,7 +5640,7 @@ const water=site.fbil(site.fine.cd,x,y);
     let marketNode = fort?.stronghold ? g.locate(fort.stronghold.gate.x, fort.stronghold.gate.y, 1) : g.addNode(M[0], M[1]);
     g.nodeKeep[marketNode] = 1;
     const mk = site.idx(M[0], M[1]);
-    const order = gates.map((_gt: any, i: any) : any => i).sort((a: any, b: any) : any => gates[a].cls - gates[b].cls || Math.hypot(gates[b].x, gates[b].y) - Math.hypot(gates[a].x, gates[a].y));
+    const order = gates.map((_gt,i)=>i).sort((a,b)=> gates[a].cls - gates[b].cls || Math.hypot(gates[b].x, gates[b].y) - Math.hypot(gates[a].x, gates[a].y));
     if (order.length > 2) {
       const a0 = Math.atan2(gates[order[0]].y - M[1], gates[order[0]].x - M[0]);
       let bi = 1, bs = -1;
@@ -5658,30 +5709,47 @@ const water=site.fbil(site.fine.cd,x,y);
           if (!prev) entries.push(best);
         }
       }
-      let path: any = null;
+      let path: number[] | null = null;
       if (entry) {
         const ek = site.idx(entry.x, entry.y), p1 = astar(n, costA, gk, ek, 0.32), p2 = p1 && astar(n, costA, ek, goal, 0.32);
         if (p1 && p2) path = p1.concat(p2.slice(1));
       }
       if (!path) path = astar(n, costA, gk, goal, 0.32);
-      if (!path) {
+      // Grid width is an estimate. If the exact river crossing rejects a
+      // bridge, search farther along the river with room for both abutments.
+      // Never discount a failed path or relax the open-water and span tests.
+      const canBridge = !path && gt.outlet && bridgeCells.length && !fixedFortApproach;
+      let raw: number[] = [];
+      let pieces: { pts: number[]; bridge: boolean }[] | null = null;
+      for (let attempt = 0; attempt < (canBridge ? 2 : 1); attempt++) {
+        if (canBridge) {
+          const crossing = costA.slice();
+          for (const [k, cost, distance, width] of bridgeCells) {
+            if (attempt === 0 ? distance < half * .32 : width + 10 <= 2 * p.maxBridgeSpan) crossing[k] = cost;
+          }
+          path = astar(n, crossing, gk, goal, .32);
+        }
+        if (!path) continue;
+        raw = [gt.x, gt.y];
+        for (let q = 1; q < path.length - 1; q++) raw.push(site.X(path[q] % n), site.Y(path[q] / n | 0));
+        raw.push(...tail);
+        pieces = routePieces(site, raw, bridges, canBridge ? { ...p, maxBridgeSpan: p.maxBridgeSpan * 2 } : p);
+        if (pieces) break;
+      }
+      if (!path || !pieces) {
         failedGates++;
         continue;
       }
       for (const k of path) costA[k] = Math.max(0.3, costA[k] * (fort && !fort.inside(site.X(k % n), site.Y(k / n | 0)) ? 0.85 : 0.35));
-      const raw = [gt.x, gt.y];
-      for (let q = 1; q < path.length - 1; q++) raw.push(site.X(path[q] % n), site.Y(path[q] / n | 0));
-      raw.push(...tail);
-      const pieces = routePieces(site, raw, bridges, p);
-      if (!pieces) {
-        failedGates++;
-        continue;
-      }
       const w0 = p.wArterial * (gt.cls === 0 ? 1.1 : gt.cls === 1 ? 1 : 0.85);
       let node2 = g.locate(gt.x, gt.y, 2);
       g.nodeKeep[node2] = 2;
       const roadWidth = Math.max(4, w0 * 0.55);
-      outlets.set(node2, { target: planExit(raw, true, roadWidth), width: roadWidth, cls: 0 });
+      const exit = gt.outlet;
+      const direct = exit && Math.hypot(exit[0]-gt.x,exit[1]-gt.y)<cell*8 &&
+        site.segDry(gt.x,gt.y,exit[0],exit[1],roadWidth/2+.6,3) &&
+        (!site.fine?.cd || site.fbil(site.fine.cd,exit[0],exit[1])>=roadWidth/2+1);
+      outlets.set(node2, { target: direct ? exit : planExit(raw, true, roadWidth), width: roadWidth, cls: 0 });
       routes.push({ a: Math.atan2(gt.y - M[1], gt.x - M[0]), pts: raw });
       for (const pc of pieces) {
         if (pc.bridge) {

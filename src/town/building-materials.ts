@@ -83,6 +83,9 @@ interface BuildingMaterialDef {
     }
   };
   var CULTURE: Record<string, Array<[string, number]>> = {
+    cordillera: [["rubble", 6], ["stone", 3], ["earth", 2]],
+    savanna: [["earth", 5], ["bambooThatch", 3], ["wood", 2]],
+    local: [["wood", 3], ["earth", 3], ["rubble", 3], ["brick", 2], ["log", 2], ["bambooThatch", 2]],
     east: [["brickTimber", 5], ["wood", 2], ["earth", 2], ["brick", 1]],
     jiangnan: [["brickTimber", 4], ["wood", 3], ["brick", 2], ["bambooThatch", 1]],
     shancheng: [["rubble", 4], ["brickTimber", 3], ["earth", 2], ["wood", 1]],
@@ -113,7 +116,7 @@ interface BuildingMaterialDef {
   var TIER_RANK: Record<string, number> = { site: 0, town: 1, city: 2, metropolis: 3 };
   var MASONRY = /* @__PURE__ */ new Set(["stone", "brick", "brickTimber", "rubble"]);
   var RAW = /* @__PURE__ */ new Set(["log", "bambooThatch", "earth"]);
-  function traditionKey(tradition: any, actualKey?: string): string | null {
+  function traditionKey(tradition: unknown, actualKey?: string): string | null {
     if (actualKey && CULTURE[actualKey]) return actualKey;
     for (const k in TRADITIONS) if (TRADITIONS[k] === tradition) return k;
     return null;
