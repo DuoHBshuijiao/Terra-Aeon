@@ -2,7 +2,7 @@
   "name": "planet-simulation",
   "private": true,
   "scripts": {
-    "build:globe": "esbuild src/globe/entry.js --bundle --minify --format=esm --outfile=site/engine/globe/globe-bundle.js",
+    "build:globe": "esbuild globe-bundle=src/globe/entry.js globe-worker=src/globe/globe-worker.js --bundle --minify --format=esm --outdir=site/engine/globe",
     "build:world-package": "esbuild src/world-package.ts --bundle --format=iife --global-name=WorldPackage --outfile=site/engine/app/world-package.js",
     "build:wasm": "node scripts/build-wasm.cjs",
     "build:town-worker": "node scripts/build-town-worker.cjs",

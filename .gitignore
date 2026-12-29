@@ -60,6 +60,7 @@ site/engine/core/historical-names.js
 site/engine/core/naming.js
 site/engine/core/noise-core.js
 site/engine/globe/globe-bundle.js
+site/engine/globe/globe-worker.js
 site/engine/town/archipelago-shelf.js
 site/engine/town/assemble-institutions.js
 site/engine/town/bank-housing.js

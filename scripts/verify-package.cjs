@@ -42,6 +42,7 @@ const KEY_FILES = [
   "engine/core/worker.js",
   "engine/core/history/polity.js",
   "engine/globe/globe-bundle.js",
+  "engine/globe/globe-worker.js",
   "engine/app/world-package.js",
   "engine/app/terrain-analysis.wasm",
   "engine/data/earth/earth.planet.zip",
@@ -395,6 +396,7 @@ if (isDefaultRepoSite) {
     const assembledGenerated = [
       "site/engine/app/world-package.js",
       "site/engine/globe/globe-bundle.js",
+      "site/engine/globe/globe-worker.js",
       "site/engine/app/terrain-analysis.wasm",
       "site/engine/town/town-worker.js",
       "site/engine/town/town-lab.js",

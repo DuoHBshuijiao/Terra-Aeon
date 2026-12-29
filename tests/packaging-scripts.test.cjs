@@ -36,6 +36,7 @@ function makeMinimalSite(dir, version) {
     ].join("\n"));
     write("engine/globe/globe.html", `<script type="module" src="globe-bundle.js?build=1705-globe5"></script>`);
     write("engine/globe/globe-bundle.js", "export {};");
+    write("engine/globe/globe-worker.js", "export {};");
     write("engine/town/lab.html", `<script src="institution-placement.js?build=${townStamp}"></script><script src="institution-grounds.js?build=${townStamp}"></script><script src="institution-art.js?build=${townStamp}"></script><script src="bridge-water.js?build=${townStamp}"></script><script src="town-lab.js?build=${townStamp}"></script>`);
     write("engine/town/town-lab.js", "// ok");
     write("engine/citygen/index.html", `<script src="assets/city-map.js?build=${stamp}"></script><script src="app.js?v=${stamp}"></script>`);
